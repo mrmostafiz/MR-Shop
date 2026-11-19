@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">MR Shop</string>
+    <string name="channel_alerts_name">দোকানের বিজ্ঞপ্তি</string>
+    <string name="channel_alerts_desc">কম স্টক, বিক্রয়, সিঙ্ক স্ট্যাটাস এবং ব্যাকআপ সম্পর্কিত বিজ্ঞপ্তি</string>
+</resources>

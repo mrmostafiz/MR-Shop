@@ -1,0 +1,832 @@
+package com.example.ui.sales
+
+import android.widget.Toast
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AddCircleOutline
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Print
+import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.RemoveCircleOutline
+import androidx.compose.material.icons.filled.Replay
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.data.entities.CustomerEntity
+import com.example.data.entities.ProductEntity
+import com.example.data.entities.SaleEntity
+import com.example.data.entities.SaleItemEntity
+import com.example.data.entities.UserEntity
+import com.example.data.repository.ShopRepository
+import com.example.domain.models.PaymentMethodType
+import com.example.domain.models.SyncSummary
+import com.example.scanner.BarcodeScannerDialog
+import com.example.ui.components.MrShopYellowHeader
+import com.example.ui.components.OfflineStatusBanner
+import com.example.ui.components.StatusPill
+import com.example.ui.theme.BrandYellowSoft
+import com.example.ui.theme.DueAmber
+import com.example.ui.theme.DueAmberSoft
+import com.example.ui.theme.ExpenseCoral
+import com.example.ui.theme.NavyInk
+import com.example.ui.theme.PrimaryBlue
+import com.example.ui.theme.ProfitEmerald
+import com.example.ui.theme.ProfitEmeraldSoft
+import com.example.utils.CurrencyFormatter
+import com.example.utils.DateTimeUtils
+import com.example.utils.LocalAppLanguage
+import com.example.utils.LocalAppStrings
+import com.example.utils.PdfAndExportHelper
+import com.example.utils.ShopSettingsState
+import kotlinx.coroutines.launch
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SalesPosScreen(
+    user: UserEntity,
+    settings: ShopSettingsState,
+    products: List<ProductEntity>,
+    customers: List<CustomerEntity>,
+    sales: List<SaleEntity>,
+    posViewModel: PosViewModel,
+    posUiState: PosUiState,
+    repository: ShopRepository,
+    isOnline: Boolean,
+    syncSummary: SyncSummary,
+    canCreateSales: Boolean,
+    canViewProfit: Boolean,
+    onToggleLanguage: () -> Unit,
+    onSyncNow: () -> Unit
+) {
+    val context = LocalContext.current
+    val strings = LocalAppStrings.current
+    val language = LocalAppLanguage.current
+    val scope = rememberCoroutineScope()
+
+    var selectedTab by remember { mutableStateOf(0) } // 0 = POS, 1 = Sales History
+    var productSearch by remember { mutableStateOf("") }
+    var invoiceSearch by remember { mutableStateOf("") }
+    var showScanner by remember { mutableStateOf(false) }
+    var customerExpanded by remember { mutableStateOf(false) }
+
+    var previewSale by remember { mutableStateOf<SaleEntity?>(null) }
+    var previewItems by remember { mutableStateOf<List<SaleItemEntity>>(emptyList()) }
+    var returnTarget by remember { mutableStateOf<Pair<SaleEntity, SaleItemEntity>?>(null) }
+
+    val activeProducts = remember(products, productSearch) {
+        val q = productSearch.trim().lowercase()
+        products.filter { p ->
+            p.status == "ACTIVE" && (
+                q.isEmpty() ||
+                    p.name.lowercase().contains(q) ||
+                    p.sku.lowercase().contains(q) ||
+                    p.barcode.lowercase().contains(q)
+                )
+        }
+    }
+
+    val filteredSales = remember(sales, invoiceSearch) {
+        val q = invoiceSearch.trim().lowercase()
+        if (q.isEmpty()) sales
+        else sales.filter {
+            it.invoiceNumber.lowercase().contains(q) || it.customerName.lowercase().contains(q)
+        }
+    }
+    var salesVisibleLimit by remember(invoiceSearch) { mutableIntStateOf(60) }
+    val pagedSales = remember(filteredSales, salesVisibleLimit) {
+        if (filteredSales.size <= salesVisibleLimit) filteredSales else filteredSales.take(salesVisibleLimit)
+    }
+
+    // Automatically open generated invoice after atomic checkout
+    posUiState.completedSale?.let { completed ->
+        InvoicePreviewDialog(
+            sale = completed,
+            items = posUiState.completedSaleItems,
+            settings = settings,
+            canProcessReturn = canCreateSales,
+            onReturnItem = { item -> returnTarget = completed to item },
+            onDismiss = { posViewModel.clearCompletedSale() }
+        )
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
+        MrShopYellowHeader(
+            title = strings.posTitle,
+            subtitle = "${strings.salesHistory}: ${sales.size}",
+            isOnline = isOnline,
+            syncSummary = syncSummary,
+            onToggleLanguage = onToggleLanguage,
+            onSyncClick = onSyncNow
+        )
+
+        OfflineStatusBanner(
+            isOnline = isOnline,
+            pendingCount = syncSummary.pendingCount,
+            failedCount = syncSummary.failedCount,
+            onRetrySync = onSyncNow
+        )
+
+        SingleChoiceSegmentedButtonRow(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp)
+        ) {
+            SegmentedButton(
+                selected = selectedTab == 0,
+                onClick = { selectedTab = 0 },
+                shape = SegmentedButtonDefaults.itemShape(0, 2)
+            ) {
+                Text(strings.newSale)
+            }
+            SegmentedButton(
+                selected = selectedTab == 1,
+                onClick = { selectedTab = 1 },
+                shape = SegmentedButtonDefaults.itemShape(1, 2)
+            ) {
+                Text(strings.salesHistory)
+            }
+        }
+
+        if (selectedTab == 0) {
+            if (!canCreateSales) {
+                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                    Text(strings.permissionDenied, color = ExpenseCoral)
+                }
+            } else {
+                LazyColumn(
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    // Search + Scan + Wholesale Mode
+                    item {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = productSearch,
+                                onValueChange = { productSearch = it },
+                                placeholder = { Text(strings.searchProductsHint, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("pos_search_input")
+                            )
+                            Surface(
+                                color = PrimaryBlue,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .size(54.dp)
+                                    .clickable { showScanner = true }
+                                    .testTag("pos_scan_button")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Default.QrCodeScanner, contentDescription = strings.scanBarcode, tint = Color.White)
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = if (posUiState.isWholesaleMode) strings.wholesalePriceMode else strings.retailPriceMode,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Switch(
+                                checked = posUiState.isWholesaleMode,
+                                onCheckedChange = { posViewModel.toggleWholesaleMode(it) }
+                            )
+                        }
+                    }
+
+                    // Quick Product Picker Row
+                    item {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                        ) {
+                            activeProducts.take(15).forEach { p ->
+                                val price = if (posUiState.isWholesaleMode && p.wholesalePrice > 0) p.wholesalePrice else p.sellingPrice
+                                Card(
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                                    modifier = Modifier
+                                        .width(155.dp)
+                                        .clickable { posViewModel.addProductToCart(p) }
+                                        .testTag("pos_product_card_${p.id}")
+                                ) {
+                                    Column(modifier = Modifier.padding(10.dp)) {
+                                        Text(p.name, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(
+                                            CurrencyFormatter.formatBdt(price),
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = PrimaryBlue,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            "${strings.currentStock}: ${p.currentStock}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (p.currentStock <= p.minStockAlert) ExpenseCoral else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Cart Items
+                    item {
+                        Card(
+                            shape = RoundedCornerShape(16.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(14.dp)) {
+                                Text("${strings.cartTitle} (${posUiState.cart.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                Spacer(modifier = Modifier.height(8.dp))
+                                if (posUiState.cart.isEmpty()) {
+                                    Text(strings.emptyCartTip, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                } else {
+                                    posUiState.cart.forEachIndexed { idx, item ->
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 6.dp)
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(item.product.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text(
+                                                    "${CurrencyFormatter.formatBdt(item.unitPrice)} x ${item.quantity} = ${CurrencyFormatter.formatBdt(item.lineTotal)}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = PrimaryBlue
+                                                )
+                                            }
+                                            IconButton(onClick = { posViewModel.updateQuantity(item.product.id, -1) }) {
+                                                Icon(Icons.Default.RemoveCircleOutline, contentDescription = null)
+                                            }
+                                            Text("${item.quantity}", fontWeight = FontWeight.Bold)
+                                            IconButton(onClick = { posViewModel.updateQuantity(item.product.id, 1) }) {
+                                                Icon(Icons.Default.AddCircleOutline, contentDescription = null)
+                                            }
+                                            IconButton(onClick = { posViewModel.removeItem(item.product.id) }) {
+                                                Icon(Icons.Default.DeleteOutline, contentDescription = strings.delete, tint = ExpenseCoral)
+                                            }
+                                        }
+                                        if (idx < posUiState.cart.lastIndex) HorizontalDivider()
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Customer & Payment Card
+                    if (posUiState.cart.isNotEmpty()) {
+                        item {
+                            Card(
+                                shape = RoundedCornerShape(16.dp),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.padding(14.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(strings.selectCustomer, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                        TextButton(onClick = { posViewModel.setManualCustomerMode(!posUiState.isManualCustomer) }) {
+                                            Text(if (posUiState.isManualCustomer) strings.selectCustomer else strings.manualCustomerEntry)
+                                        }
+                                    }
+
+                                    if (posUiState.isManualCustomer) {
+                                        OutlinedTextField(
+                                            value = posUiState.manualCustomerName,
+                                            onValueChange = { posViewModel.updateManualCustomerName(it) },
+                                            label = { Text(strings.customerName) },
+                                            singleLine = true,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                        OutlinedTextField(
+                                            value = posUiState.manualCustomerPhone,
+                                            onValueChange = { posViewModel.updateManualCustomerPhone(it) },
+                                            label = { Text(strings.phoneNumber) },
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                                            singleLine = true,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    } else {
+                                        ExposedDropdownMenuBox(
+                                            expanded = customerExpanded,
+                                            onExpandedChange = { customerExpanded = !customerExpanded }
+                                        ) {
+                                            OutlinedTextField(
+                                                value = posUiState.selectedCustomer?.name ?: strings.generalCustomer,
+                                                onValueChange = {},
+                                                readOnly = true,
+                                                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = customerExpanded) },
+                                                modifier = Modifier
+                                                    .menuAnchor()
+                                                    .fillMaxWidth()
+                                            )
+                                            ExposedDropdownMenu(
+                                                expanded = customerExpanded,
+                                                onDismissRequest = { customerExpanded = false }
+                                            ) {
+                                                DropdownMenuItem(
+                                                    text = { Text(strings.generalCustomer) },
+                                                    onClick = {
+                                                        posViewModel.selectCustomer(null)
+                                                        customerExpanded = false
+                                                    }
+                                                )
+                                                customers.forEach { c ->
+                                                    DropdownMenuItem(
+                                                        text = { Text("${c.name} ${if (c.phone.isNotBlank()) "(${c.phone})" else ""}") },
+                                                        onClick = {
+                                                            posViewModel.selectCustomer(c)
+                                                            customerExpanded = false
+                                                        }
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    OutlinedTextField(
+                                        value = posUiState.discountText,
+                                        onValueChange = { posViewModel.updateDiscount(it) },
+                                        label = { Text(strings.discount) },
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+
+                                    // Payment Mode (Full / Partial / Due)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        listOf(
+                                            "FULL" to strings.fullPayment,
+                                            "PARTIAL" to strings.partialPayment,
+                                            "DUE" to strings.duePayment
+                                        ).forEach { (mode, label) ->
+                                            FilterChip(
+                                                selected = posUiState.paymentMode == mode,
+                                                onClick = { posViewModel.updatePaymentMode(mode) },
+                                                label = { Text(label) }
+                                            )
+                                        }
+                                    }
+
+                                    if (posUiState.paymentMode == "PARTIAL") {
+                                        OutlinedTextField(
+                                            value = posUiState.paidAmountText,
+                                            onValueChange = { posViewModel.updatePaidAmount(it) },
+                                            label = { Text(strings.paidAmount) },
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                            singleLine = true,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    }
+
+                                    Text(strings.paymentMethod, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.horizontalScroll(rememberScrollState())
+                                    ) {
+                                        PaymentMethodType.entries.forEach { method ->
+                                            FilterChip(
+                                                selected = posUiState.paymentMethod == method,
+                                                onClick = { posViewModel.selectPaymentMethod(method) },
+                                                label = { Text(method.label(language)) }
+                                            )
+                                        }
+                                    }
+
+                                    if (posUiState.paymentMethod == PaymentMethodType.OTHER) {
+                                        OutlinedTextField(
+                                            value = posUiState.customPaymentMethod,
+                                            onValueChange = { posViewModel.updateCustomPaymentMethod(it) },
+                                            label = { Text(strings.customPaymentMethodHint) },
+                                            singleLine = true,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    }
+
+                                    HorizontalDivider()
+                                    SummaryLine(strings.subtotal, CurrencyFormatter.formatBdt(posUiState.subtotal))
+                                    SummaryLine(strings.discount, CurrencyFormatter.formatBdt(posUiState.discountAmount))
+                                    SummaryLine(strings.grandTotal, CurrencyFormatter.formatBdt(posUiState.grandTotal), bold = true, color = PrimaryBlue)
+                                    SummaryLine(strings.paidAmount, CurrencyFormatter.formatBdt(posUiState.effectivePaid), color = ProfitEmerald)
+                                    SummaryLine(strings.dueAmount, CurrencyFormatter.formatBdt(posUiState.dueAmount), color = if (posUiState.dueAmount > 0) DueAmber else MaterialTheme.colorScheme.onSurface)
+                                    if (canViewProfit) {
+                                        SummaryLine(strings.grossProfit, CurrencyFormatter.formatBdt(posUiState.estimatedGrossProfit), color = ProfitEmerald)
+                                    }
+
+                                    if (posUiState.errorMessage != null) {
+                                        val msg = if (posUiState.errorMessage.startsWith("NEGATIVE_STOCK_BLOCKED")) {
+                                            strings.negativeStockBlocked
+                                        } else posUiState.errorMessage
+                                        Text(msg, color = ExpenseCoral, style = MaterialTheme.typography.bodySmall)
+                                    }
+
+                                    Button(
+                                        onClick = { posViewModel.checkout(user) },
+                                        enabled = !posUiState.isSaving,
+                                        colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(50.dp)
+                                            .testTag("pos_complete_sale_button")
+                                    ) {
+                                        Text(strings.completeSale, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            // Sales & Invoices History Tab
+            Column(modifier = Modifier.fillMaxSize()) {
+                OutlinedTextField(
+                    value = invoiceSearch,
+                    onValueChange = { invoiceSearch = it },
+                    placeholder = { Text(strings.searchInvoiceHint) },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                )
+
+                LazyColumn(
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    items(pagedSales, key = { it.id }) { sale ->
+                        Card(
+                            shape = RoundedCornerShape(16.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    scope.launch {
+                                        previewItems = repository.getSaleItems(sale.id)
+                                        previewSale = sale
+                                    }
+                                }
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(14.dp)
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(sale.invoiceNumber, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                                    Text(sale.customerName, style = MaterialTheme.typography.bodyMedium)
+                                    Text(
+                                        DateTimeUtils.formatDateTime(sale.saleDate, language),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text(
+                                        CurrencyFormatter.formatBdt(sale.grandTotal),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = PrimaryBlue
+                                    )
+                                    if (sale.dueAmount > 0) {
+                                        StatusPill(
+                                            text = "${strings.dueLabel}: ${CurrencyFormatter.formatBdt(sale.dueAmount)}",
+                                            color = DueAmber,
+                                            background = DueAmberSoft
+                                        )
+                                    } else {
+                                        StatusPill(
+                                            text = strings.fullPayment,
+                                            color = ProfitEmerald,
+                                            background = ProfitEmeraldSoft
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (filteredSales.size > pagedSales.size) {
+                        item {
+                            OutlinedButton(
+                                onClick = { salesVisibleLimit += 60 },
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
+                            ) {
+                                Text("+${minOf(60, filteredSales.size - pagedSales.size)} (${filteredSales.size - pagedSales.size} more)")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showScanner) {
+        BarcodeScannerDialog(
+            onBarcodeScanned = { code ->
+                showScanner = false
+                scope.launch {
+                    val found = repository.findProductByBarcode(code)
+                    if (found != null) {
+                        posViewModel.addProductToCart(found)
+                        Toast.makeText(context, "+ ${found.name}", Toast.LENGTH_SHORT).show()
+                    } else {
+                        Toast.makeText(context, "${strings.barcode}: $code — ${strings.noDataYet}", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            },
+            onDismiss = { showScanner = false }
+        )
+    }
+
+    previewSale?.let { sale ->
+        InvoicePreviewDialog(
+            sale = sale,
+            items = previewItems,
+            settings = settings,
+            canProcessReturn = canCreateSales,
+            onReturnItem = { item -> returnTarget = sale to item },
+            onDismiss = { previewSale = null }
+        )
+    }
+
+    returnTarget?.let { (sale, item) ->
+        var returnQtyText by remember { mutableStateOf("1") }
+        val maxReturn = (item.quantity - item.returnedQuantity).coerceAtLeast(0)
+        AlertDialog(
+            onDismissRequest = { returnTarget = null },
+            title = { Text(strings.returnItems, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("${item.productName} (Max: $maxReturn)")
+                    OutlinedTextField(
+                        value = returnQtyText,
+                        onValueChange = { returnQtyText = it },
+                        label = { Text(strings.quantity) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val qty = returnQtyText.toIntOrNull() ?: 0
+                        scope.launch {
+                            repository.processSaleReturnAtomic(user, sale, item, qty)
+                            previewItems = repository.getSaleItems(sale.id)
+                            returnTarget = null
+                        }
+                    }
+                ) {
+                    Text(strings.confirm)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { returnTarget = null }) {
+                    Text(strings.cancel)
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun SummaryLine(label: String, value: String, bold: Boolean = false, color: Color = MaterialTheme.colorScheme.onSurface) {
+    Row(
+        horizontalArrangement = Arrangement.SpaceBetween,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Text(label, style = MaterialTheme.typography.bodyMedium, fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal)
+        Text(value, style = MaterialTheme.typography.bodyMedium, fontWeight = if (bold) FontWeight.Bold else FontWeight.SemiBold, color = color)
+    }
+}
+
+/**
+ * Customer-facing Invoice Preview Dialog.
+ * STRICT RULE: Never displays purchase price or profit!
+ */
+@Composable
+fun InvoicePreviewDialog(
+    sale: SaleEntity,
+    items: List<SaleItemEntity>,
+    settings: ShopSettingsState,
+    canProcessReturn: Boolean,
+    onReturnItem: (SaleItemEntity) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val strings = LocalAppStrings.current
+    val language = LocalAppLanguage.current
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Image(
+                    painter = painterResource(id = R.drawable.img_mr_shop_logo),
+                    contentDescription = settings.shopName,
+                    modifier = Modifier.size(34.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Column {
+                    Text(settings.shopName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(sale.invoiceNumber, style = MaterialTheme.typography.labelSmall, color = PrimaryBlue)
+                }
+            }
+        },
+        text = {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(380.dp)
+                    .verticalScroll(rememberScrollState())
+            ) {
+                Surface(color = BrandYellowSoft, shape = RoundedCornerShape(10.dp)) {
+                    Column(modifier = Modifier.fillMaxWidth().padding(10.dp)) {
+                        Text(settings.shopAddress, style = MaterialTheme.typography.bodySmall, color = NavyInk)
+                        Text("${strings.phoneNumber}: ${settings.shopPhone}", style = MaterialTheme.typography.bodySmall, color = NavyInk)
+                        Text("${strings.dateAndTime}: ${DateTimeUtils.formatDateTime(sale.saleDate, language)}", style = MaterialTheme.typography.labelSmall, color = NavyInk)
+                        Text("${strings.customerName}: ${sale.customerName}", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold, color = NavyInk)
+                    }
+                }
+
+                HorizontalDivider()
+                items.forEach { item ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(item.productName, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
+                            Text(
+                                "${item.quantity} x ${CurrencyFormatter.formatBdt(item.unitPrice)}" +
+                                    if (item.warrantyPeriod.isNotBlank()) " • ${item.warrantyPeriod}" else "",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (item.returnedQuantity > 0) {
+                                Text("Returned: ${item.returnedQuantity}", style = MaterialTheme.typography.labelSmall, color = ExpenseCoral)
+                            }
+                        }
+                        Text(CurrencyFormatter.formatBdt(item.lineTotal), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
+                        if (canProcessReturn && item.quantity > item.returnedQuantity) {
+                            IconButton(onClick = { onReturnItem(item) }, modifier = Modifier.size(32.dp)) {
+                                Icon(Icons.Default.Replay, contentDescription = strings.returnItems, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+                    HorizontalDivider()
+                }
+
+                SummaryLine(strings.subtotal, CurrencyFormatter.formatBdt(sale.subtotal))
+                SummaryLine(strings.discount, CurrencyFormatter.formatBdt(sale.discountAmount))
+                SummaryLine(strings.grandTotal, CurrencyFormatter.formatBdt(sale.grandTotal), bold = true, color = PrimaryBlue)
+                SummaryLine(strings.paidAmount, CurrencyFormatter.formatBdt(sale.paidAmount), color = ProfitEmerald)
+                SummaryLine(strings.dueAmount, CurrencyFormatter.formatBdt(sale.dueAmount), color = DueAmber)
+
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            val pdf = PdfAndExportHelper.generateInvoicePdf(context, sale, items, settings, language)
+                            PdfAndExportHelper.printPdfFile(context, pdf, sale.invoiceNumber)
+                        },
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                    ) {
+                        Icon(Icons.Default.Print, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(strings.printInvoice, style = MaterialTheme.typography.labelSmall)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val pdf = PdfAndExportHelper.generateInvoicePdf(context, sale, items, settings, language)
+                            Toast.makeText(context, "PDF: ${pdf.name}", Toast.LENGTH_SHORT).show()
+                        },
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                    ) {
+                        Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(strings.downloadPdf, style = MaterialTheme.typography.labelSmall)
+                    }
+                    Button(
+                        onClick = {
+                            val pdf = PdfAndExportHelper.generateInvoicePdf(context, sale, items, settings, language)
+                            PdfAndExportHelper.shareFile(context, pdf, "application/pdf")
+                        },
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                    ) {
+                        Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(strings.sharePdf, style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(strings.close)
+            }
+        }
+    )
+}

@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">MR Shop</string>
+    <string name="channel_alerts_name">Shop Alerts</string>
+    <string name="channel_alerts_desc">Notifications for low stock, sales, sync status, and backups</string>
+</resources>

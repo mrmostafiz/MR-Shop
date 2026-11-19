@@ -1,0 +1,97 @@
+{
+  "entities": {
+    "ShopRecordCloud": {
+      "title": "ShopRecordCloud",
+      "description": "Synchronized business transaction or entity record for MR Shop (no password hashes stored)",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the shop owner" },
+        "entityType": { "type": "string", "enum": ["PRODUCTS", "SALES", "SALE_ITEMS", "PAYMENTS", "EXPENSES", "CUSTOMERS", "SUPPLIERS", "STOCK_HISTORY", "CASH_BOOK", "AUDIT_LOGS", "USERS", "SETTINGS"] },
+        "entityUuid": { "type": "string" },
+        "operation": { "type": "string", "enum": ["UPSERT", "DELETE"] },
+        "payloadSummary": { "type": "string", "description": "Sanitized entity summary JSON (passwords excluded)" },
+        "checksum": { "type": "string", "description": "SHA-256 checksum for deduplication and integrity" },
+        "sourceDevice": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp written via FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp written via FieldValue.serverTimestamp()" }
+      },
+      "required": ["userId", "entityType", "entityUuid", "operation", "payloadSummary", "checksum", "createdAt", "updatedAt"]
+    },
+    "BackupManifestCloud": {
+      "title": "BackupManifestCloud",
+      "description": "Cloud index metadata and integrity checksum for an encrypted Google Drive backup",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "driveFileId": { "type": "string" },
+        "fileName": { "type": "string" },
+        "tier": { "type": "string", "enum": ["DAILY", "WEEKLY", "MONTHLY", "MANUAL"] },
+        "format": { "type": "string", "enum": ["JSON", "ZIP"] },
+        "periodKey": { "type": "string" },
+        "fileSizeBytes": { "type": "integer" },
+        "sha256Checksum": { "type": "string" },
+        "keyFingerprint": { "type": "string" },
+        "status": { "type": "string", "enum": ["COMPLETED", "FAILED", "RESTORED"] },
+        "protectedBackup": { "type": "boolean" },
+        "recordCount": { "type": "integer" },
+        "wrappedDek": { "type": "string" },
+        "wrappedSalt": { "type": "string" },
+        "wrappedIv": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "driveFileId", "fileName", "tier", "format", "periodKey", "fileSizeBytes", "sha256Checksum", "keyFingerprint", "status", "createdAt", "updatedAt"]
+    },
+    "KeyVaultCloud": {
+      "title": "KeyVaultCloud",
+      "description": "Passphrase-wrapped AES-256-GCM backup master key for cross-device and reinstall recovery",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "keyFingerprint": { "type": "string" },
+        "wrappedKeyCiphertext": { "type": "string" },
+        "iv": { "type": "string" },
+        "salt": { "type": "string" },
+        "iterations": { "type": "integer" },
+        "deviceLabel": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "keyFingerprint", "wrappedKeyCiphertext", "iv", "salt", "iterations", "createdAt", "updatedAt"]
+    },
+    "SyncMetaCloud": {
+      "title": "SyncMetaCloud",
+      "description": "Device cloud sync telemetry and connection status",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "deviceName": { "type": "string" },
+        "pendingCount": { "type": "integer" },
+        "failedCount": { "type": "integer" },
+        "lastSyncStatus": { "type": "string" },
+        "appVersion": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "deviceName", "pendingCount", "failedCount", "lastSyncStatus", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/shop_records/{recordId}": {
+      "schema": { "$ref": "#/entities/ShopRecordCloud" },
+      "description": "Synced MR Shop business records scoped strictly to the authenticated owner UID"
+    },
+    "/users/{userId}/backup_manifests/{manifestId}": {
+      "schema": { "$ref": "#/entities/BackupManifestCloud" },
+      "description": "Encrypted Google Drive backup manifests for cross-device discovery and integrity verification"
+    },
+    "/users/{userId}/key_vault/{vaultId}": {
+      "schema": { "$ref": "#/entities/KeyVaultCloud" },
+      "description": "Passphrase-protected backup key vault for recovering encrypted Drive backups on new devices"
+    },
+    "/users/{userId}/sync_meta/{metaId}": {
+      "schema": { "$ref": "#/entities/SyncMetaCloud" },
+      "description": "Per-device sync telemetry for Backup & Recovery Dashboard"
+    }
+  }
+}

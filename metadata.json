@@ -1,0 +1,6 @@
+{
+  "name": "MR Shop",
+  "description": "Offline-first Electronics Retail and Wholesale Shop Management Android Application with POS, Inventory, Accounting, and Google Sheets Sync",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

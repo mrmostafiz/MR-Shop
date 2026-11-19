@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <cache-path name="shared_exports" path="exports/" />
+    <files-path name="app_exports" path="exports/" />
+    <files-path name="app_invoices" path="invoices/" />
+    <files-path name="app_backups" path="backups/" />
+</paths>

@@ -1,0 +1,1216 @@
+package com.example.data.repository
+
+import android.content.Context
+import androidx.room.withTransaction
+import com.example.data.database.MrShopDatabase
+import com.example.data.entities.AppAlertEntity
+import com.example.data.entities.AuditLogEntity
+import com.example.data.entities.CashBookEntryEntity
+import com.example.data.entities.CustomerEntity
+import com.example.data.entities.DriveBackupRecordEntity
+import com.example.data.entities.ExpenseEntity
+import com.example.data.entities.PaymentEntity
+import com.example.data.entities.ProductEntity
+import com.example.data.entities.SaleEntity
+import com.example.data.entities.SaleItemEntity
+import com.example.data.entities.StockMovementEntity
+import com.example.data.entities.SupplierEntity
+import com.example.data.entities.SyncQueueEntity
+import com.example.data.entities.UserEntity
+import com.example.domain.models.AppPermission
+import com.example.domain.models.PaymentMethodType
+import com.example.domain.models.PosCartItem
+import com.example.domain.models.StockMovementType
+import com.example.domain.models.SyncSummary
+import com.example.domain.models.UserRole
+import com.example.sync.SyncManager
+import com.example.sync.drive.DriveBackupManager
+import com.example.sync.firebase.FirebaseSyncRepository
+import com.example.sync.queue.SyncPayloadMapper
+import com.example.utils.DateTimeUtils
+import com.example.utils.PasswordHasher
+import com.example.utils.SecurePreferences
+import com.example.utils.ShopNotificationHelper
+import android.util.Base64
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import java.security.SecureRandom
+import java.util.UUID
+
+sealed class AuthResult {
+    data class Success(val user: UserEntity) : AuthResult()
+    data class Error(val reason: String) : AuthResult()
+}
+
+class ShopRepository(
+    private val context: Context,
+    val db: MrShopDatabase,
+    val prefs: SecurePreferences,
+    val syncManager: SyncManager,
+    val driveBackupManager: DriveBackupManager = DriveBackupManager(context),
+    val firebaseSync: FirebaseSyncRepository = FirebaseSyncRepository(context)
+) {
+    val usersFlow: Flow<List<UserEntity>> = db.userDao().observeAll()
+    val productsFlow: Flow<List<ProductEntity>> = db.productDao().observeAll()
+    val lowStockProductsFlow: Flow<List<ProductEntity>> = db.productDao().observeLowStock()
+    val customersFlow: Flow<List<CustomerEntity>> = db.customerDao().observeAll()
+    val suppliersFlow: Flow<List<SupplierEntity>> = db.supplierDao().observeAll()
+    val salesFlow: Flow<List<SaleEntity>> = db.saleDao().observeAllSales()
+    val saleItemsFlow: Flow<List<SaleItemEntity>> = db.saleDao().observeAllSaleItems()
+    val paymentsFlow: Flow<List<PaymentEntity>> = db.paymentDao().observeAll()
+    val expensesFlow: Flow<List<ExpenseEntity>> = db.expenseDao().observeAll()
+    val stockMovementsFlow: Flow<List<StockMovementEntity>> = db.stockMovementDao().observeRecent()
+    val cashBookFlow: Flow<List<CashBookEntryEntity>> = db.cashBookDao().observeAll()
+    val syncQueueFlow: Flow<List<SyncQueueEntity>> = db.syncQueueDao().observeAll()
+    val auditLogsFlow: Flow<List<AuditLogEntity>> = db.auditLogDao().observeRecent()
+    val alertsFlow: Flow<List<AppAlertEntity>> = db.appAlertDao().observeAll()
+    val unreadAlertsCountFlow: Flow<Int> = db.appAlertDao().observeUnreadCount()
+    val driveBackupsFlow: Flow<List<DriveBackupRecordEntity>> = db.driveBackupDao().observeAll()
+
+    val syncSummaryFlow: Flow<SyncSummary> = combine(
+        db.syncQueueDao().observePendingCount(),
+        db.syncQueueDao().observeSyncingCount(),
+        db.syncQueueDao().observeSyncedCount(),
+        db.syncQueueDao().observeFailedCount()
+    ) { pending, syncing, synced, failed ->
+        SyncSummary(pending, syncing, synced, failed)
+    }
+
+    suspend fun ensureSeeded() {
+        db.withTransaction {
+            if (db.userDao().count() == 0) {
+                val admin = UserEntity(
+                    username = "admin",
+                    fullName = "Shop Administrator",
+                    passwordHash = PasswordHasher.hashPassword("ChangeMe123!"),
+                    role = UserRole.ADMINISTRATOR.name,
+                    permissionsRaw = AppPermission.serialize(AppPermission.defaultForRole(UserRole.ADMINISTRATOR)),
+                    mustChangePassword = true,
+                    isActive = true
+                )
+                db.userDao().upsert(admin)
+                enqueueSync("USERS", admin.uuid, "UPSERT", SyncPayloadMapper.userToJson(admin), admin.uuid)
+            }
+            if (db.customerDao().findDefault() == null) {
+                val general = CustomerEntity(
+                    name = "General Customer (সাধারণ ক্রেতা)",
+                    phone = "",
+                    address = "",
+                    isDefault = true
+                )
+                db.customerDao().upsert(general)
+                enqueueSync("CUSTOMERS", general.uuid, "UPSERT", SyncPayloadMapper.customerToJson(general), "system")
+            }
+        }
+    }
+
+    suspend fun login(username: String, password: String): AuthResult {
+        ensureSeeded()
+        val user = db.userDao().findByUsername(username.trim())
+            ?: return AuthResult.Error("INVALID_CREDENTIALS")
+        if (!user.isActive) return AuthResult.Error("ACCOUNT_DISABLED")
+        if (!PasswordHasher.verifyPassword(password, user.passwordHash)) {
+            return AuthResult.Error("INVALID_CREDENTIALS")
+        }
+        prefs.setLoggedInUserUuid(user.uuid)
+        logAudit(user, "LOGIN", "USERS", user.uuid, "User signed in with password")
+        return AuthResult.Success(user)
+    }
+
+    suspend fun loginWithBiometric(userUuid: String): AuthResult {
+        ensureSeeded()
+        val settings = prefs.getSnapshot()
+        if (!settings.globalBiometricEnabled) {
+            return AuthResult.Error("BIOMETRIC_DISABLED")
+        }
+        val user = db.userDao().findByUuid(userUuid)
+            ?: return AuthResult.Error("BIOMETRIC_REVOKED")
+        if (!user.isActive) return AuthResult.Error("ACCOUNT_DISABLED")
+        if (!user.biometricEnabled) return AuthResult.Error("BIOMETRIC_REVOKED")
+        val token = prefs.getBiometricToken(user.uuid)
+        if (token.isBlank()) return AuthResult.Error("BIOMETRIC_REVOKED")
+        prefs.setLoggedInUserUuid(user.uuid)
+        logAudit(user, "LOGIN_BIOMETRIC", "USERS", user.uuid, "User signed in with biometric")
+        return AuthResult.Success(user)
+    }
+
+    suspend fun loginWithPin(username: String, pin: String): AuthResult {
+        ensureSeeded()
+        val settings = prefs.getSnapshot()
+        if (!settings.pinLoginEnabled) {
+            return AuthResult.Error("PIN_DISABLED")
+        }
+        val user = db.userDao().findByUsername(username.trim())
+            ?: return AuthResult.Error("INVALID_CREDENTIALS")
+        if (!user.isActive) return AuthResult.Error("ACCOUNT_DISABLED")
+        if (user.pinHash.isBlank() || !PasswordHasher.verifyPassword(pin.trim(), user.pinHash)) {
+            return AuthResult.Error("INVALID_PIN")
+        }
+        prefs.setLoggedInUserUuid(user.uuid)
+        logAudit(user, "LOGIN_PIN", "USERS", user.uuid, "User signed in with PIN")
+        return AuthResult.Success(user)
+    }
+
+    suspend fun setUserBiometricEnabled(userUuid: String, enabled: Boolean): Result<Unit> {
+        return runCatching {
+            val user = db.userDao().findByUuid(userUuid) ?: throw IllegalStateException("User not found")
+            val updated = user.copy(biometricEnabled = enabled, updatedAt = System.currentTimeMillis())
+            db.userDao().upsert(updated)
+            if (enabled) {
+                val randomToken = ByteArray(32).also { SecureRandom().nextBytes(it) }
+                prefs.storeBiometricToken(userUuid, Base64.encodeToString(randomToken, Base64.NO_WRAP))
+                logAudit(updated, "ENABLE_BIOMETRIC", "USERS", userUuid, "Biometric login enrolled")
+            } else {
+                prefs.clearBiometricToken(userUuid)
+                logAudit(updated, "DISABLE_BIOMETRIC", "USERS", userUuid, "Biometric login disabled")
+            }
+        }
+    }
+
+    suspend fun setUserPin(actor: UserEntity, targetUuid: String, pin: String): Result<Unit> {
+        val isSelf = actor.uuid == targetUuid
+        if (!isSelf && !hasPermission(actor, AppPermission.MANAGE_USERS)) {
+            return Result.failure(SecurityException("Permission denied"))
+        }
+        val cleanPin = pin.trim()
+        if (cleanPin.isNotEmpty() && (cleanPin.length < 4 || cleanPin.length > 8 || !cleanPin.all { it.isDigit() })) {
+            return Result.failure(IllegalArgumentException("PIN must be 4-8 digits"))
+        }
+        return runCatching {
+            val user = db.userDao().findByUuid(targetUuid) ?: throw IllegalStateException("User not found")
+            val newHash = if (cleanPin.isEmpty()) "" else PasswordHasher.hashPassword(cleanPin)
+            val updated = user.copy(pinHash = newHash, updatedAt = System.currentTimeMillis())
+            db.userDao().upsert(updated)
+            logAudit(actor, if (cleanPin.isEmpty()) "CLEAR_PIN" else "SET_PIN", "USERS", targetUuid, "PIN updated for ${user.username}")
+        }
+    }
+
+    suspend fun revokeUserSessionsAndBiometrics(actor: UserEntity, targetUuid: String): Result<Unit> {
+        if (!hasPermission(actor, AppPermission.MANAGE_USERS)) {
+            return Result.failure(SecurityException("Permission denied"))
+        }
+        return runCatching {
+            val target = db.userDao().findByUuid(targetUuid) ?: throw IllegalStateException("User not found")
+            val now = System.currentTimeMillis()
+            val updated = target.copy(
+                biometricEnabled = false,
+                sessionRevokedAt = now,
+                updatedAt = now
+            )
+            db.userDao().upsert(updated)
+            prefs.clearBiometricToken(targetUuid)
+            if (prefs.getSnapshot().loggedInUserUuid == targetUuid) {
+                prefs.setLoggedInUserUuid(null)
+            }
+            logAudit(actor, "REVOKE_SESSION", "USERS", targetUuid, "Revoked biometric & sessions for ${target.username}")
+        }
+    }
+
+    suspend fun setBackupProtected(uuid: String, isProtected: Boolean) {
+        db.driveBackupDao().updateProtected(uuid, isProtected)
+    }
+
+    suspend fun logout(currentUser: UserEntity?) {
+        if (currentUser != null) {
+            logAudit(currentUser, "LOGOUT", "USERS", currentUser.uuid, "User signed out")
+        }
+        prefs.setLoggedInUserUuid(null)
+    }
+
+    suspend fun changePassword(userUuid: String, newPassword: String): UserEntity? {
+        val existing = db.userDao().findByUuid(userUuid) ?: return null
+        val updated = existing.copy(
+            passwordHash = PasswordHasher.hashPassword(newPassword),
+            mustChangePassword = false,
+            updatedAt = System.currentTimeMillis()
+        )
+        db.userDao().upsert(updated)
+        logAudit(updated, "CHANGE_PASSWORD", "USERS", updated.uuid, "Password updated")
+        return updated
+    }
+
+    suspend fun saveUser(
+        actor: UserEntity,
+        existingUuid: String?,
+        username: String,
+        fullName: String,
+        rawPassword: String?,
+        role: UserRole,
+        permissions: Set<AppPermission>,
+        isActive: Boolean
+    ): Result<UserEntity> {
+        if (!hasPermission(actor, AppPermission.MANAGE_USERS)) {
+            return Result.failure(SecurityException("Permission denied"))
+        }
+        return runCatching {
+            val now = System.currentTimeMillis()
+            val existing = existingUuid?.let { db.userDao().findByUuid(it) }
+            val passwordHash = when {
+                !rawPassword.isNullOrBlank() -> PasswordHasher.hashPassword(rawPassword)
+                existing != null -> existing.passwordHash
+                else -> throw IllegalArgumentException("Password is required")
+            }
+            val user = UserEntity(
+                id = existing?.id ?: 0L,
+                uuid = existing?.uuid ?: UUID.randomUUID().toString(),
+                username = username.trim(),
+                fullName = fullName.trim(),
+                passwordHash = passwordHash,
+                role = role.name,
+                permissionsRaw = AppPermission.serialize(permissions),
+                mustChangePassword = existing?.mustChangePassword ?: false,
+                isActive = isActive,
+                createdAt = existing?.createdAt ?: now,
+                updatedAt = now,
+                syncStatus = "PENDING"
+            )
+            db.withTransaction {
+                db.userDao().upsert(user)
+                enqueueSync("USERS", user.uuid, "UPSERT", SyncPayloadMapper.userToJson(user), actor.uuid)
+                logAuditInternal(actor, "SAVE_USER", "USERS", user.uuid, "Saved user ${user.username} (${role.name})")
+            }
+            syncManager.scheduleImmediateSync()
+            user
+        }
+    }
+
+    suspend fun deleteUser(actor: UserEntity, targetUuid: String): Result<Unit> {
+        if (!hasPermission(actor, AppPermission.MANAGE_USERS) || actor.uuid == targetUuid) {
+            return Result.failure(SecurityException("Cannot delete user"))
+        }
+        return runCatching {
+            db.withTransaction {
+                db.userDao().deleteByUuid(targetUuid)
+                enqueueSync("USERS", targetUuid, "DELETE", "{\"uuid\":\"$targetUuid\"}", actor.uuid)
+                logAuditInternal(actor, "DELETE_USER", "USERS", targetUuid, "Deleted user")
+            }
+            syncManager.scheduleImmediateSync()
+        }
+    }
+
+    suspend fun findProductByBarcode(barcode: String): ProductEntity? =
+        db.productDao().findByBarcode(barcode.trim())
+
+    suspend fun isBarcodeDuplicate(barcode: String, excludeProductId: Long): Boolean {
+        if (barcode.isBlank()) return false
+        return db.productDao().countDuplicateBarcode(barcode.trim(), excludeProductId) > 0
+    }
+
+    suspend fun saveProduct(actor: UserEntity, product: ProductEntity): Result<ProductEntity> {
+        if (!hasPermission(actor, AppPermission.MANAGE_PRODUCTS)) {
+            return Result.failure(SecurityException("Permission denied"))
+        }
+        return runCatching {
+            val now = System.currentTimeMillis()
+            val isNew = product.id == 0L
+            lateinit var saved: ProductEntity
+            db.withTransaction {
+                val existing = if (!isNew) db.productDao().findById(product.id) else null
+                val toSave = product.copy(
+                    updatedAt = now,
+                    createdAt = existing?.createdAt ?: now,
+                    syncStatus = "PENDING"
+                )
+                val newId = db.productDao().upsert(toSave)
+                saved = toSave.copy(id = if (toSave.id > 0) toSave.id else newId)
+                enqueueSync("PRODUCTS", saved.uuid, "UPSERT", SyncPayloadMapper.productToJson(saved), actor.uuid)
+
+                if (isNew && saved.currentStock > 0) {
+                    val movement = StockMovementEntity(
+                        productId = saved.id,
+                        productUuid = saved.uuid,
+                        productName = saved.name,
+                        movementType = StockMovementType.OPENING.name,
+                        quantityDelta = saved.currentStock,
+                        stockBefore = 0,
+                        stockAfter = saved.currentStock,
+                        unitCost = saved.purchasePrice,
+                        notes = "Opening stock on product creation",
+                        userId = actor.uuid
+                    )
+                    db.stockMovementDao().insert(movement)
+                    enqueueSync("STOCK_HISTORY", movement.uuid, "UPSERT", SyncPayloadMapper.stockMovementToJson(movement), actor.uuid)
+                }
+                logAuditInternal(actor, if (isNew) "CREATE_PRODUCT" else "UPDATE_PRODUCT", "PRODUCTS", saved.uuid, saved.name)
+            }
+            checkLowStockAlert(saved)
+            syncManager.scheduleImmediateSync()
+            saved
+        }
+    }
+
+    suspend fun bulkImportProducts(actor: UserEntity, products: List<ProductEntity>): Result<Int> {
+        if (!hasPermission(actor, AppPermission.MANAGE_PRODUCTS)) {
+            return Result.failure(SecurityException("Permission denied"))
+        }
+        return runCatching {
+            var count = 0
+            db.withTransaction {
+                for (p in products) {
+                    val newId = db.productDao().upsert(p)
+                    val saved = p.copy(id = newId)
+                    enqueueSync("PRODUCTS", saved.uuid, "UPSERT", SyncPayloadMapper.productToJson(saved), actor.uuid)
+                    if (saved.currentStock > 0) {
+                        val mv = StockMovementEntity(
+                            productId = saved.id,
+                            productUuid = saved.uuid,
+                            productName = saved.name,
+                            movementType = StockMovementType.OPENING.name,
+                            quantityDelta = saved.currentStock,
+                            stockBefore = 0,
+                            stockAfter = saved.currentStock,
+                            unitCost = saved.purchasePrice,
+                            notes = "Bulk CSV import",
+                            userId = actor.uuid
+                        )
+                        db.stockMovementDao().insert(mv)
+                        enqueueSync("STOCK_HISTORY", mv.uuid, "UPSERT", SyncPayloadMapper.stockMovementToJson(mv), actor.uuid)
+                    }
+                    count++
+                }
+                logAuditInternal(actor, "BULK_IMPORT", "PRODUCTS", "batch", "Imported $count products")
+            }
+            syncManager.scheduleImmediateSync()
+            count
+        }
+    }
+
+    /**
+     * Deletes a product only if it has no historical sales/stock movements; otherwise deactivates it.
+     */
+    suspend fun deleteProductSafely(actor: UserEntity, product: ProductEntity): Result<Boolean> {
+        if (!hasPermission(actor, AppPermission.MANAGE_PRODUCTS)) {
+            return Result.failure(SecurityException("Permission denied"))
+        }
+        return runCatching {
+            val hasSales = db.productDao().countSalesForProduct(product.id) > 0
+            val hasMovements = db.productDao().countMovementsForProduct(product.id) > 0
+            val hardDeleted = !hasSales && !hasMovements
+            db.withTransaction {
+                if (hardDeleted) {
+                    db.productDao().deleteById(product.id)
+                    enqueueSync("PRODUCTS", product.uuid, "DELETE", "{\"uuid\":\"${product.uuid}\"}", actor.uuid)
+                    logAuditInternal(actor, "DELETE_PRODUCT", "PRODUCTS", product.uuid, "Deleted ${product.name}")
+                } else {
+                    val deactivated = product.copy(status = "INACTIVE", updatedAt = System.currentTimeMillis())
+                    db.productDao().upsert(deactivated)
+                    enqueueSync("PRODUCTS", deactivated.uuid, "UPSERT", SyncPayloadMapper.productToJson(deactivated), actor.uuid)
+                    logAuditInternal(actor, "DEACTIVATE_PRODUCT", "PRODUCTS", product.uuid, "Deactivated ${product.name} (has history)")
+                }
+            }
+            syncManager.scheduleImmediateSync()
+            hardDeleted
+        }
+    }
+
+    suspend fun recordStockMovementAtomic(
+        actor: UserEntity,
+        productId: Long,
+        movementType: StockMovementType,
+        quantity: Int,
+        unitCost: Double,
+        isPositiveAdjustment: Boolean = movementType.isAddition,
+        supplierId: Long? = null,
+        paidToSupplier: Double = 0.0,
+        paymentMethod: PaymentMethodType = PaymentMethodType.CASH,
+        notes: String = ""
+    ): Result<StockMovementEntity> {
+        if (!hasPermission(actor, AppPermission.MANAGE_STOCK)) {
+            return Result.failure(SecurityException("Permission denied"))
+        }
+        if (quantity <= 0) return Result.failure(IllegalArgumentException("Quantity must be positive"))
+        val settings = prefs.getSnapshot()
+
+        return runCatching {
+            lateinit var savedMovement: StockMovementEntity
+            lateinit var updatedProduct: ProductEntity
+            db.withTransaction {
+                val product = db.productDao().findById(productId)
+                    ?: throw IllegalStateException("Product not found")
+                val delta = when (movementType) {
+                    StockMovementType.ADJUSTMENT -> if (isPositiveAdjustment) quantity else -quantity
+                    else -> if (movementType.isAddition) quantity else -quantity
+                }
+                val newStock = product.currentStock + delta
+                if (newStock < 0 && !settings.allowNegativeStock) {
+                    throw IllegalStateException("NEGATIVE_STOCK_BLOCKED")
+                }
+
+                val now = System.currentTimeMillis()
+                updatedProduct = product.copy(
+                    currentStock = newStock,
+                    purchasePrice = if (movementType == StockMovementType.PURCHASE && unitCost > 0) unitCost else product.purchasePrice,
+                    updatedAt = now,
+                    syncStatus = "PENDING"
+                )
+                db.productDao().upsert(updatedProduct)
+                enqueueSync("PRODUCTS", updatedProduct.uuid, "UPSERT", SyncPayloadMapper.productToJson(updatedProduct), actor.uuid)
+
+                savedMovement = StockMovementEntity(
+                    productId = product.id,
+                    productUuid = product.uuid,
+                    productName = product.name,
+                    movementType = movementType.name,
+                    quantityDelta = delta,
+                    stockBefore = product.currentStock,
+                    stockAfter = newStock,
+                    unitCost = if (unitCost > 0) unitCost else product.purchasePrice,
+                    notes = notes,
+                    userId = actor.uuid,
+                    createdAt = now
+                )
+                db.stockMovementDao().insert(savedMovement)
+                enqueueSync("STOCK_HISTORY", savedMovement.uuid, "UPSERT", SyncPayloadMapper.stockMovementToJson(savedMovement), actor.uuid)
+
+                if (movementType == StockMovementType.PURCHASE && supplierId != null) {
+                    val supplier = db.supplierDao().findById(supplierId)
+                    if (supplier != null) {
+                        val totalPurchaseCost = quantity * unitCost
+                        val paid = paidToSupplier.coerceIn(0.0, totalPurchaseCost)
+                        val due = (totalPurchaseCost - paid).coerceAtLeast(0.0)
+                        val updatedSupplier = supplier.copy(
+                            totalPurchased = supplier.totalPurchased + totalPurchaseCost,
+                            totalPaid = supplier.totalPaid + paid,
+                            totalDue = supplier.totalDue + due,
+                            updatedAt = now
+                        )
+                        db.supplierDao().upsert(updatedSupplier)
+                        enqueueSync("SUPPLIERS", updatedSupplier.uuid, "UPSERT", SyncPayloadMapper.supplierToJson(updatedSupplier), actor.uuid)
+
+                        if (paid > 0) {
+                            val pay = PaymentEntity(
+                                referenceType = "PURCHASE",
+                                referenceUuid = savedMovement.uuid,
+                                partyType = "SUPPLIER",
+                                partyId = supplier.id,
+                                partyName = supplier.name,
+                                amount = paid,
+                                paymentMethod = paymentMethod.name,
+                                direction = "OUT",
+                                notes = "Purchase: ${product.name} x$quantity",
+                                userId = actor.uuid,
+                                paymentDate = now
+                            )
+                            db.paymentDao().upsert(pay)
+                            enqueueSync("PAYMENTS", pay.uuid, "UPSERT", SyncPayloadMapper.paymentToJson(pay), actor.uuid)
+                            if (paymentMethod == PaymentMethodType.CASH) {
+                                appendCashBookEntryInternal("CASH_OUT", "SUPPLIER_PAYMENT", pay.uuid, "Purchase from ${supplier.name}", paid, actor.uuid, now)
+                            }
+                        }
+                    }
+                }
+
+                logAuditInternal(actor, "STOCK_${movementType.name}", "STOCK_HISTORY", savedMovement.uuid, "${product.name}: $delta -> $newStock")
+            }
+            checkLowStockAlert(updatedProduct)
+            syncManager.scheduleImmediateSync()
+            savedMovement
+        }
+    }
+
+    /**
+     * Atomic POS Sale Creation:
+     * 1. Validates stock (prevents negative stock unless admin enabled)
+     * 2. Saves SaleEntity & SaleItemEntity rows
+     * 3. Reduces ProductEntity stock & inserts StockMovementEntity (SALE)
+     * 4. Records PaymentEntity ONLY for paidAmount > 0
+     * 5. Records CashBookEntryEntity ONLY if paidAmount > 0 and paymentMethod == CASH
+     * 6. Updates CustomerEntity totals (totalPurchase, totalPaid, totalDue)
+     * 7. Queues SyncQueueEntity events & AuditLog
+     */
+    suspend fun createSaleAtomic(
+        actor: UserEntity,
+        cartItems: List<PosCartItem>,
+        invoiceDiscount: Double,
+        paidAmount: Double,
+        paymentMethod: PaymentMethodType,
+        customPaymentMethod: String,
+        selectedCustomer: CustomerEntity?,
+        manualCustomerName: String,
+        manualCustomerPhone: String,
+        notes: String
+    ): Result<SaleEntity> {
+        if (!hasPermission(actor, AppPermission.CREATE_SALES)) {
+            return Result.failure(SecurityException("Permission denied"))
+        }
+        if (cartItems.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Cart is empty"))
+        }
+        val settings = prefs.getSnapshot()
+
+        return runCatching {
+            val now = System.currentTimeMillis()
+            val subtotal = cartItems.sumOf { it.lineTotal }
+            val cleanDiscount = invoiceDiscount.coerceIn(0.0, subtotal)
+            val grandTotal = (subtotal - cleanDiscount).coerceAtLeast(0.0)
+            val cleanPaid = paidAmount.coerceIn(0.0, grandTotal)
+            val dueAmount = (grandTotal - cleanPaid).coerceAtLeast(0.0)
+            val totalCost = cartItems.sumOf { it.lineCost }
+            val grossProfit = grandTotal - totalCost
+
+            lateinit var savedSale: SaleEntity
+            val updatedProducts = mutableListOf<ProductEntity>()
+
+            db.withTransaction {
+                // Resolve or create customer
+                var customerEntity: CustomerEntity? = selectedCustomer
+                if (customerEntity == null && manualCustomerName.isNotBlank()) {
+                    val createdCustomer = CustomerEntity(
+                        name = manualCustomerName.trim(),
+                        phone = manualCustomerPhone.trim(),
+                        createdAt = now,
+                        updatedAt = now
+                    )
+                    val cid = db.customerDao().upsert(createdCustomer)
+                    customerEntity = createdCustomer.copy(id = cid)
+                    enqueueSync("CUSTOMERS", customerEntity.uuid, "UPSERT", SyncPayloadMapper.customerToJson(customerEntity), actor.uuid)
+                }
+                val finalCustomerName = customerEntity?.name ?: "General Customer (সাধারণ ক্রেতা)"
+                val finalCustomerPhone = customerEntity?.phone ?: manualCustomerPhone.trim()
+
+                val saleUuid = UUID.randomUUID().toString()
+                val invoiceNumber = DateTimeUtils.generateInvoiceNumber()
+
+                val sale = SaleEntity(
+                    uuid = saleUuid,
+                    invoiceNumber = invoiceNumber,
+                    customerId = customerEntity?.id,
+                    customerUuid = customerEntity?.uuid ?: "",
+                    customerName = finalCustomerName,
+                    customerPhone = finalCustomerPhone,
+                    subtotal = subtotal,
+                    discountAmount = cleanDiscount,
+                    grandTotal = grandTotal,
+                    paidAmount = cleanPaid,
+                    dueAmount = dueAmount,
+                    totalPurchaseCost = totalCost,
+                    grossProfit = grossProfit,
+                    paymentMethod = paymentMethod.name,
+                    customPaymentMethod = customPaymentMethod.trim(),
+                    notes = notes.trim(),
+                    userId = actor.uuid,
+                    userName = actor.fullName,
+                    saleDate = now,
+                    createdAt = now,
+                    updatedAt = now
+                )
+                val saleId = db.saleDao().upsertSale(sale)
+                savedSale = sale.copy(id = saleId)
+                enqueueSync("SALES", savedSale.uuid, "UPSERT", SyncPayloadMapper.saleToJson(savedSale), actor.uuid)
+
+                // Process items & deduct stock
+                val saleItemEntities = mutableListOf<SaleItemEntity>()
+                for (cartItem in cartItems) {
+                    val freshProduct = db.productDao().findById(cartItem.product.id)
+                        ?: throw IllegalStateException("Product missing: ${cartItem.product.name}")
+                    val newStock = freshProduct.currentStock - cartItem.quantity
+                    if (newStock < 0 && !settings.allowNegativeStock) {
+                        throw IllegalStateException("NEGATIVE_STOCK_BLOCKED:${freshProduct.name}")
+                    }
+                    val updatedProduct = freshProduct.copy(
+                        currentStock = newStock,
+                        updatedAt = now,
+                        syncStatus = "PENDING"
+                    )
+                    db.productDao().upsert(updatedProduct)
+                    updatedProducts.add(updatedProduct)
+                    enqueueSync("PRODUCTS", updatedProduct.uuid, "UPSERT", SyncPayloadMapper.productToJson(updatedProduct), actor.uuid)
+
+                    val movement = StockMovementEntity(
+                        productId = freshProduct.id,
+                        productUuid = freshProduct.uuid,
+                        productName = freshProduct.name,
+                        movementType = StockMovementType.SALE.name,
+                        quantityDelta = -cartItem.quantity,
+                        stockBefore = freshProduct.currentStock,
+                        stockAfter = newStock,
+                        unitCost = freshProduct.purchasePrice,
+                        referenceUuid = savedSale.uuid,
+                        notes = "Invoice $invoiceNumber",
+                        userId = actor.uuid,
+                        createdAt = now
+                    )
+                    db.stockMovementDao().insert(movement)
+                    enqueueSync("STOCK_HISTORY", movement.uuid, "UPSERT", SyncPayloadMapper.stockMovementToJson(movement), actor.uuid)
+
+                    val lineEntity = SaleItemEntity(
+                        saleId = saleId,
+                        saleUuid = savedSale.uuid,
+                        productId = freshProduct.id,
+                        productUuid = freshProduct.uuid,
+                        productName = freshProduct.name,
+                        sku = freshProduct.sku,
+                        quantity = cartItem.quantity,
+                        unitPrice = cartItem.unitPrice,
+                        purchasePrice = freshProduct.purchasePrice,
+                        discount = cartItem.itemDiscount,
+                        lineTotal = cartItem.lineTotal,
+                        lineProfit = cartItem.lineProfit,
+                        warrantyPeriod = freshProduct.warrantyPeriod,
+                        serialOrImei = freshProduct.serialOrImei
+                    )
+                    saleItemEntities.add(lineEntity)
+                    enqueueSync("SALE_ITEMS", lineEntity.uuid, "UPSERT", SyncPayloadMapper.saleItemToJson(lineEntity), actor.uuid)
+                }
+                db.saleDao().upsertSaleItems(saleItemEntities)
+
+                // Separate payment ledger — NEVER count unpaid due as cash received
+                if (cleanPaid > 0.0) {
+                    val payment = PaymentEntity(
+                        referenceType = "SALE",
+                        referenceUuid = savedSale.uuid,
+                        partyType = "CUSTOMER",
+                        partyId = customerEntity?.id,
+                        partyName = finalCustomerName,
+                        amount = cleanPaid,
+                        paymentMethod = paymentMethod.name,
+                        customPaymentMethod = customPaymentMethod.trim(),
+                        direction = "IN",
+                        notes = "Invoice $invoiceNumber",
+                        userId = actor.uuid,
+                        paymentDate = now
+                    )
+                    db.paymentDao().upsert(payment)
+                    enqueueSync("PAYMENTS", payment.uuid, "UPSERT", SyncPayloadMapper.paymentToJson(payment), actor.uuid)
+
+                    if (paymentMethod == PaymentMethodType.CASH) {
+                        appendCashBookEntryInternal(
+                            entryType = "CASH_IN",
+                            sourceType = "SALE",
+                            referenceUuid = savedSale.uuid,
+                            description = "Sale $invoiceNumber ($finalCustomerName)",
+                            amount = cleanPaid,
+                            userId = actor.uuid,
+                            timestamp = now
+                        )
+                    }
+                }
+
+                // Update customer ledger
+                if (customerEntity != null) {
+                    val updatedCust = customerEntity.copy(
+                        totalPurchase = customerEntity.totalPurchase + grandTotal,
+                        totalPaid = customerEntity.totalPaid + cleanPaid,
+                        totalDue = customerEntity.totalDue + dueAmount,
+                        updatedAt = now
+                    )
+                    db.customerDao().upsert(updatedCust)
+                    enqueueSync("CUSTOMERS", updatedCust.uuid, "UPSERT", SyncPayloadMapper.customerToJson(updatedCust), actor.uuid)
+                }
+
+                logAuditInternal(
+                    actor,
+                    "CREATE_SALE",
+                    "SALES",
+                    savedSale.uuid,
+                    "Invoice $invoiceNumber Total=$grandTotal Paid=$cleanPaid Due=$dueAmount"
+                )
+            }
+
+            updatedProducts.forEach { checkLowStockAlert(it) }
+            if (settings.notifyNewSale) {
+                createAlertIfAbsent(
+                    alertKey = "sale_${savedSale.uuid}",
+                    title = "New Sale: ${savedSale.invoiceNumber}",
+                    message = "${savedSale.customerName} — ৳${savedSale.grandTotal.toInt()}",
+                    type = "SALE"
+                )
+            }
+            if (dueAmount > 0 && settings.notifyDueAlert) {
+                createAlertIfAbsent(
+                    alertKey = "due_${savedSale.uuid}",
+                    title = "Customer Due Recorded",
+                    message = "${savedSale.customerName}: ৳${dueAmount.toInt()}",
+                    type = "DUE"
+                )
+            }
+            syncManager.scheduleImmediateSync()
+            savedSale
+        }
+    }
+
+    suspend fun getSaleItems(saleId: Long): List<SaleItemEntity> =
+        db.saleDao().getItemsForSale(saleId)
+
+    suspend fun processSaleReturnAtomic(
+        actor: UserEntity,
+        sale: SaleEntity,
+        item: SaleItemEntity,
+        returnQty: Int
+    ): Result<Unit> {
+        if (!hasPermission(actor, AppPermission.CREATE_SALES) && !hasPermission(actor, AppPermission.MANAGE_STOCK)) {
+            return Result.failure(SecurityException("Permission denied"))
+        }
+        val returnable = item.quantity - item.returnedQuantity
+        if (returnQty <= 0 || returnQty > returnable) {
+            return Result.failure(IllegalArgumentException("Invalid return quantity"))
+        }
+
+        return runCatching {
+            val now = System.currentTimeMillis()
+            val unitNet = item.lineTotal / item.quantity.coerceAtLeast(1)
+            val refundAmount = unitNet * returnQty
+            val costRecovered = item.purchasePrice * returnQty
+            val profitReversed = refundAmount - costRecovered
+
+            db.withTransaction {
+                val product = db.productDao().findById(item.productId)
+                if (product != null) {
+                    val updatedProduct = product.copy(
+                        currentStock = product.currentStock + returnQty,
+                        updatedAt = now
+                    )
+                    db.productDao().upsert(updatedProduct)
+                    enqueueSync("PRODUCTS", updatedProduct.uuid, "UPSERT", SyncPayloadMapper.productToJson(updatedProduct), actor.uuid)
+
+                    val mv = StockMovementEntity(
+                        productId = product.id,
+                        productUuid = product.uuid,
+                        productName = product.name,
+                        movementType = StockMovementType.RETURN.name,
+                        quantityDelta = returnQty,
+                        stockBefore = product.currentStock,
+                        stockAfter = updatedProduct.currentStock,
+                        unitCost = item.purchasePrice,
+                        referenceUuid = sale.uuid,
+                        notes = "Return from ${sale.invoiceNumber}",
+                        userId = actor.uuid,
+                        createdAt = now
+                    )
+                    db.stockMovementDao().insert(mv)
+                    enqueueSync("STOCK_HISTORY", mv.uuid, "UPSERT", SyncPayloadMapper.stockMovementToJson(mv), actor.uuid)
+                }
+
+                db.saleDao().updateSaleItem(item.copy(returnedQuantity = item.returnedQuantity + returnQty))
+
+                val newGrand = (sale.grandTotal - refundAmount).coerceAtLeast(0.0)
+                val dueReduction = minOf(sale.dueAmount, refundAmount)
+                val cashRefund = (refundAmount - dueReduction).coerceAtLeast(0.0)
+                val updatedSale = sale.copy(
+                    grandTotal = newGrand,
+                    dueAmount = (sale.dueAmount - dueReduction).coerceAtLeast(0.0),
+                    paidAmount = (sale.paidAmount - cashRefund).coerceAtLeast(0.0),
+                    totalPurchaseCost = (sale.totalPurchaseCost - costRecovered).coerceAtLeast(0.0),
+                    grossProfit = sale.grossProfit - profitReversed,
+                    updatedAt = now
+                )
+                db.saleDao().upsertSale(updatedSale)
+                enqueueSync("SALES", updatedSale.uuid, "UPSERT", SyncPayloadMapper.saleToJson(updatedSale), actor.uuid)
+
+                if (cashRefund > 0) {
+                    val refundPay = PaymentEntity(
+                        referenceType = "REFUND",
+                        referenceUuid = sale.uuid,
+                        partyType = "CUSTOMER",
+                        partyId = sale.customerId,
+                        partyName = sale.customerName,
+                        amount = cashRefund,
+                        paymentMethod = PaymentMethodType.CASH.name,
+                        direction = "OUT",
+                        notes = "Return refund ${sale.invoiceNumber}",
+                        userId = actor.uuid,
+                        paymentDate = now
+                    )
+                    db.paymentDao().upsert(refundPay)
+                    enqueueSync("PAYMENTS", refundPay.uuid, "UPSERT", SyncPayloadMapper.paymentToJson(refundPay), actor.uuid)
+                    appendCashBookEntryInternal("CASH_OUT", "REFUND", sale.uuid, "Return refund ${sale.invoiceNumber}", cashRefund, actor.uuid, now)
+                }
+
+                if (sale.customerId != null) {
+                    val cust = db.customerDao().findById(sale.customerId)
+                    if (cust != null) {
+                        val updatedCust = cust.copy(
+                            totalPurchase = (cust.totalPurchase - refundAmount).coerceAtLeast(0.0),
+                            totalPaid = (cust.totalPaid - cashRefund).coerceAtLeast(0.0),
+                            totalDue = (cust.totalDue - dueReduction).coerceAtLeast(0.0),
+                            updatedAt = now
+                        )
+                        db.customerDao().upsert(updatedCust)
+                        enqueueSync("CUSTOMERS", updatedCust.uuid, "UPSERT", SyncPayloadMapper.customerToJson(updatedCust), actor.uuid)
+                    }
+                }
+                logAuditInternal(actor, "SALE_RETURN", "SALES", sale.uuid, "Returned ${item.productName} x$returnQty")
+            }
+            syncManager.scheduleImmediateSync()
+        }
+    }
+
+    suspend fun saveExpenseAtomic(
+        actor: UserEntity,
+        title: String,
+        category: String,
+        amount: Double,
+        expenseDate: Long,
+        paymentMethod: PaymentMethodType,
+        customPaymentMethod: String,
+        description: String,
+        receiptImageUri: String
+    ): Result<ExpenseEntity> {
+        if (!hasPermission(actor, AppPermission.MANAGE_EXPENSES)) {
+            return Result.failure(SecurityException("Permission denied"))
+        }
+        return runCatching {
+            val now = System.currentTimeMillis()
+            lateinit var saved: ExpenseEntity
+            db.withTransaction {
+                val expense = ExpenseEntity(
+                    title = title.trim(),
+                    category = category.trim(),
+                    amount = amount,
+                    expenseDate = expenseDate,
+                    paymentMethod = paymentMethod.name,
+                    customPaymentMethod = customPaymentMethod.trim(),
+                    description = description.trim(),
+                    receiptImageUri = receiptImageUri,
+                    userId = actor.uuid,
+                    createdAt = now,
+                    updatedAt = now
+                )
+                val id = db.expenseDao().upsert(expense)
+                saved = expense.copy(id = id)
+                enqueueSync("EXPENSES", saved.uuid, "UPSERT", SyncPayloadMapper.expenseToJson(saved), actor.uuid)
+
+                val pay = PaymentEntity(
+                    referenceType = "EXPENSE",
+                    referenceUuid = saved.uuid,
+                    partyType = "EXPENSE",
+                    partyName = saved.title,
+                    amount = amount,
+                    paymentMethod = paymentMethod.name,
+                    customPaymentMethod = customPaymentMethod.trim(),
+                    direction = "OUT",
+                    notes = saved.category,
+                    userId = actor.uuid,
+                    paymentDate = expenseDate
+                )
+                db.paymentDao().upsert(pay)
+                enqueueSync("PAYMENTS", pay.uuid, "UPSERT", SyncPayloadMapper.paymentToJson(pay), actor.uuid)
+
+                if (paymentMethod == PaymentMethodType.CASH) {
+                    appendCashBookEntryInternal("CASH_OUT", "EXPENSE", saved.uuid, "${saved.title} (${saved.category})", amount, actor.uuid, expenseDate)
+                }
+                logAuditInternal(actor, "CREATE_EXPENSE", "EXPENSES", saved.uuid, "${saved.title}: $amount")
+            }
+            syncManager.scheduleImmediateSync()
+            saved
+        }
+    }
+
+    suspend fun saveCustomer(actor: UserEntity, customer: CustomerEntity): Result<CustomerEntity> {
+        if (!hasPermission(actor, AppPermission.MANAGE_CUSTOMERS)) {
+            return Result.failure(SecurityException("Permission denied"))
+        }
+        return runCatching {
+            val now = System.currentTimeMillis()
+            val toSave = customer.copy(updatedAt = now)
+            lateinit var saved: CustomerEntity
+            db.withTransaction {
+                val id = db.customerDao().upsert(toSave)
+                saved = toSave.copy(id = if (toSave.id > 0) toSave.id else id)
+                enqueueSync("CUSTOMERS", saved.uuid, "UPSERT", SyncPayloadMapper.customerToJson(saved), actor.uuid)
+                logAuditInternal(actor, "SAVE_CUSTOMER", "CUSTOMERS", saved.uuid, saved.name)
+            }
+            syncManager.scheduleImmediateSync()
+            saved
+        }
+    }
+
+    suspend fun deleteCustomerSafely(actor: UserEntity, customer: CustomerEntity): Result<Unit> {
+        if (!hasPermission(actor, AppPermission.MANAGE_CUSTOMERS) || customer.isDefault) {
+            return Result.failure(SecurityException("Cannot delete customer"))
+        }
+        return runCatching {
+            val hasSales = db.customerDao().countSalesForCustomer(customer.id) > 0
+            db.withTransaction {
+                if (hasSales) {
+                    db.customerDao().softDelete(customer.id, System.currentTimeMillis())
+                } else {
+                    db.customerDao().deleteById(customer.id)
+                }
+                enqueueSync("CUSTOMERS", customer.uuid, "DELETE", "{\"uuid\":\"${customer.uuid}\"}", actor.uuid)
+                logAuditInternal(actor, "DELETE_CUSTOMER", "CUSTOMERS", customer.uuid, customer.name)
+            }
+            syncManager.scheduleImmediateSync()
+        }
+    }
+
+    suspend fun saveSupplier(actor: UserEntity, supplier: SupplierEntity): Result<SupplierEntity> {
+        if (!hasPermission(actor, AppPermission.MANAGE_CUSTOMERS) && !hasPermission(actor, AppPermission.MANAGE_STOCK)) {
+            return Result.failure(SecurityException("Permission denied"))
+        }
+        return runCatching {
+            val now = System.currentTimeMillis()
+            lateinit var saved: SupplierEntity
+            db.withTransaction {
+                val id = db.supplierDao().upsert(supplier.copy(updatedAt = now))
+                saved = supplier.copy(id = if (supplier.id > 0) supplier.id else id, updatedAt = now)
+                enqueueSync("SUPPLIERS", saved.uuid, "UPSERT", SyncPayloadMapper.supplierToJson(saved), actor.uuid)
+                logAuditInternal(actor, "SAVE_SUPPLIER", "SUPPLIERS", saved.uuid, saved.name)
+            }
+            syncManager.scheduleImmediateSync()
+            saved
+        }
+    }
+
+    suspend fun collectCustomerDueAtomic(
+        actor: UserEntity,
+        customerId: Long,
+        amount: Double,
+        paymentMethod: PaymentMethodType,
+        customPaymentMethod: String,
+        notes: String
+    ): Result<Unit> {
+        if (!hasPermission(actor, AppPermission.MANAGE_PAYMENTS) && !hasPermission(actor, AppPermission.CREATE_SALES)) {
+            return Result.failure(SecurityException("Permission denied"))
+        }
+        if (amount <= 0) return Result.failure(IllegalArgumentException("Amount must be positive"))
+        return runCatching {
+            val now = System.currentTimeMillis()
+            lateinit var custName: String
+            db.withTransaction {
+                val cust = db.customerDao().findById(customerId) ?: throw IllegalStateException("Customer not found")
+                val collect = minOf(amount, cust.totalDue.coerceAtLeast(amount))
+                val updated = cust.copy(
+                    totalPaid = cust.totalPaid + collect,
+                    totalDue = (cust.totalDue - collect).coerceAtLeast(0.0),
+                    updatedAt = now
+                )
+                custName = updated.name
+                db.customerDao().upsert(updated)
+                enqueueSync("CUSTOMERS", updated.uuid, "UPSERT", SyncPayloadMapper.customerToJson(updated), actor.uuid)
+
+                val pay = PaymentEntity(
+                    referenceType = "DUE_COLLECTION",
+                    referenceUuid = updated.uuid,
+                    partyType = "CUSTOMER",
+                    partyId = updated.id,
+                    partyName = updated.name,
+                    amount = collect,
+                    paymentMethod = paymentMethod.name,
+                    customPaymentMethod = customPaymentMethod.trim(),
+                    direction = "IN",
+                    notes = notes.ifBlank { "Due collection" },
+                    userId = actor.uuid,
+                    paymentDate = now
+                )
+                db.paymentDao().upsert(pay)
+                enqueueSync("PAYMENTS", pay.uuid, "UPSERT", SyncPayloadMapper.paymentToJson(pay), actor.uuid)
+
+                if (paymentMethod == PaymentMethodType.CASH) {
+                    appendCashBookEntryInternal("CASH_IN", "DUE_COLLECTION", pay.uuid, "Due collected: ${updated.name}", collect, actor.uuid, now)
+                }
+                logAuditInternal(actor, "COLLECT_DUE", "CUSTOMERS", updated.uuid, "${updated.name}: $collect")
+            }
+            createAlertIfAbsent("due_pay_${now / 1000}", "Payment Received", "$custName — ৳${amount.toInt()}", "DUE")
+            syncManager.scheduleImmediateSync()
+        }
+    }
+
+    suspend fun paySupplierDueAtomic(
+        actor: UserEntity,
+        supplierId: Long,
+        amount: Double,
+        paymentMethod: PaymentMethodType,
+        customPaymentMethod: String,
+        notes: String
+    ): Result<Unit> {
+        if (!hasPermission(actor, AppPermission.MANAGE_PAYMENTS) && !hasPermission(actor, AppPermission.MANAGE_STOCK)) {
+            return Result.failure(SecurityException("Permission denied"))
+        }
+        if (amount <= 0) return Result.failure(IllegalArgumentException("Amount must be positive"))
+        return runCatching {
+            val now = System.currentTimeMillis()
+            db.withTransaction {
+                val sup = db.supplierDao().findById(supplierId) ?: throw IllegalStateException("Supplier not found")
+                val updated = sup.copy(
+                    totalPaid = sup.totalPaid + amount,
+                    totalDue = (sup.totalDue - amount).coerceAtLeast(0.0),
+                    updatedAt = now
+                )
+                db.supplierDao().upsert(updated)
+                enqueueSync("SUPPLIERS", updated.uuid, "UPSERT", SyncPayloadMapper.supplierToJson(updated), actor.uuid)
+
+                val pay = PaymentEntity(
+                    referenceType = "SUPPLIER_PAYMENT",
+                    referenceUuid = updated.uuid,
+                    partyType = "SUPPLIER",
+                    partyId = updated.id,
+                    partyName = updated.name,
+                    amount = amount,
+                    paymentMethod = paymentMethod.name,
+                    customPaymentMethod = customPaymentMethod.trim(),
+                    direction = "OUT",
+                    notes = notes.ifBlank { "Supplier due payment" },
+                    userId = actor.uuid,
+                    paymentDate = now
+                )
+                db.paymentDao().upsert(pay)
+                enqueueSync("PAYMENTS", pay.uuid, "UPSERT", SyncPayloadMapper.paymentToJson(pay), actor.uuid)
+
+                if (paymentMethod == PaymentMethodType.CASH) {
+                    appendCashBookEntryInternal("CASH_OUT", "SUPPLIER_PAYMENT", pay.uuid, "Paid supplier: ${updated.name}", amount, actor.uuid, now)
+                }
+                logAuditInternal(actor, "PAY_SUPPLIER", "SUPPLIERS", updated.uuid, "${updated.name}: $amount")
+            }
+            syncManager.scheduleImmediateSync()
+        }
+    }
+
+    suspend fun setOpeningCashAtomic(actor: UserEntity, amount: Double): Result<Unit> {
+        if (!hasPermission(actor, AppPermission.MANAGE_PAYMENTS) && !hasPermission(actor, AppPermission.CHANGE_SETTINGS)) {
+            return Result.failure(SecurityException("Permission denied"))
+        }
+        return runCatching {
+            val now = System.currentTimeMillis()
+            prefs.setOpeningCashBalance(amount)
+            db.withTransaction {
+                val entry = CashBookEntryEntity(
+                    entryType = "OPENING",
+                    sourceType = "MANUAL",
+                    description = "Opening Cash Balance",
+                    amount = amount,
+                    balanceAfter = amount,
+                    entryDate = now,
+                    userId = actor.uuid,
+                    createdAt = now
+                )
+                db.cashBookDao().insert(entry)
+                enqueueSync("CASH_BOOK", entry.uuid, "UPSERT", SyncPayloadMapper.cashBookToJson(entry), actor.uuid)
+            }
+            syncManager.scheduleImmediateSync()
+        }
+    }
+
+    suspend fun retryFailedSyncs() {
+        db.syncQueueDao().retryAllFailed(System.currentTimeMillis())
+        syncManager.scheduleImmediateSync()
+    }
+
+    suspend fun markAllAlertsRead() {
+        db.appAlertDao().markAllRead()
+    }
+
+    fun hasPermission(user: UserEntity, permission: AppPermission): Boolean {
+        val role = UserRole.fromName(user.role)
+        if (role == UserRole.ADMINISTRATOR) return true
+        val perms = AppPermission.deserialize(user.permissionsRaw, role)
+        return permission in perms
+    }
+
+    private suspend fun enqueueSync(
+        entityType: String,
+        entityUuid: String,
+        operation: String,
+        payloadJson: String,
+        userId: String
+    ) {
+        val item = SyncQueueEntity(
+            entityType = entityType,
+            entityUuid = entityUuid,
+            operation = operation,
+            payloadJson = payloadJson,
+            userId = userId,
+            status = "PENDING"
+        )
+        db.syncQueueDao().insert(item)
+    }
+
+    private suspend fun appendCashBookEntryInternal(
+        entryType: String,
+        sourceType: String,
+        referenceUuid: String,
+        description: String,
+        amount: Double,
+        userId: String,
+        timestamp: Long
+    ) {
+        val latest = db.cashBookDao().getLatest()
+        val prevBalance = latest?.balanceAfter ?: prefs.getSnapshot().openingCashBalance
+        val newBalance = when (entryType) {
+            "CASH_IN" -> prevBalance + amount
+            "CASH_OUT" -> prevBalance - amount
+            else -> amount
+        }
+        val entry = CashBookEntryEntity(
+            entryType = entryType,
+            sourceType = sourceType,
+            referenceUuid = referenceUuid,
+            description = description,
+            amount = amount,
+            balanceAfter = newBalance,
+            entryDate = timestamp,
+            userId = userId,
+            createdAt = timestamp
+        )
+        db.cashBookDao().insert(entry)
+        enqueueSync("CASH_BOOK", entry.uuid, "UPSERT", SyncPayloadMapper.cashBookToJson(entry), userId)
+    }
+
+    private suspend fun logAudit(
+        user: UserEntity,
+        action: String,
+        entityType: String,
+        entityUuid: String,
+        details: String
+    ) {
+        db.withTransaction {
+            logAuditInternal(user, action, entityType, entityUuid, details)
+        }
+    }
+
+    private suspend fun logAuditInternal(
+        user: UserEntity,
+        action: String,
+        entityType: String,
+        entityUuid: String,
+        details: String
+    ) {
+        val log = AuditLogEntity(
+            userId = user.uuid,
+            username = user.username,
+            action = action,
+            entityType = entityType,
+            entityUuid = entityUuid,
+            details = details
+        )
+        db.auditLogDao().insert(log)
+        enqueueSync("AUDIT_LOGS", log.uuid, "UPSERT", SyncPayloadMapper.auditLogToJson(log), user.uuid)
+    }
+
+    private suspend fun checkLowStockAlert(product: ProductEntity) {
+        if (product.status == "ACTIVE" && product.currentStock <= product.minStockAlert) {
+            val settings = prefs.getSnapshot()
+            val key = "low_stock_${product.uuid}_${product.currentStock}"
+            createAlertIfAbsent(
+                alertKey = key,
+                title = "Low Stock: ${product.name}",
+                message = "Remaining: ${product.currentStock} (Alert threshold: ${product.minStockAlert})",
+                type = "LOW_STOCK"
+            )
+            if (settings.notifyLowStock) {
+                ShopNotificationHelper.notifyOnce(
+                    context = context,
+                    dedupKey = "low_stock_${product.uuid}",
+                    title = "Low Stock: ${product.name}",
+                    message = "Remaining stock: ${product.currentStock}"
+                )
+            }
+        }
+    }
+
+    suspend fun createAlertIfAbsent(
+        alertKey: String,
+        title: String,
+        message: String,
+        type: String
+    ) {
+        db.appAlertDao().insertIgnore(
+            AppAlertEntity(
+                alertKey = alertKey,
+                title = title,
+                message = message,
+                type = type
+            )
+        )
+    }
+}

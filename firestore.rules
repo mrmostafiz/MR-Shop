@@ -1,0 +1,207 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidShopRecord(data) {
+      return data.userId is string &&
+             data.userId == request.auth.uid &&
+             data.userId.size() <= 128 &&
+             data.entityType is string &&
+             data.entityType in ['PRODUCTS', 'SALES', 'SALE_ITEMS', 'PAYMENTS', 'EXPENSES', 'CUSTOMERS', 'SUPPLIERS', 'STOCK_HISTORY', 'CASH_BOOK', 'AUDIT_LOGS', 'USERS', 'SETTINGS'] &&
+             data.entityUuid is string &&
+             data.entityUuid.size() >= 1 &&
+             data.entityUuid.size() <= 128 &&
+             data.operation is string &&
+             data.operation in ['UPSERT', 'DELETE'] &&
+             data.payloadSummary is string &&
+             data.payloadSummary.size() <= 32768 &&
+             !data.payloadSummary.matches('.*passwordHash.*') &&
+             data.checksum is string &&
+             data.checksum.size() >= 8 &&
+             data.checksum.size() <= 128 &&
+             (!('sourceDevice' in data) || (data.sourceDevice is string && data.sourceDevice.size() <= 128)) &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    function isValidBackupManifest(data) {
+      return data.userId is string &&
+             data.userId == request.auth.uid &&
+             data.userId.size() <= 128 &&
+             data.driveFileId is string &&
+             data.driveFileId.size() >= 1 &&
+             data.driveFileId.size() <= 256 &&
+             data.fileName is string &&
+             data.fileName.size() >= 1 &&
+             data.fileName.size() <= 256 &&
+             data.tier is string &&
+             data.tier in ['DAILY', 'WEEKLY', 'MONTHLY', 'MANUAL'] &&
+             data.format is string &&
+             data.format in ['JSON', 'ZIP'] &&
+             data.periodKey is string &&
+             data.periodKey.size() <= 64 &&
+             data.fileSizeBytes is int &&
+             data.fileSizeBytes >= 0 &&
+             data.fileSizeBytes <= 2000000000 &&
+             data.sha256Checksum is string &&
+             data.sha256Checksum.size() >= 16 &&
+             data.sha256Checksum.size() <= 128 &&
+             data.keyFingerprint is string &&
+             data.keyFingerprint.size() >= 8 &&
+             data.keyFingerprint.size() <= 128 &&
+             data.status is string &&
+             data.status in ['COMPLETED', 'FAILED', 'RESTORED'] &&
+             (!('protectedBackup' in data) || data.protectedBackup is bool) &&
+             (!('recordCount' in data) || (data.recordCount is int && data.recordCount >= 0)) &&
+             (!('wrappedDek' in data) || (data.wrappedDek is string && data.wrappedDek.size() <= 1024)) &&
+             (!('wrappedSalt' in data) || (data.wrappedSalt is string && data.wrappedSalt.size() <= 256)) &&
+             (!('wrappedIv' in data) || (data.wrappedIv is string && data.wrappedIv.size() <= 256)) &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    function isValidKeyVault(data) {
+      return data.userId is string &&
+             data.userId == request.auth.uid &&
+             data.userId.size() <= 128 &&
+             data.keyFingerprint is string &&
+             data.keyFingerprint.size() >= 8 &&
+             data.keyFingerprint.size() <= 128 &&
+             data.wrappedKeyCiphertext is string &&
+             data.wrappedKeyCiphertext.size() >= 16 &&
+             data.wrappedKeyCiphertext.size() <= 1024 &&
+             data.iv is string &&
+             data.iv.size() >= 8 &&
+             data.iv.size() <= 256 &&
+             data.salt is string &&
+             data.salt.size() >= 8 &&
+             data.salt.size() <= 256 &&
+             data.iterations is int &&
+             data.iterations >= 10000 &&
+             data.iterations <= 500000 &&
+             (!('deviceLabel' in data) || (data.deviceLabel is string && data.deviceLabel.size() <= 128)) &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    function isValidSyncMeta(data) {
+      return data.userId is string &&
+             data.userId == request.auth.uid &&
+             data.userId.size() <= 128 &&
+             data.deviceName is string &&
+             data.deviceName.size() >= 1 &&
+             data.deviceName.size() <= 128 &&
+             data.pendingCount is int &&
+             data.pendingCount >= 0 &&
+             data.failedCount is int &&
+             data.failedCount >= 0 &&
+             data.lastSyncStatus is string &&
+             data.lastSyncStatus.size() <= 256 &&
+             (!('appVersion' in data) || (data.appVersion is string && data.appVersion.size() <= 64)) &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    match /users/{userId}/shop_records/{recordId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(recordId);
+      allow create: if isOwner(userId) &&
+                       isValidId(recordId) &&
+                       incoming().keys().hasAll(['userId', 'entityType', 'entityUuid', 'operation', 'payloadSummary', 'checksum', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'entityType', 'entityUuid', 'operation', 'payloadSummary', 'checksum', 'sourceDevice', 'createdAt', 'updatedAt']) &&
+                       isValidShopRecord(incoming());
+      allow update: if isOwner(userId) &&
+                       isValidId(recordId) &&
+                       isValidShopRecord(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['operation', 'payloadSummary', 'checksum', 'sourceDevice', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(recordId);
+    }
+
+    match /users/{userId}/backup_manifests/{manifestId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(manifestId);
+      allow create: if isOwner(userId) &&
+                       isValidId(manifestId) &&
+                       incoming().keys().hasAll(['userId', 'driveFileId', 'fileName', 'tier', 'format', 'periodKey', 'fileSizeBytes', 'sha256Checksum', 'keyFingerprint', 'status', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'driveFileId', 'fileName', 'tier', 'format', 'periodKey', 'fileSizeBytes', 'sha256Checksum', 'keyFingerprint', 'status', 'protectedBackup', 'recordCount', 'wrappedDek', 'wrappedSalt', 'wrappedIv', 'createdAt', 'updatedAt']) &&
+                       isValidBackupManifest(incoming());
+      allow update: if isOwner(userId) &&
+                       isValidId(manifestId) &&
+                       isValidBackupManifest(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'protectedBackup', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(manifestId);
+    }
+
+    match /users/{userId}/key_vault/{vaultId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(vaultId);
+      allow create: if isOwner(userId) &&
+                       isValidId(vaultId) &&
+                       incoming().keys().hasAll(['userId', 'keyFingerprint', 'wrappedKeyCiphertext', 'iv', 'salt', 'iterations', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'keyFingerprint', 'wrappedKeyCiphertext', 'iv', 'salt', 'iterations', 'deviceLabel', 'createdAt', 'updatedAt']) &&
+                       isValidKeyVault(incoming());
+      allow update: if isOwner(userId) &&
+                       isValidId(vaultId) &&
+                       isValidKeyVault(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['keyFingerprint', 'wrappedKeyCiphertext', 'iv', 'salt', 'iterations', 'deviceLabel', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(vaultId);
+    }
+
+    match /users/{userId}/sync_meta/{metaId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(metaId);
+      allow create: if isOwner(userId) &&
+                       isValidId(metaId) &&
+                       incoming().keys().hasAll(['userId', 'deviceName', 'pendingCount', 'failedCount', 'lastSyncStatus', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'deviceName', 'pendingCount', 'failedCount', 'lastSyncStatus', 'appVersion', 'createdAt', 'updatedAt']) &&
+                       isValidSyncMeta(incoming());
+      allow update: if isOwner(userId) &&
+                       isValidId(metaId) &&
+                       isValidSyncMeta(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['deviceName', 'pendingCount', 'failedCount', 'lastSyncStatus', 'appVersion', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(metaId);
+    }
+  }
+}
