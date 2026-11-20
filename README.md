@@ -19,3 +19,8 @@
 - **POS, Inventory, Accounting & Ultra-Light Performance**:
   - Fast barcode scan-to-cart, retail/wholesale pricing, full/partial/due payments, Bangla PDF invoices (without exposing purchase costs), stock movement ledger, Cash Book, Payment Ledger, and 10 exportable reports.
   - R8 code/resource shrinking enabled on release builds, downsampled/compressed picked product & receipt photos (`ImageCompressionHelper`), and incremental lazy pagination for large (2,000+) catalogs and invoice histories.
+
+## Web Version (PWA — `/web`)
+
+- A responsive React + TypeScript + Vite + Tailwind web companion lives in `/web`, sharing the same Firebase Auth, Cloud Firestore database (`ai-studio-android-mrshop-d5cff2ab-0bd3-49a3-adee-f2436d326cbc`), Google Sheets Apps Script API, and `MRSHOP_ENC_V2` backup decryption.
+- Uses IndexedDB (`mr_shop_web_db`) + Service Worker (`/sw.js`) for offline-first desktop/mobile browser usage. See `web/README.md` for local dev and production build commands.

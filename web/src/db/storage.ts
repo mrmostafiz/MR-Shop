@@ -1,0 +1,137 @@
+import type { ShopState } from '../types';
+
+const DB_NAME = 'mr_shop_web_db';
+const DB_VERSION = 1;
+const STORE_NAME = 'state_store';
+const STATE_KEY = 'primary_shop_state';
+
+export function createDefaultState(): ShopState {
+  const now = Date.now();
+  return {
+    products: [],
+    customers: [
+      {
+        uuid: 'walkin-default-customer',
+        name: 'সাধারণ ক্রেতা (Walk-in)',
+        phone: '',
+        address: '',
+        totalPurchase: 0,
+        totalPaid: 0,
+        totalDue: 0,
+        isDefault: true,
+        isActive: true,
+        createdAt: now,
+        updatedAt: now,
+        syncStatus: 'SYNCED',
+      },
+    ],
+    suppliers: [],
+    sales: [],
+    payments: [],
+    expenses: [],
+    stockMovements: [],
+    cashBook: [],
+    syncQueue: [],
+    settings: {
+      shopName: 'MR Shop Electronics',
+      shopPhone: '',
+      shopAddress: '',
+      language: 'bn',
+      appsScriptUrl: '',
+      spreadsheetId: '',
+      pinEnabled: false,
+      pinHash: '',
+      operatorName: 'Admin',
+      lastCloudSyncAt: 0,
+    },
+  };
+}
+
+function openDatabase(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB_NAME, DB_VERSION);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(STORE_NAME)) {
+        db.createObjectStore(STORE_NAME);
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export async function loadShopState(): Promise<ShopState> {
+  try {
+    const db = await openDatabase();
+    return await new Promise<ShopState>((resolve) => {
+      const tx = db.transaction(STORE_NAME, 'readonly');
+      const store = tx.objectStore(STORE_NAME);
+      const getReq = store.get(STATE_KEY);
+      getReq.onsuccess = () => {
+        const raw = getReq.result as Partial<ShopState> | undefined;
+        if (!raw) {
+          resolve(createDefaultState());
+          return;
+        }
+        const defaults = createDefaultState();
+        resolve({
+          products: Array.isArray(raw.products) ? raw.products : defaults.products,
+          customers:
+            Array.isArray(raw.customers) && raw.customers.length > 0
+              ? raw.customers
+              : defaults.customers,
+          suppliers: Array.isArray(raw.suppliers) ? raw.suppliers : defaults.suppliers,
+          sales: Array.isArray(raw.sales) ? raw.sales : defaults.sales,
+          payments: Array.isArray(raw.payments) ? raw.payments : defaults.payments,
+          expenses: Array.isArray(raw.expenses) ? raw.expenses : defaults.expenses,
+          stockMovements: Array.isArray(raw.stockMovements)
+            ? raw.stockMovements
+            : defaults.stockMovements,
+          cashBook: Array.isArray(raw.cashBook) ? raw.cashBook : defaults.cashBook,
+          syncQueue: Array.isArray(raw.syncQueue) ? raw.syncQueue : defaults.syncQueue,
+          settings: { ...defaults.settings, ...(raw.settings ?? {}) },
+        });
+      };
+      getReq.onerror = () => resolve(createDefaultState());
+    });
+  } catch {
+    return createDefaultState();
+  }
+}
+
+export async function saveShopState(state: ShopState): Promise<void> {
+  try {
+    const db = await openDatabase();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      tx.objectStore(STORE_NAME).put(state, STATE_KEY);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch (err) {
+    console.error('Failed to persist state to IndexedDB:', err);
+  }
+}
+
+export function downloadCsv(filename: string, headers: string[], rows: Array<Array<string | number>>): void {
+  const escapeCell = (val: string | number) => {
+    const str = String(val ?? '');
+    if (/[",\n]/.test(str)) {
+      return `"${str.replace(/"/g, '""')}"`;
+    }
+    return str;
+  };
+  const csvContent =
+    '\uFEFF' +
+    [headers.map(escapeCell).join(','), ...rows.map((r) => r.map(escapeCell).join(','))].join('\n');
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}

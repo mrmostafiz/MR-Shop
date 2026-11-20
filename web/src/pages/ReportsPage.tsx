@@ -1,0 +1,172 @@
+import { useMemo, useState } from 'react';
+import { Download, Printer } from 'lucide-react';
+import { downloadCsv } from '../db/storage';
+import { formatBdt, type WebStrings } from '../i18n/strings';
+import type { ShopState } from '../types';
+
+interface Props {
+  state: ShopState;
+  t: WebStrings;
+}
+
+type RangeKey = 'today' | '7d' | 'month' | 'all';
+
+export function ReportsPage({ state, t }: Props) {
+  const [range, setRange] = useState<RangeKey>('month');
+
+  const cutoff = useMemo(() => {
+    const now = new Date();
+    if (range === 'today') {
+      now.setHours(0, 0, 0, 0);
+      return now.getTime();
+    }
+    if (range === '7d') return Date.now() - 7 * 86400_000;
+    if (range === 'month') {
+      return new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+    }
+    return 0;
+  }, [range]);
+
+  const sales = state.sales.filter((s) => s.saleDate >= cutoff);
+  const expenses = state.expenses.filter((e) => e.expenseDate >= cutoff);
+
+  const totalSales = sales.reduce((acc, s) => acc + s.grandTotal, 0);
+  const totalCogs = sales.reduce((acc, s) => acc + s.totalPurchaseCost, 0);
+  const grossProfit = sales.reduce((acc, s) => acc + s.grossProfit, 0);
+  const totalExpenses = expenses.reduce((acc, e) => acc + e.amount, 0);
+  const netProfit = grossProfit - totalExpenses;
+  const totalCollected = sales.reduce((acc, s) => acc + s.paidAmount, 0);
+  const totalDue = sales.reduce((acc, s) => acc + s.dueAmount, 0);
+
+  const byMethod = useMemo(() => {
+    const map = new Map<string, number>();
+    sales.forEach((s) => {
+      const m = s.customPaymentMethod || s.paymentMethod || 'CASH';
+      map.set(m, (map.get(m) ?? 0) + s.paidAmount);
+    });
+    return Array.from(map.entries());
+  }, [sales]);
+
+  function handleExportSalesCsv() {
+    downloadCsv(
+      `mr-shop-report-${range}.csv`,
+      ['Invoice', 'Customer', 'Subtotal', 'Discount', 'GrandTotal', 'Paid', 'Due', 'Profit', 'Method', 'Date'],
+      sales.map((s) => [
+        s.invoiceNumber,
+        s.customerName,
+        s.subtotal,
+        s.discountAmount,
+        s.grandTotal,
+        s.paidAmount,
+        s.dueAmount,
+        s.grossProfit,
+        s.customPaymentMethod || s.paymentMethod,
+        new Date(s.saleDate).toISOString(),
+      ])
+    );
+  }
+
+  return (
+    <div className="space-y-5">
+      <div className="no-print flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-gray-200 bg-white p-3.5 shadow-sm">
+        <div className="flex flex-wrap gap-2">
+          {(
+            [
+              ['today', t.dateFilterToday],
+              ['7d', t.dateFilter7Days],
+              ['month', t.dateFilterMonth],
+              ['all', t.dateFilterAll],
+            ] as Array<[RangeKey, string]>
+          ).map(([key, label]) => (
+            <button
+              key={key}
+              onClick={() => setRange(key)}
+              className={`rounded-xl px-3.5 py-2 text-xs font-bold ${
+                range === key
+                  ? 'bg-[#1565C0] text-white'
+                  : 'border border-gray-200 bg-white text-gray-700 hover:bg-gray-50'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex gap-2">
+          <button
+            onClick={handleExportSalesCsv}
+            className="flex items-center gap-1.5 rounded-xl border border-gray-200 bg-white px-3.5 py-2 text-xs font-bold text-gray-700 hover:bg-gray-50"
+          >
+            <Download className="h-4 w-4" />
+            {t.exportCsv}
+          </button>
+          <button
+            onClick={() => window.print()}
+            className="flex items-center gap-1.5 rounded-xl bg-[#0D2B5C] px-3.5 py-2 text-xs font-bold text-white"
+          >
+            <Printer className="h-4 w-4" />
+            {t.printInvoice}
+          </button>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm">
+          <p className="text-xs text-gray-500">{t.totalSales}</p>
+          <p className="mt-1 font-mono-num text-xl font-extrabold text-[#1565C0]">
+            {formatBdt(totalSales)}
+          </p>
+          <p className="mt-1 text-[11px] text-gray-400">{sales.length} invoices</p>
+        </div>
+        <div className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm">
+          <p className="text-xs text-gray-500">{t.purchaseCost}</p>
+          <p className="mt-1 font-mono-num text-xl font-extrabold text-gray-800">
+            {formatBdt(totalCogs)}
+          </p>
+          <p className="mt-1 text-[11px] text-gray-400">
+            {t.grossProfit}: {formatBdt(grossProfit)}
+          </p>
+        </div>
+        <div className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm">
+          <p className="text-xs text-gray-500">{t.totalExpenses}</p>
+          <p className="mt-1 font-mono-num text-xl font-extrabold text-[#E02424]">
+            {formatBdt(totalExpenses)}
+          </p>
+          <p className="mt-1 text-[11px] text-gray-400">{expenses.length} entries</p>
+        </div>
+        <div className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm">
+          <p className="text-xs text-gray-500">{t.netProfit}</p>
+          <p
+            className={`mt-1 font-mono-num text-xl font-extrabold ${
+              netProfit >= 0 ? 'text-[#0E9F6E]' : 'text-[#E02424]'
+            }`}
+          >
+            {formatBdt(netProfit)}
+          </p>
+          <p className="mt-1 text-[11px] text-gray-400">
+            Paid: {formatBdt(totalCollected)} • Due: {formatBdt(totalDue)}
+          </p>
+        </div>
+      </div>
+
+      <div className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm">
+        <h3 className="mb-3 text-sm font-extrabold text-[#0D2B5C]">{t.paymentMethod} Breakdown</h3>
+        {byMethod.length === 0 ? (
+          <p className="text-xs text-gray-500">{t.noSalesYet}</p>
+        ) : (
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+            {byMethod.map(([method, val]) => (
+              <div
+                key={method}
+                className="flex items-center justify-between rounded-xl bg-gray-50 px-4 py-3 text-xs"
+              >
+                <span className="font-bold text-gray-800">{method}</span>
+                <span className="font-mono-num font-extrabold text-[#1565C0]">{formatBdt(val)}</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
