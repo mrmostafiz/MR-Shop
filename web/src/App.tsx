@@ -39,6 +39,12 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    if (store.loaded && firebaseUser && store.isOnline) {
+      store.syncAllNow();
+    }
+  }, [store.loaded, firebaseUser?.uid]);
+
+  useEffect(() => {
     if (store.loaded && store.state.settings.pinEnabled && store.state.settings.pinHash) {
       setLocked(true);
     }

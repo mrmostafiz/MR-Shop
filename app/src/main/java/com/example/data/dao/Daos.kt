@@ -77,6 +77,9 @@ interface ProductDao {
     @Query("DELETE FROM products WHERE id = :id")
     suspend fun deleteById(id: Long)
 
+    @Query("DELETE FROM products WHERE uuid = :uuid")
+    suspend fun deleteByUuid(uuid: String)
+
     @Query("SELECT COUNT(*) FROM sale_items WHERE productId = :productId")
     suspend fun countSalesForProduct(productId: Long): Int
 
@@ -97,6 +100,9 @@ interface CustomerDao {
 
     @Query("SELECT * FROM customers WHERE id = :id LIMIT 1")
     suspend fun findById(id: Long): CustomerEntity?
+
+    @Query("SELECT * FROM customers WHERE uuid = :uuid LIMIT 1")
+    suspend fun findByUuid(uuid: String): CustomerEntity?
 
     @Query("SELECT * FROM customers WHERE isDefault = 1 LIMIT 1")
     suspend fun findDefault(): CustomerEntity?
@@ -128,11 +134,17 @@ interface SupplierDao {
     @Query("SELECT * FROM suppliers WHERE id = :id LIMIT 1")
     suspend fun findById(id: Long): SupplierEntity?
 
+    @Query("SELECT * FROM suppliers WHERE uuid = :uuid LIMIT 1")
+    suspend fun findByUuid(uuid: String): SupplierEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(supplier: SupplierEntity): Long
 
     @Query("DELETE FROM suppliers WHERE id = :id")
     suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM suppliers WHERE uuid = :uuid")
+    suspend fun deleteByUuid(uuid: String)
 }
 
 @Dao
@@ -154,6 +166,12 @@ interface SaleDao {
 
     @Query("SELECT * FROM sales WHERE id = :saleId LIMIT 1")
     suspend fun findById(saleId: Long): SaleEntity?
+
+    @Query("SELECT * FROM sales WHERE uuid = :uuid LIMIT 1")
+    suspend fun findSaleByUuid(uuid: String): SaleEntity?
+
+    @Query("SELECT * FROM sale_items WHERE uuid = :uuid LIMIT 1")
+    suspend fun findSaleItemByUuid(uuid: String): SaleItemEntity?
 
     @Query("SELECT * FROM sales WHERE invoiceNumber = :invoiceNumber LIMIT 1")
     suspend fun findByInvoiceNumber(invoiceNumber: String): SaleEntity?
@@ -179,6 +197,9 @@ interface PaymentDao {
     @Query("SELECT * FROM payments")
     suspend fun getAll(): List<PaymentEntity>
 
+    @Query("SELECT * FROM payments WHERE uuid = :uuid LIMIT 1")
+    suspend fun findByUuid(uuid: String): PaymentEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(payment: PaymentEntity): Long
 
@@ -194,11 +215,17 @@ interface ExpenseDao {
     @Query("SELECT * FROM expenses")
     suspend fun getAll(): List<ExpenseEntity>
 
+    @Query("SELECT * FROM expenses WHERE uuid = :uuid LIMIT 1")
+    suspend fun findByUuid(uuid: String): ExpenseEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(expense: ExpenseEntity): Long
 
     @Query("DELETE FROM expenses WHERE id = :id")
     suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM expenses WHERE uuid = :uuid")
+    suspend fun deleteByUuid(uuid: String)
 
     @Query("SELECT COUNT(*) FROM expenses WHERE updatedAt > :sinceMs")
     suspend fun countModifiedAfter(sinceMs: Long): Int
@@ -212,6 +239,9 @@ interface StockMovementDao {
     @Query("SELECT * FROM stock_movements")
     suspend fun getAll(): List<StockMovementEntity>
 
+    @Query("SELECT * FROM stock_movements WHERE uuid = :uuid LIMIT 1")
+    suspend fun findByUuid(uuid: String): StockMovementEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(movement: StockMovementEntity): Long
 }
@@ -223,6 +253,9 @@ interface CashBookDao {
 
     @Query("SELECT * FROM cash_book_entries")
     suspend fun getAll(): List<CashBookEntryEntity>
+
+    @Query("SELECT * FROM cash_book_entries WHERE uuid = :uuid LIMIT 1")
+    suspend fun findByUuid(uuid: String): CashBookEntryEntity?
 
     @Query("SELECT * FROM cash_book_entries ORDER BY id DESC LIMIT 1")
     suspend fun getLatest(): CashBookEntryEntity?
@@ -262,6 +295,9 @@ interface SyncQueueDao {
 
     @Query("UPDATE sync_queue SET status = 'PENDING', updatedAt = :now WHERE status = 'FAILED'")
     suspend fun retryAllFailed(now: Long)
+
+    @Query("SELECT COUNT(*) FROM sync_queue WHERE entityUuid = :entityUuid AND status IN ('PENDING', 'SYNCING', 'FAILED')")
+    suspend fun countUnsyncedForEntity(entityUuid: String): Int
 }
 
 @Dao

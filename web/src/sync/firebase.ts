@@ -140,6 +140,25 @@ export async function pushSyncQueueToFirestore(
   return { acceptedUuids: accepted };
 }
 
+function entityOrder(entityType: string): number {
+  switch (entityType) {
+    case 'PRODUCTS':
+    case 'CUSTOMERS':
+    case 'SUPPLIERS':
+      return 0;
+    case 'SALES':
+    case 'EXPENSES':
+      return 1;
+    case 'SALE_ITEMS':
+    case 'PAYMENTS':
+    case 'STOCK_HISTORY':
+    case 'CASH_BOOK':
+      return 2;
+    default:
+      return 3;
+  }
+}
+
 export async function pullShopRecordsFromFirestore(current: ShopState): Promise<{
   merged: ShopState;
   pulledCount: number;
@@ -154,18 +173,33 @@ export async function pullShopRecordsFromFirestore(current: ShopState): Promise<
   );
   const snap = await getDocs(q);
 
+  const pendingEntityUuids = new Set(
+    current.syncQueue.filter((ev) => ev.status !== 'SYNCED').map((ev) => ev.entityUuid)
+  );
+
   const productsMap = new Map(current.products.map((p) => [p.uuid, p]));
   const customersMap = new Map(current.customers.map((c) => [c.uuid, c]));
   const suppliersMap = new Map(current.suppliers.map((s) => [s.uuid, s]));
   const expensesMap = new Map(current.expenses.map((e) => [e.uuid, e]));
   const salesMap = new Map(current.sales.map((s) => [s.uuid, s]));
+  const paymentsMap = new Map(current.payments.map((p) => [p.uuid, p]));
+  const stockMap = new Map(current.stockMovements.map((m) => [m.uuid, m]));
+  const cashMap = new Map(current.cashBook.map((c) => [c.uuid, c]));
+
+  const sortedDocs = [...snap.docs].sort((a, b) => {
+    const ta = String(a.data().entityType || '');
+    const tb = String(b.data().entityType || '');
+    return entityOrder(ta) - entityOrder(tb);
+  });
 
   let count = 0;
-  for (const d of snap.docs) {
+  for (const d of sortedDocs) {
     const data = d.data();
     const entityType = String(data.entityType || '');
     const op = String(data.operation || 'UPSERT');
     const entityUuid = String(data.entityUuid || d.id);
+    if (!entityUuid || pendingEntityUuids.has(entityUuid)) continue;
+
     let payload: Record<string, unknown> = {};
     try {
       payload = JSON.parse(String(data.payloadSummary || '{}')) as Record<string, unknown>;
@@ -180,7 +214,7 @@ export async function pullShopRecordsFromFirestore(current: ShopState): Promise<
       } else {
         const existing = productsMap.get(entityUuid);
         const updatedAt = Number(payload.updatedAt ?? Date.now());
-        if (!existing || updatedAt >= existing.updatedAt) {
+        if (!existing || updatedAt > existing.updatedAt) {
           productsMap.set(entityUuid, {
             uuid: entityUuid,
             name: String(payload.name ?? existing?.name ?? 'Product'),
@@ -197,7 +231,7 @@ export async function pullShopRecordsFromFirestore(current: ShopState): Promise<
             supplierName: String(payload.supplierName ?? existing?.supplierName ?? ''),
             warrantyPeriod: String(payload.warrantyPeriod ?? existing?.warrantyPeriod ?? ''),
             serialOrImei: String(payload.serialOrImei ?? existing?.serialOrImei ?? ''),
-            status: (payload.status === 'INACTIVE' ? 'INACTIVE' : 'ACTIVE'),
+            status: payload.status === 'INACTIVE' ? 'INACTIVE' : 'ACTIVE',
             createdAt: existing?.createdAt ?? updatedAt,
             updatedAt,
             syncStatus: 'SYNCED',
@@ -206,11 +240,12 @@ export async function pullShopRecordsFromFirestore(current: ShopState): Promise<
       }
     } else if (entityType === 'CUSTOMERS') {
       if (op === 'DELETE') {
-        customersMap.delete(entityUuid);
+        const existing = customersMap.get(entityUuid);
+        if (existing && !existing.isDefault) customersMap.delete(entityUuid);
       } else {
         const existing = customersMap.get(entityUuid);
         const updatedAt = Number(payload.updatedAt ?? Date.now());
-        if (!existing || updatedAt >= existing.updatedAt) {
+        if (!existing || updatedAt > existing.updatedAt) {
           customersMap.set(entityUuid, {
             uuid: entityUuid,
             name: String(payload.name ?? existing?.name ?? 'Customer'),
@@ -233,7 +268,7 @@ export async function pullShopRecordsFromFirestore(current: ShopState): Promise<
       } else {
         const existing = suppliersMap.get(entityUuid);
         const updatedAt = Number(payload.updatedAt ?? Date.now());
-        if (!existing || updatedAt >= existing.updatedAt) {
+        if (!existing || updatedAt > existing.updatedAt) {
           suppliersMap.set(entityUuid, {
             uuid: entityUuid,
             name: String(payload.name ?? existing?.name ?? 'Supplier'),
@@ -255,7 +290,7 @@ export async function pullShopRecordsFromFirestore(current: ShopState): Promise<
       } else {
         const existing = expensesMap.get(entityUuid);
         const updatedAt = Number(payload.updatedAt ?? Date.now());
-        if (!existing || updatedAt >= existing.updatedAt) {
+        if (!existing || updatedAt > existing.updatedAt) {
           expensesMap.set(entityUuid, {
             uuid: entityUuid,
             title: String(payload.title ?? existing?.title ?? 'Expense'),
@@ -272,37 +307,109 @@ export async function pullShopRecordsFromFirestore(current: ShopState): Promise<
           });
         }
       }
-    } else if (entityType === 'SALES') {
-      if (op !== 'DELETE') {
-        const existing = salesMap.get(entityUuid);
-        const updatedAt = Number(payload.updatedAt ?? Date.now());
-        if (!existing) {
-          salesMap.set(entityUuid, {
-            uuid: entityUuid,
-            invoiceNumber: String(payload.invoiceNumber ?? `INV-${entityUuid.slice(0, 6)}`),
-            customerUuid: String(payload.customerUuid ?? ''),
-            customerName: String(payload.customerName ?? 'Walk-in'),
-            customerPhone: String(payload.customerPhone ?? ''),
-            subtotal: Number(payload.subtotal ?? 0),
-            discountAmount: Number(payload.discountAmount ?? 0),
-            grandTotal: Number(payload.grandTotal ?? 0),
-            paidAmount: Number(payload.paidAmount ?? 0),
-            dueAmount: Number(payload.dueAmount ?? 0),
-            totalPurchaseCost: Number(payload.totalPurchaseCost ?? 0),
-            grossProfit: Number(payload.grossProfit ?? 0),
-            paymentMethod: String(payload.paymentMethod ?? 'CASH'),
-            customPaymentMethod: '',
-            notes: '',
-            userId: String(payload.userId ?? user.uid),
-            userName: String(payload.userName ?? 'Android'),
-            saleDate: Number(payload.saleDate ?? updatedAt),
-            createdAt: updatedAt,
-            updatedAt,
-            items: [],
-            syncStatus: 'SYNCED',
-          });
-        }
+    } else if (entityType === 'SALES' && op !== 'DELETE') {
+      const existing = salesMap.get(entityUuid);
+      const updatedAt = Number(payload.updatedAt ?? Date.now());
+      if (!existing) {
+        salesMap.set(entityUuid, {
+          uuid: entityUuid,
+          invoiceNumber: String(payload.invoiceNumber ?? `INV-${entityUuid.slice(0, 6)}`),
+          customerUuid: String(payload.customerUuid ?? ''),
+          customerName: String(payload.customerName ?? 'Walk-in'),
+          customerPhone: String(payload.customerPhone ?? ''),
+          subtotal: Number(payload.subtotal ?? 0),
+          discountAmount: Number(payload.discountAmount ?? 0),
+          grandTotal: Number(payload.grandTotal ?? 0),
+          paidAmount: Number(payload.paidAmount ?? 0),
+          dueAmount: Number(payload.dueAmount ?? 0),
+          totalPurchaseCost: Number(payload.totalPurchaseCost ?? 0),
+          grossProfit: Number(payload.grossProfit ?? 0),
+          paymentMethod: String(payload.paymentMethod ?? 'CASH'),
+          customPaymentMethod: '',
+          notes: '',
+          userId: String(payload.userId ?? user.uid),
+          userName: String(payload.userName ?? 'Android'),
+          saleDate: Number(payload.saleDate ?? updatedAt),
+          createdAt: updatedAt,
+          updatedAt,
+          items: [],
+          syncStatus: 'SYNCED',
+        });
       }
+    } else if (entityType === 'SALE_ITEMS' && op !== 'DELETE') {
+      const saleUuid = String(payload.saleUuid ?? '');
+      const parent = salesMap.get(saleUuid);
+      if (parent && !parent.items.some((i) => i.uuid === entityUuid)) {
+        parent.items = [
+          ...parent.items,
+          {
+            uuid: entityUuid,
+            saleUuid,
+            productUuid: String(payload.productUuid ?? ''),
+            productName: String(payload.productName ?? 'Product'),
+            sku: String(payload.sku ?? ''),
+            quantity: Number(payload.quantity ?? 1),
+            unitPrice: Number(payload.unitPrice ?? 0),
+            purchasePrice: Number(payload.purchasePrice ?? 0),
+            discount: Number(payload.discount ?? 0),
+            lineTotal: Number(payload.lineTotal ?? 0),
+            lineProfit: Number(payload.lineProfit ?? 0),
+            warrantyPeriod: String(payload.warrantyPeriod ?? ''),
+            serialOrImei: String(payload.serialOrImei ?? ''),
+          },
+        ];
+      }
+    } else if (entityType === 'PAYMENTS' && op !== 'DELETE' && !paymentsMap.has(entityUuid)) {
+      const paymentDate = Number(payload.paymentDate ?? Date.now());
+      paymentsMap.set(entityUuid, {
+        uuid: entityUuid,
+        referenceType: (String(payload.referenceType ?? 'SALE') as ShopState['payments'][number]['referenceType']),
+        referenceUuid: String(payload.referenceUuid ?? ''),
+        partyType: (String(payload.partyType ?? 'CUSTOMER') as ShopState['payments'][number]['partyType']),
+        partyUuid: String(payload.partyUuid ?? ''),
+        partyName: String(payload.partyName ?? ''),
+        amount: Number(payload.amount ?? 0),
+        paymentMethod: String(payload.paymentMethod ?? 'CASH'),
+        customPaymentMethod: '',
+        direction: payload.direction === 'OUT' ? 'OUT' : 'IN',
+        notes: String(payload.notes ?? ''),
+        userId: String(payload.userId ?? user.uid),
+        paymentDate,
+        createdAt: paymentDate,
+        syncStatus: 'SYNCED',
+      });
+    } else if (entityType === 'STOCK_HISTORY' && op !== 'DELETE' && !stockMap.has(entityUuid)) {
+      const createdAt = Number(payload.createdAt ?? Date.now());
+      stockMap.set(entityUuid, {
+        uuid: entityUuid,
+        productUuid: String(payload.productUuid ?? ''),
+        productName: String(payload.productName ?? ''),
+        movementType: (String(payload.movementType ?? 'ADJUSTMENT') as ShopState['stockMovements'][number]['movementType']),
+        quantityDelta: Number(payload.quantityDelta ?? 0),
+        stockBefore: Number(payload.stockBefore ?? 0),
+        stockAfter: Number(payload.stockAfter ?? 0),
+        unitCost: Number(payload.unitCost ?? 0),
+        referenceUuid: String(payload.referenceUuid ?? ''),
+        notes: String(payload.notes ?? ''),
+        userId: String(payload.userId ?? user.uid),
+        createdAt,
+        syncStatus: 'SYNCED',
+      });
+    } else if (entityType === 'CASH_BOOK' && op !== 'DELETE' && !cashMap.has(entityUuid)) {
+      const entryDate = Number(payload.entryDate ?? Date.now());
+      cashMap.set(entityUuid, {
+        uuid: entityUuid,
+        entryType: (String(payload.entryType ?? 'CASH_IN') as ShopState['cashBook'][number]['entryType']),
+        sourceType: (String(payload.sourceType ?? 'MANUAL') as ShopState['cashBook'][number]['sourceType']),
+        referenceUuid: String(payload.referenceUuid ?? ''),
+        description: String(payload.description ?? ''),
+        amount: Number(payload.amount ?? 0),
+        balanceAfter: Number(payload.balanceAfter ?? 0),
+        entryDate,
+        userId: String(payload.userId ?? user.uid),
+        createdAt: entryDate,
+        syncStatus: 'SYNCED',
+      });
     }
   }
 
@@ -315,6 +422,9 @@ export async function pullShopRecordsFromFirestore(current: ShopState): Promise<
       suppliers: Array.from(suppliersMap.values()),
       expenses: Array.from(expensesMap.values()).sort((a, b) => b.expenseDate - a.expenseDate),
       sales: Array.from(salesMap.values()).sort((a, b) => b.saleDate - a.saleDate),
+      payments: Array.from(paymentsMap.values()).sort((a, b) => b.paymentDate - a.paymentDate),
+      stockMovements: Array.from(stockMap.values()).sort((a, b) => b.createdAt - a.createdAt),
+      cashBook: Array.from(cashMap.values()).sort((a, b) => b.entryDate - a.entryDate),
       settings: {
         ...current.settings,
         lastCloudSyncAt: Date.now(),

@@ -354,7 +354,9 @@ export function useShopStore() {
           queue = enqueueEvent(queue, 'CASH_BOOK', cashEntry.uuid, 'UPSERT', cashEntry, prev.settings.operatorName);
         }
 
-        queue = enqueueEvent(queue, 'SALES', sale.uuid, 'UPSERT', sale, prev.settings.operatorName);
+        const { items: _omittedItems, ...saleHeader } = sale;
+        void _omittedItems;
+        queue = enqueueEvent(queue, 'SALES', sale.uuid, 'UPSERT', saleHeader, prev.settings.operatorName);
         for (const item of items) {
           queue = enqueueEvent(queue, 'SALE_ITEMS', item.uuid, 'UPSERT', item, prev.settings.operatorName);
         }

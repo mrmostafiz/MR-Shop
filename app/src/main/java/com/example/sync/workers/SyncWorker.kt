@@ -32,7 +32,17 @@ class SyncWorker(
 
         val sheetsApi = AppsScriptApi()
         var totalSyncedNow = 0
+        var totalPulledNow = 0
         var shouldRetry = false
+
+        if (firebaseSignedIn && settings.firebaseLastSyncTime == 0L) {
+            val backfill = firebaseRepo.backfillLocalRecordsIfNeeded(db)
+            if (backfill.isSuccess) {
+                val count = backfill.getOrDefault(0)
+                totalSyncedNow += count
+                prefs.recordFirebaseSync(System.currentTimeMillis(), "Initial cloud sync ($count)")
+            }
+        }
 
         while (true) {
             val batch = syncDao.getPendingBatch(limit = 25)
@@ -107,15 +117,32 @@ class SyncWorker(
             }
         }
 
-        if (totalSyncedNow > 0) {
+        if (firebaseSignedIn && !shouldRetry) {
+            val pullRes = firebaseRepo.pullAndMergeShopRecords(db)
+            if (pullRes.isSuccess) {
+                totalPulledNow = pullRes.getOrDefault(0)
+                if (totalPulledNow > 0 || totalSyncedNow > 0) {
+                    prefs.recordFirebaseSync(
+                        System.currentTimeMillis(),
+                        "Synced ↑$totalSyncedNow ↓$totalPulledNow"
+                    )
+                }
+            } else {
+                val pullErr = pullRes.exceptionOrNull()?.message ?: "Firestore pull error"
+                prefs.recordFirebaseSync(System.currentTimeMillis(), "PULL_FAILED: $pullErr")
+                shouldRetry = true
+            }
+        }
+
+        if (totalSyncedNow > 0 || totalPulledNow > 0) {
             val doneTime = System.currentTimeMillis()
-            if (sheetsConfigured) {
+            if (sheetsConfigured && totalSyncedNow > 0) {
                 prefs.recordSyncStatus(doneTime, "${strings.synced}: $totalSyncedNow")
             }
             if (firebaseSignedIn) {
-                firebaseRepo.updateSyncMeta(0L, 0L, "Synced $totalSyncedNow event(s)")
+                firebaseRepo.updateSyncMeta(0L, 0L, "Synced ↑$totalSyncedNow ↓$totalPulledNow")
             }
-            if (settings.notifySyncStatus) {
+            if (settings.notifySyncStatus && totalSyncedNow > 0) {
                 val dest = when {
                     sheetsConfigured && firebaseSignedIn -> "Firebase & Google Sheets"
                     firebaseSignedIn -> "Firebase Cloud"

@@ -164,6 +164,7 @@ class MainViewModel(val repository: ShopRepository) : ViewModel() {
             val fbUser = repository.firebaseSync.currentUserSummary()
             if (fbUser != null) {
                 repository.prefs.setFirebaseConnected(fbUser.uid, fbUser.email)
+                repository.syncManager.scheduleImmediateSync()
             }
             val snapshot = repository.prefs.getSnapshot()
             if (snapshot.driveConnectedEmail.isNotBlank() && snapshot.driveAutoBackupEnabled) {
@@ -211,6 +212,9 @@ class MainViewModel(val repository: ShopRepository) : ViewModel() {
                 if (elapsedSec >= snap.autoLockTimeoutSeconds) {
                     _isSessionLocked.value = true
                 }
+            }
+            if (repository.firebaseSync.currentUserSummary() != null) {
+                repository.syncManager.scheduleImmediateSync()
             }
         }
     }
