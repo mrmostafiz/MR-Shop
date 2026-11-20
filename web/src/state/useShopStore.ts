@@ -1,8 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { User } from 'firebase/auth';
 import { createDefaultState, loadShopState, saveShopState } from '../db/storage';
 import {
   pullShopRecordsFromFirestore,
   pushSyncQueueToFirestore,
+  mergeCloudDocsIntoState,
+  subscribeShopRecordsDelta,
+  subscribeFirebaseAuth,
   firebaseAuth,
 } from '../sync/firebase';
 import { syncBatchToAppsScript } from '../sync/appsScript';
@@ -35,6 +39,24 @@ function enqueueEvent(
   userId: string
 ): SyncQueueEvent[] {
   const now = Date.now();
+  const payloadJson = JSON.stringify(payload);
+  const existingIdx = queue.findIndex(
+    (q) => q.status !== 'SYNCED' && q.entityType === entityType && q.entityUuid === entityUuid
+  );
+  if (existingIdx >= 0) {
+    return queue.map((q, idx) =>
+      idx === existingIdx
+        ? {
+            ...q,
+            operation,
+            payloadJson,
+            status: 'PENDING',
+            lastError: '',
+            updatedAt: now,
+          }
+        : q
+    );
+  }
   return [
     ...queue,
     {
@@ -42,7 +64,7 @@ function enqueueEvent(
       entityType,
       entityUuid,
       operation,
-      payloadJson: JSON.stringify(payload),
+      payloadJson,
       userId,
       status: 'PENDING',
       retryCount: 0,
@@ -53,14 +75,40 @@ function enqueueEvent(
   ];
 }
 
+function markEntitiesSynced(prev: ShopState, syncedEntityUuids: Set<string>): ShopState {
+  if (syncedEntityUuids.size === 0) return prev;
+  return {
+    ...prev,
+    products: prev.products.map((p) => (syncedEntityUuids.has(p.uuid) ? { ...p, syncStatus: 'SYNCED' } : p)),
+    customers: prev.customers.map((c) => (syncedEntityUuids.has(c.uuid) ? { ...c, syncStatus: 'SYNCED' } : c)),
+    suppliers: prev.suppliers.map((s) => (syncedEntityUuids.has(s.uuid) ? { ...s, syncStatus: 'SYNCED' } : s)),
+    sales: prev.sales.map((s) => (syncedEntityUuids.has(s.uuid) ? { ...s, syncStatus: 'SYNCED' } : s)),
+    payments: prev.payments.map((p) => (syncedEntityUuids.has(p.uuid) ? { ...p, syncStatus: 'SYNCED' } : p)),
+    expenses: prev.expenses.map((e) => (syncedEntityUuids.has(e.uuid) ? { ...e, syncStatus: 'SYNCED' } : e)),
+    stockMovements: prev.stockMovements.map((m) =>
+      syncedEntityUuids.has(m.uuid) ? { ...m, syncStatus: 'SYNCED' } : m
+    ),
+    cashBook: prev.cashBook.map((c) => (syncedEntityUuids.has(c.uuid) ? { ...c, syncStatus: 'SYNCED' } : c)),
+  };
+}
+
 export function useShopStore() {
   const [state, setState] = useState<ShopState>(createDefaultState);
   const [loaded, setLoaded] = useState(false);
   const [isOnline, setIsOnline] = useState<boolean>(() => navigator.onLine);
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(() => firebaseAuth.currentUser);
   const [syncing, setSyncing] = useState(false);
   const [syncNotice, setSyncNotice] = useState<string>('');
   const stateRef = useRef(state);
   stateRef.current = state;
+
+  const syncInFlightRef = useRef(false);
+  const resyncRequestedRef = useRef(false);
+  const autoPushTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return subscribeFirebaseAuth((user) => setFirebaseUser(user));
+  }, []);
 
   useEffect(() => {
     loadShopState().then((initial) => {
@@ -75,7 +123,19 @@ export function useShopStore() {
   }, [state, loaded]);
 
   useEffect(() => {
-    const onOnline = () => setIsOnline(true);
+    const onOnline = () => {
+      setIsOnline(true);
+      // Re-promote failed items back to PENDING so offline edits push automatically when back online
+      setState((prev) => {
+        if (!prev.syncQueue.some((q) => q.status === 'FAILED')) return prev;
+        return {
+          ...prev,
+          syncQueue: prev.syncQueue.map((q) =>
+            q.status === 'FAILED' ? { ...q, status: 'PENDING', updatedAt: Date.now() } : q
+          ),
+        };
+      });
+    };
     const onOffline = () => setIsOnline(false);
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
@@ -210,7 +270,9 @@ export function useShopStore() {
         const saleUuid = uid();
         const invoiceNumber = `INV-${new Date(now).toISOString().slice(2, 10).replace(/-/g, '')}-${String(prev.sales.length + 1).padStart(4, '0')}`;
         const customer =
-          prev.customers.find((c) => c.uuid === params.customerUuid) ?? prev.customers[0];
+          prev.customers.find((c) => c.uuid === params.customerUuid) ??
+          prev.customers.find((c) => c.isDefault) ??
+          prev.customers[0];
 
         const items: SaleItem[] = params.cart.map((line) => {
           const lineTotal = line.unitPrice * line.quantity;
@@ -654,67 +716,131 @@ export function useShopStore() {
     }));
   }, []);
 
-  const syncAllNow = useCallback(async () => {
+  const executeDeltaPush = useCallback(async (includePull: boolean) => {
     if (!navigator.onLine) {
       setSyncNotice('Offline — changes saved locally');
       return;
     }
-    const snapshot = stateRef.current;
-    const pending = snapshot.syncQueue.filter((q) => q.status !== 'SYNCED');
+    if (syncInFlightRef.current) {
+      resyncRequestedRef.current = true;
+      return;
+    }
+
+    syncInFlightRef.current = true;
     setSyncing(true);
-    setSyncNotice('');
     try {
-      const acceptedSet = new Set<string>();
+      const snapshot = stateRef.current;
+      const pending = snapshot.syncQueue.filter((q) => q.status === 'PENDING' || (includePull && q.status === 'FAILED'));
+      const fbSignedIn = Boolean(firebaseAuth.currentUser);
+      const hasSheets = Boolean(snapshot.settings.appsScriptUrl);
       const notices: string[] = [];
 
-      if (firebaseAuth.currentUser && pending.length > 0) {
-        const fbRes = await pushSyncQueueToFirestore(pending.slice(0, 25));
-        fbRes.acceptedUuids.forEach((id) => acceptedSet.add(id));
-        if (fbRes.acceptedUuids.length > 0) {
-          notices.push(`Firebase: ${fbRes.acceptedUuids.length} synced`);
-        }
-      }
+      if (pending.length > 0 && (fbSignedIn || hasSheets)) {
+        const batch = pending.slice(0, 50);
+        const batchUuids = new Set(batch.map((b) => b.eventUuid));
 
-      if (snapshot.settings.appsScriptUrl && pending.length > 0) {
-        const gsRes = await syncBatchToAppsScript(
-          snapshot.settings.appsScriptUrl,
-          snapshot.settings.spreadsheetId,
-          pending.slice(0, 25)
+        let fbAccepted = new Set<string>(batch.map((b) => b.eventUuid));
+        let fbOk = !fbSignedIn;
+        let fbError = '';
+        if (fbSignedIn) {
+          const fbRes = await pushSyncQueueToFirestore(batch);
+          fbOk = !fbRes.error && fbRes.acceptedUuids.length === batch.length;
+          fbAccepted = new Set(fbRes.acceptedUuids);
+          if (fbRes.error) fbError = fbRes.error;
+          if (fbRes.acceptedUuids.length > 0) {
+            notices.push(`↑${fbRes.acceptedUuids.length} Firebase`);
+          }
+        }
+
+        let gsAccepted = new Set<string>(batch.map((b) => b.eventUuid));
+        let gsOk = !hasSheets;
+        let gsError = '';
+        if (hasSheets) {
+          const gsRes = await syncBatchToAppsScript(
+            snapshot.settings.appsScriptUrl,
+            snapshot.settings.spreadsheetId,
+            batch
+          );
+          gsOk = gsRes.success;
+          gsAccepted = new Set(gsRes.acceptedUuids.length > 0 ? gsRes.acceptedUuids : batch.map((b) => b.eventUuid));
+          if (!gsRes.success) gsError = gsRes.error ?? 'Sheets sync error';
+          if (gsRes.success && gsAccepted.size > 0) {
+            notices.push(`↑${gsAccepted.size} Sheets`);
+          }
+        }
+
+        const acceptedAll = new Set(
+          batch.map((b) => b.eventUuid).filter((id) => fbAccepted.has(id) && gsAccepted.has(id))
         );
-        if (gsRes.success) {
-          gsRes.acceptedUuids.forEach((id) => acceptedSet.add(id));
-          notices.push(`Sheets: ${gsRes.acceptedUuids.length} synced`);
-        } else if (gsRes.error) {
-          notices.push(`Sheets: ${gsRes.error}`);
+        const acceptedEntityUuids = new Set(
+          batch.filter((b) => acceptedAll.has(b.eventUuid)).map((b) => b.entityUuid)
+        );
+        const errMsg = [fbError, gsError].filter(Boolean).join(' | ');
+
+        setState((prev) => {
+          const updatedQueue = prev.syncQueue
+            .filter((q) => !acceptedAll.has(q.eventUuid))
+            .map((q) =>
+              batchUuids.has(q.eventUuid) && (!fbOk || !gsOk)
+                ? {
+                    ...q,
+                    status: 'FAILED' as const,
+                    retryCount: q.retryCount + 1,
+                    lastError: errMsg || 'Sync failed',
+                    updatedAt: Date.now(),
+                  }
+                : q
+            );
+          const syncedState = markEntitiesSynced(prev, acceptedEntityUuids);
+          return {
+            ...syncedState,
+            syncQueue: updatedQueue,
+            settings: {
+              ...prev.settings,
+              lastCloudSyncAt: acceptedAll.size > 0 ? Date.now() : prev.settings.lastCloudSyncAt,
+            },
+          };
+        });
+
+        if (errMsg) notices.push(errMsg);
+      }
+
+      if (includePull && firebaseAuth.currentUser) {
+        const pull = await pullShopRecordsFromFirestore(
+          stateRef.current,
+          stateRef.current.settings.lastCloudSyncAt
+        );
+        setState(pull.merged);
+        if (pull.pulledCount > 0) {
+          notices.push(`↓${pull.pulledCount} cloud`);
         }
       }
 
-      if (acceptedSet.size > 0) {
-        setState((prev) => ({
-          ...prev,
-          syncQueue: prev.syncQueue.filter((q) => !acceptedSet.has(q.eventUuid)),
-          settings: { ...prev.settings, lastCloudSyncAt: Date.now() },
-        }));
+      if (notices.length > 0) {
+        setSyncNotice(notices.join(' • '));
+      } else if (includePull) {
+        setSyncNotice('Up to date');
       }
-
-      if (firebaseAuth.currentUser) {
-        const pull = await pullShopRecordsFromFirestore(stateRef.current);
-        setState(pull.merged);
-        notices.push(`Pulled ${pull.pulledCount} cloud records`);
-      }
-
-      setSyncNotice(notices.join(' • ') || 'Up to date');
     } catch (err) {
       setSyncNotice(err instanceof Error ? err.message : 'Sync failed');
     } finally {
+      syncInFlightRef.current = false;
       setSyncing(false);
+      if (resyncRequestedRef.current) {
+        resyncRequestedRef.current = false;
+        void executeDeltaPush(false);
+      }
     }
   }, []);
+
+  const syncAllNow = useCallback(async () => {
+    await executeDeltaPush(true);
+  }, [executeDeltaPush]);
 
   const pullCloudOnly = useCallback(async () => {
     setSyncing(true);
     try {
-      const pull = await pullShopRecordsFromFirestore(stateRef.current);
+      const pull = await pullShopRecordsFromFirestore(stateRef.current, 0);
       setState(pull.merged);
       setSyncNotice(`Pulled ${pull.pulledCount} records from Firebase`);
     } catch (err) {
@@ -724,10 +850,62 @@ export function useShopStore() {
     }
   }, []);
 
+  // Real-time ~800ms debounced delta push whenever any PENDING mutation enters syncQueue
+  const pendingQueuedCount = state.syncQueue.filter((q) => q.status === 'PENDING').length;
+  const hasSheetsUrl = Boolean(state.settings.appsScriptUrl);
+  useEffect(() => {
+    if (!loaded || !isOnline || pendingQueuedCount === 0) return;
+    if (!firebaseUser && !hasSheetsUrl) return;
+
+    if (autoPushTimerRef.current !== null) {
+      window.clearTimeout(autoPushTimerRef.current);
+    }
+    autoPushTimerRef.current = window.setTimeout(() => {
+      autoPushTimerRef.current = null;
+      void executeDeltaPush(false);
+    }, 800);
+
+    return () => {
+      if (autoPushTimerRef.current !== null) {
+        window.clearTimeout(autoPushTimerRef.current);
+        autoPushTimerRef.current = null;
+      }
+    };
+  }, [loaded, isOnline, pendingQueuedCount, firebaseUser?.uid, hasSheetsUrl, executeDeltaPush]);
+
+  // Real-time Firestore onSnapshot docChanges() listener for instant phone -> web updates (< 1s)
+  useEffect(() => {
+    if (!loaded || !isOnline || !firebaseUser) return;
+
+    void executeDeltaPush(true);
+
+    const unsubscribe = subscribeShopRecordsDelta(
+      (changedDocs) => {
+        let applied = 0;
+        setState((prev) => {
+          const res = mergeCloudDocsIntoState(prev, changedDocs, firebaseUser.uid);
+          applied = res.appliedCount;
+          return applied > 0 ? res.merged : prev;
+        });
+        queueMicrotask(() => {
+          if (applied > 0) {
+            setSyncNotice(`Live synced ↓${applied}`);
+          }
+        });
+      },
+      (err) => {
+        setSyncNotice(`Live sync error: ${err.message}`);
+      }
+    );
+
+    return () => unsubscribe();
+  }, [loaded, isOnline, firebaseUser?.uid, executeDeltaPush]);
+
   return {
     state,
     loaded,
     isOnline,
+    firebaseUser,
     syncing,
     syncNotice,
     setSyncNotice,

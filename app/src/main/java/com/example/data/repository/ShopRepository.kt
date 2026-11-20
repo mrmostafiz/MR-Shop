@@ -24,8 +24,10 @@ import com.example.domain.models.StockMovementType
 import com.example.domain.models.SyncSummary
 import com.example.domain.models.UserRole
 import com.example.sync.SyncManager
+import com.example.sync.api.AppsScriptApi
 import com.example.sync.drive.DriveBackupManager
 import com.example.sync.firebase.FirebaseSyncRepository
+import com.example.sync.firebase.SyncCoordinatorLock
 import com.example.sync.queue.SyncPayloadMapper
 import com.example.utils.DateTimeUtils
 import com.example.utils.PasswordHasher
@@ -34,6 +36,7 @@ import com.example.utils.ShopNotificationHelper
 import android.util.Base64
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.sync.withLock
 import java.security.SecureRandom
 import java.util.UUID
 
@@ -781,7 +784,9 @@ class ShopRepository(
                     enqueueSync("STOCK_HISTORY", mv.uuid, "UPSERT", SyncPayloadMapper.stockMovementToJson(mv), actor.uuid)
                 }
 
-                db.saleDao().updateSaleItem(item.copy(returnedQuantity = item.returnedQuantity + returnQty))
+                val updatedSaleItem = item.copy(returnedQuantity = item.returnedQuantity + returnQty)
+                db.saleDao().updateSaleItem(updatedSaleItem)
+                enqueueSync("SALE_ITEMS", updatedSaleItem.uuid, "UPSERT", SyncPayloadMapper.saleItemToJson(updatedSaleItem), actor.uuid)
 
                 val newGrand = (sale.grandTotal - refundAmount).coerceAtLeast(0.0)
                 val dueReduction = minOf(sale.dueAmount, refundAmount)
@@ -1084,6 +1089,128 @@ class ShopRepository(
     suspend fun retryFailedSyncs() {
         db.syncQueueDao().retryAllFailed(System.currentTimeMillis())
         syncManager.scheduleImmediateSync()
+    }
+
+    /**
+     * Pushes ONLY pending/failed delta events under a process-wide mutex and optionally
+     * performs an incremental pull of recent remote changes. Returns Pair(pushedCount, errorOrNull).
+     */
+    suspend fun pushPendingDeltaNow(pullRemote: Boolean = false): Pair<Int, String?> {
+        return SyncCoordinatorLock.mutex.withLock {
+            val settings = prefs.getSnapshot()
+            val sheetsConfigured = settings.appsScriptUrl.isNotBlank()
+            val firebaseSignedIn = firebaseSync.currentUserSummary() != null
+            if (!sheetsConfigured && !firebaseSignedIn) return@withLock 0 to null
+
+            // Recover any rows left in SYNCING if process was killed mid-batch
+            db.syncQueueDao().resetStuckSyncing(System.currentTimeMillis())
+
+            val syncDao = db.syncQueueDao()
+            val sheetsApi = AppsScriptApi()
+            var totalSynced = 0
+            var lastError: String? = null
+
+            if (firebaseSignedIn && settings.firebaseLastSyncTime == 0L) {
+                val backfill = firebaseSync.backfillLocalRecordsIfNeeded(db)
+                if (backfill.isSuccess) {
+                    val count = backfill.getOrDefault(0)
+                    totalSynced += count
+                    prefs.recordFirebaseSync(System.currentTimeMillis(), "Initial cloud sync ($count)")
+                } else {
+                    lastError = backfill.exceptionOrNull()?.message
+                }
+            }
+
+            while (true) {
+                val batch = syncDao.getPendingBatch(limit = 50)
+                if (batch.isEmpty()) break
+
+                val batchUuids = batch.map { it.eventUuid }
+                syncDao.updateStatusBatch(batchUuids, "SYNCING", System.currentTimeMillis())
+
+                var sheetsOk = !sheetsConfigured
+                var sheetsAccepted = batchUuids
+                var sheetsError = ""
+
+                if (sheetsConfigured) {
+                    val res = sheetsApi.syncBatch(
+                        webAppUrl = settings.appsScriptUrl,
+                        spreadsheetId = settings.spreadsheetId,
+                        events = batch
+                    )
+                    sheetsOk = res.success
+                    sheetsAccepted = res.acceptedEventUuids.ifEmpty { batchUuids }
+                    sheetsError = res.errorMessage
+                }
+
+                var firebaseOk = !firebaseSignedIn
+                var firebaseAccepted = batchUuids
+                var firebaseError = ""
+
+                if (firebaseSignedIn) {
+                    val res = firebaseSync.syncQueueBatch(batch)
+                    if (res.isSuccess) {
+                        firebaseOk = true
+                        firebaseAccepted = res.getOrDefault(batchUuids)
+                    } else {
+                        firebaseOk = false
+                        firebaseError = res.exceptionOrNull()?.message ?: "Firestore sync error"
+                    }
+                }
+
+                if (sheetsOk && firebaseOk) {
+                    val acceptedBoth = batchUuids.filter { it in sheetsAccepted && it in firebaseAccepted }
+                    if (acceptedBoth.isNotEmpty()) {
+                        syncDao.updateStatusBatch(acceptedBoth, "SYNCED", System.currentTimeMillis())
+                        totalSynced += acceptedBoth.size
+                    }
+                    val rejected = batchUuids.filterNot { it in acceptedBoth }
+                    if (rejected.isNotEmpty()) {
+                        syncDao.markFailedBatch(rejected, "Partial destination rejection", System.currentTimeMillis())
+                    }
+                } else {
+                    val combinedErr = listOfNotNull(
+                        sheetsError.takeIf { !sheetsOk && it.isNotBlank() },
+                        firebaseError.takeIf { !firebaseOk && it.isNotBlank() }
+                    ).joinToString(" | ").ifBlank { "Sync failed" }
+                    syncDao.markFailedBatch(batchUuids, combinedErr, System.currentTimeMillis())
+                    if (firebaseSignedIn && !firebaseOk) {
+                        prefs.recordFirebaseSync(System.currentTimeMillis(), "FAILED: $firebaseError")
+                    }
+                    if (sheetsConfigured && !sheetsOk) {
+                        prefs.recordSyncStatus(System.currentTimeMillis(), sheetsError)
+                    }
+                    lastError = combinedErr
+                    break
+                }
+            }
+
+            var pulled = 0
+            if (pullRemote && firebaseSignedIn && lastError == null) {
+                val pullRes = firebaseSync.pullAndMergeShopRecords(db, settings.firebaseLastSyncTime)
+                if (pullRes.isSuccess) {
+                    pulled = pullRes.getOrDefault(0)
+                } else {
+                    lastError = pullRes.exceptionOrNull()?.message ?: "Firestore pull error"
+                    prefs.recordFirebaseSync(System.currentTimeMillis(), "PULL_FAILED: $lastError")
+                }
+            }
+
+            if (totalSynced > 0 || pulled > 0) {
+                val now = System.currentTimeMillis()
+                if (sheetsConfigured && totalSynced > 0) {
+                    prefs.recordSyncStatus(now, "Synced: $totalSynced")
+                }
+                if (firebaseSignedIn) {
+                    prefs.recordFirebaseSync(now, "Synced ↑$totalSynced ↓$pulled")
+                    firebaseSync.updateSyncMeta(0L, 0L, "Synced ↑$totalSynced ↓$pulled")
+                }
+            } else if (firebaseSignedIn && settings.firebaseLastSyncTime == 0L && lastError == null) {
+                prefs.recordFirebaseSync(System.currentTimeMillis(), "Connected & up to date")
+            }
+
+            totalSynced to lastError
+        }
     }
 
     suspend fun markAllAlertsRead() {

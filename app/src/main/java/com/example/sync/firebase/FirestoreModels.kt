@@ -34,7 +34,6 @@ data class ShopRecordCloud(
     )
 
     fun toUpdateMap(): Map<String, Any> = mapOf(
-        "entityType" to entityType,
         "operation" to operation,
         "payloadSummary" to payloadSummary,
         "checksum" to checksum,

@@ -22,6 +22,23 @@ fun handleFirestoreError(
     path: String?,
     auth: FirebaseAuth
 ): Nothing {
+    val ex = buildFirestoreIllegalState(e, operationType, path, auth)
+    throw ex
+}
+
+fun <T> handleFirestoreFailure(
+    e: Exception,
+    operationType: OperationType,
+    path: String?,
+    auth: FirebaseAuth
+): Result<T> = Result.failure(buildFirestoreIllegalState(e, operationType, path, auth))
+
+private fun buildFirestoreIllegalState(
+    e: Exception,
+    operationType: OperationType,
+    path: String?,
+    auth: FirebaseAuth
+): IllegalStateException {
     val user = auth.currentUser
     val json = JSONObject().apply {
         put("error", e.message ?: "Unknown Firestore error")
@@ -31,5 +48,5 @@ fun handleFirestoreError(
         put("email", user?.email ?: "")
     }.toString()
     Log.e("MRShopFirestore", "Firestore Error: $json", e)
-    throw IllegalStateException(json, e)
+    return IllegalStateException(json, e)
 }

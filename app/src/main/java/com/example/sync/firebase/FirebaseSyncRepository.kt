@@ -2,7 +2,6 @@ package com.example.sync.firebase
 
 import android.app.Activity
 import android.content.Context
-import android.os.Build
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
 import androidx.credentials.GetCredentialRequest
@@ -24,6 +23,7 @@ import com.example.data.entities.SupplierEntity
 import com.example.data.entities.SyncQueueEntity
 import com.example.sync.queue.SyncPayloadMapper
 import com.example.utils.BackupHelper
+import com.example.utils.SecurePreferences
 import com.example.utils.WrappedKeyData
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
@@ -31,18 +31,24 @@ import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
-import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.DocumentChange
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.Source
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.tasks.await
 import org.json.JSONObject
+import java.util.Collections
+import java.util.Date
 
 data class FirebaseUserSummary(
     val uid: String,
@@ -50,10 +56,22 @@ data class FirebaseUserSummary(
     val displayName: String
 )
 
+object SyncCoordinatorLock {
+    val mutex = Mutex()
+}
+
 class FirebaseSyncRepository(
     context: Context
 ) {
     private val appContext = context.applicationContext
+    private val prefs by lazy { SecurePreferences(appContext) }
+
+    // Cache of docIds confirmed to exist in Firestore during this process lifetime,
+    // allowing instant WriteBatch updates without per-doc get() roundtrips.
+    private val knownRemoteDocIds: MutableSet<String> = Collections.synchronizedSet(HashSet())
+
+    @Volatile
+    private var cachedDeviceSourceId: String? = null
 
     val auth: FirebaseAuth by lazy { FirebaseAuth.getInstance() }
 
@@ -71,6 +89,31 @@ class FirebaseSyncRepository(
         )
     }
 
+    fun observeAuthUser(): Flow<FirebaseUserSummary?> = callbackFlow {
+        val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
+            val u = firebaseAuth.currentUser
+            trySend(
+                u?.let {
+                    FirebaseUserSummary(
+                        uid = it.uid,
+                        email = it.email.orEmpty(),
+                        displayName = it.displayName.orEmpty()
+                    )
+                }
+            )
+        }
+        auth.addAuthStateListener(listener)
+        trySend(currentUserSummary())
+        awaitClose { auth.removeAuthStateListener(listener) }
+    }
+
+    suspend fun deviceSourceId(): String {
+        cachedDeviceSourceId?.let { return it }
+        val resolved = prefs.getOrCreateDeviceId()
+        cachedDeviceSourceId = resolved
+        return resolved
+    }
+
     /**
      * Authenticates with Firebase using Google Sign-In via Jetpack Credential Manager.
      * Uses R.string.default_web_client_id generated from google-services.json.
@@ -81,17 +124,15 @@ class FirebaseSyncRepository(
             val webClientId = activity.getString(R.string.default_web_client_id)
 
             val response = try {
-                // Interactive Google account picker
                 val signInOption = GetSignInWithGoogleOption.Builder(webClientId)
                     .build()
                 val req = GetCredentialRequest.Builder()
                     .addCredentialOption(signInOption)
                     .build()
                 credentialManager.getCredential(activity, req)
-            } catch (cancel: GetCredentialCancellationException) {
+            } catch (_: GetCredentialCancellationException) {
                 return Result.failure(IllegalStateException("Google Sign-In cancelled"))
             } catch (_: NoCredentialException) {
-                // Secondary option on devices needing GetGoogleIdOption
                 val googleIdOption = GetGoogleIdOption.Builder()
                     .setFilterByAuthorizedAccounts(false)
                     .setServerClientId(webClientId)
@@ -108,7 +149,7 @@ class FirebaseSyncRepository(
             val user: FirebaseUser = authRes.user
                 ?: return Result.failure(IllegalStateException("Firebase sign-in returned no user"))
 
-            // Initialize / update sync_meta document
+            knownRemoteDocIds.clear()
             updateSyncMeta(0L, 0L, "CONNECTED").getOrNull()
 
             Result.success(
@@ -126,6 +167,7 @@ class FirebaseSyncRepository(
     }
 
     suspend fun signOut() {
+        knownRemoteDocIds.clear()
         runCatching {
             CredentialManager.create(appContext).clearCredentialState(ClearCredentialStateRequest())
         }
@@ -138,6 +180,7 @@ class FirebaseSyncRepository(
         val uid = auth.currentUser?.uid
             ?: return Result.failure(IllegalStateException("Not signed in to Firebase"))
         val path = "users/$uid/sync_meta/primary"
+        val deviceId = deviceSourceId()
         return try {
             val docRef = firestore.collection("users").document(uid)
                 .collection("sync_meta").document("primary")
@@ -145,7 +188,7 @@ class FirebaseSyncRepository(
             if (existing.exists()) {
                 docRef.update(
                     mapOf(
-                        "deviceName" to deviceLabel(),
+                        "deviceName" to deviceId,
                         "lastSyncStatus" to "CONNECTED",
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
@@ -154,7 +197,7 @@ class FirebaseSyncRepository(
                 docRef.set(
                     SyncMetaCloud(
                         userId = uid,
-                        deviceName = deviceLabel(),
+                        deviceName = deviceId,
                         pendingCount = 0L,
                         failedCount = 0L,
                         lastSyncStatus = "CONNECTED"
@@ -165,56 +208,133 @@ class FirebaseSyncRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, path, auth)
+            handleFirestoreFailure(e, OperationType.WRITE, path, auth)
         }
     }
 
+    /**
+     * Pushes ONLY changed entities via coalesced Firestore WriteBatch.
+     * Multiple queued edits to the same (entityType, entityUuid) are folded into one latest write
+     * while returning all coalesced eventUuids as accepted.
+     */
     suspend fun syncQueueBatch(events: List<SyncQueueEntity>): Result<List<String>> {
         val uid = auth.currentUser?.uid
             ?: return Result.failure(IllegalStateException("Firebase user not signed in"))
         if (events.isEmpty()) return Result.success(emptyList())
 
-        return try {
-            val accepted = mutableListOf<String>()
-            val baseCol = firestore.collection("users").document(uid).collection("shop_records")
-            // Firestore allows max 500 ops per WriteBatch; our queue batch is <= 25
-            for (ev in events) {
-                val rawId = ev.entityUuid.ifBlank { ev.eventUuid }
-                val docId = rawId.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(128).ifBlank { "rec" }
-                val sanitizedSummary = sanitizePayloadForCloud(ev.payloadJson)
-                val checksum = BackupHelper.sha256Hex(sanitizedSummary.toByteArray(Charsets.UTF_8))
-                val docRef = baseCol.document(docId)
-                val snap = docRef.get().await()
-                if (snap.exists()) {
-                    val cloud = ShopRecordCloud(
-                        userId = uid,
-                        entityType = ev.entityType,
-                        entityUuid = ev.entityUuid,
-                        operation = ev.operation,
-                        payloadSummary = sanitizedSummary,
-                        checksum = checksum,
-                        sourceDevice = deviceLabel()
-                    )
-                    docRef.update(cloud.toUpdateMap()).await()
-                } else {
-                    val cloud = ShopRecordCloud(
-                        userId = uid,
-                        entityType = ev.entityType,
-                        entityUuid = ev.entityUuid,
-                        operation = ev.operation,
-                        payloadSummary = sanitizedSummary,
-                        checksum = checksum,
-                        sourceDevice = deviceLabel()
-                    )
-                    docRef.set(cloud.toCreateMap()).await()
+        val sourceDevice = deviceSourceId()
+        val baseCol = firestore.collection("users").document(uid).collection("shop_records")
+
+        // Coalesce by (entityType, entityUuid) keeping latest event, preserving all eventUuids
+        data class CoalescedOp(
+            val docId: String,
+            val latestEvent: SyncQueueEntity,
+            val eventUuids: MutableList<String> = mutableListOf()
+        )
+
+        val grouped = LinkedHashMap<String, CoalescedOp>()
+        for (ev in events) {
+            val key = "${ev.entityType}::${ev.entityUuid.ifBlank { ev.eventUuid }}"
+            val rawId = ev.entityUuid.ifBlank { ev.eventUuid }
+            val docId = sanitizeDocId(rawId)
+            val current = grouped[key]
+            if (current == null) {
+                grouped[key] = CoalescedOp(docId, ev, mutableListOf(ev.eventUuid))
+            } else {
+                current.eventUuids.add(ev.eventUuid)
+                if (ev.createdAt >= current.latestEvent.createdAt) {
+                    grouped[key] = CoalescedOp(docId, ev, current.eventUuids)
                 }
-                accepted.add(ev.eventUuid)
             }
-            Result.success(accepted)
+        }
+
+        val ops = grouped.values.toList()
+        val acceptedAll = mutableListOf<String>()
+
+        return try {
+            for (chunk in ops.chunked(200)) {
+                // Only check docs we haven't already seen in this session
+                val unknownDocIds = chunk.map { it.docId }.filter { it !in knownRemoteDocIds }.distinct()
+                val fetchedExists = if (unknownDocIds.isNotEmpty()) {
+                    coroutineScope {
+                        unknownDocIds.map { id ->
+                            async {
+                                val exists = baseCol.document(id).get(Source.SERVER).await().exists()
+                                id to exists
+                            }
+                        }.awaitAll().toMap()
+                    }
+                } else {
+                    emptyMap()
+                }
+                fetchedExists.forEach { (id, exists) ->
+                    if (exists) knownRemoteDocIds.add(id)
+                }
+
+                try {
+                    val batch = firestore.batch()
+                    for (op in chunk) {
+                        val ev = op.latestEvent
+                        val docRef = baseCol.document(op.docId)
+                        val sanitizedSummary = sanitizePayloadForCloud(ev.payloadJson)
+                        val checksum = BackupHelper.sha256Hex(sanitizedSummary.toByteArray(Charsets.UTF_8))
+                        val cloud = ShopRecordCloud(
+                            userId = uid,
+                            entityType = ev.entityType,
+                            entityUuid = ev.entityUuid,
+                            operation = ev.operation,
+                            payloadSummary = sanitizedSummary,
+                            checksum = checksum,
+                            sourceDevice = sourceDevice
+                        )
+                        val exists = op.docId in knownRemoteDocIds
+                        if (exists) {
+                            batch.update(docRef, cloud.toUpdateMap())
+                        } else {
+                            batch.set(docRef, cloud.toCreateMap())
+                        }
+                    }
+                    batch.commit().await()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // Fallback if any cached docId was deleted remotely: verify and write individually
+                    for (op in chunk) {
+                        val ev = op.latestEvent
+                        val docRef = baseCol.document(op.docId)
+                        val sanitizedSummary = sanitizePayloadForCloud(ev.payloadJson)
+                        val checksum = BackupHelper.sha256Hex(sanitizedSummary.toByteArray(Charsets.UTF_8))
+                        val cloud = ShopRecordCloud(
+                            userId = uid,
+                            entityType = ev.entityType,
+                            entityUuid = ev.entityUuid,
+                            operation = ev.operation,
+                            payloadSummary = sanitizedSummary,
+                            checksum = checksum,
+                            sourceDevice = sourceDevice
+                        )
+                        val snap = docRef.get(Source.SERVER).await()
+                        if (snap.exists()) {
+                            knownRemoteDocIds.add(op.docId)
+                            docRef.update(cloud.toUpdateMap()).await()
+                        } else {
+                            knownRemoteDocIds.remove(op.docId)
+                            docRef.set(cloud.toCreateMap()).await()
+                            knownRemoteDocIds.add(op.docId)
+                        }
+                    }
+                }
+
+                for (op in chunk) {
+                    knownRemoteDocIds.add(op.docId)
+                    acceptedAll.addAll(op.eventUuids)
+                }
+            }
+            Result.success(acceptedAll)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, "users/$uid/shop_records", auth)
+            handleFirestoreFailure(e, OperationType.WRITE, "users/$uid/shop_records", auth)
         }
     }
 
@@ -225,6 +345,7 @@ class FirebaseSyncRepository(
     ): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.success(Unit)
         val path = "users/$uid/sync_meta/primary"
+        val deviceId = deviceSourceId()
         return try {
             val docRef = firestore.collection("users").document(uid)
                 .collection("sync_meta").document("primary")
@@ -232,7 +353,7 @@ class FirebaseSyncRepository(
             if (snap.exists()) {
                 docRef.update(
                     mapOf(
-                        "deviceName" to deviceLabel(),
+                        "deviceName" to deviceId,
                         "pendingCount" to pendingCount,
                         "failedCount" to failedCount,
                         "lastSyncStatus" to lastSyncStatus.take(180),
@@ -243,7 +364,7 @@ class FirebaseSyncRepository(
                 docRef.set(
                     SyncMetaCloud(
                         userId = uid,
-                        deviceName = deviceLabel(),
+                        deviceName = deviceId,
                         pendingCount = pendingCount,
                         failedCount = failedCount,
                         lastSyncStatus = lastSyncStatus.take(180)
@@ -254,7 +375,7 @@ class FirebaseSyncRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, path, auth)
+            handleFirestoreFailure(e, OperationType.WRITE, path, auth)
         }
     }
 
@@ -298,7 +419,7 @@ class FirebaseSyncRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, path, auth)
+            handleFirestoreFailure(e, OperationType.WRITE, path, auth)
         }
     }
 
@@ -306,6 +427,7 @@ class FirebaseSyncRepository(
         val uid = auth.currentUser?.uid
             ?: return Result.failure(IllegalStateException("Sign in to Firebase first to sync Recovery Key Vault"))
         val path = "users/$uid/key_vault/primary"
+        val deviceId = deviceSourceId()
         return try {
             val docRef = firestore.collection("users").document(uid)
                 .collection("key_vault").document("primary")
@@ -318,7 +440,7 @@ class FirebaseSyncRepository(
                         "iv" to wrapped.ivB64,
                         "salt" to wrapped.saltB64,
                         "iterations" to wrapped.iterations.toLong(),
-                        "deviceLabel" to deviceLabel(),
+                        "deviceLabel" to deviceId,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
@@ -331,7 +453,7 @@ class FirebaseSyncRepository(
                         iv = wrapped.ivB64,
                         salt = wrapped.saltB64,
                         iterations = wrapped.iterations.toLong(),
-                        deviceLabel = deviceLabel()
+                        deviceLabel = deviceId
                     ).toCreateMap(),
                     SetOptions.merge()
                 ).await()
@@ -340,7 +462,7 @@ class FirebaseSyncRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, path, auth)
+            handleFirestoreFailure(e, OperationType.WRITE, path, auth)
         }
     }
 
@@ -367,7 +489,7 @@ class FirebaseSyncRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.GET, path, auth)
+            handleFirestoreFailure(e, OperationType.GET, path, auth)
         }
     }
 
@@ -397,13 +519,18 @@ class FirebaseSyncRepository(
     }
 
     /**
-     * One-time backfill when Firebase is connected after local data already existed
-     * (e.g., if items were previously marked SYNCED to Google Sheets or seeded locally).
+     * One-time fast backfill using a single collection listing + WriteBatch chunks
+     * so existing local data reaches Firestore without N sequential roundtrips.
      */
     suspend fun backfillLocalRecordsIfNeeded(db: MrShopDatabase): Result<Int> {
         val uid = auth.currentUser?.uid ?: return Result.success(0)
+        val sourceDevice = deviceSourceId()
         return try {
             val baseCol = firestore.collection("users").document(uid).collection("shop_records")
+            val remoteSnap = baseCol.get(Source.SERVER).await()
+            val remoteIds = remoteSnap.documents.mapTo(HashSet()) { it.id }
+            knownRemoteDocIds.addAll(remoteIds)
+
             val candidates = mutableListOf<Triple<String, String, String>>()
             db.productDao().getAll().forEach { p ->
                 candidates.add(Triple("PRODUCTS", p.uuid, SyncPayloadMapper.productToJson(p)))
@@ -426,19 +553,24 @@ class FirebaseSyncRepository(
             db.paymentDao().getAll().forEach { pay ->
                 candidates.add(Triple("PAYMENTS", pay.uuid, SyncPayloadMapper.paymentToJson(pay)))
             }
-            db.stockMovementDao().getAll().takeLast(100).forEach { mv ->
+            db.stockMovementDao().getAll().takeLast(150).forEach { mv ->
                 candidates.add(Triple("STOCK_HISTORY", mv.uuid, SyncPayloadMapper.stockMovementToJson(mv)))
             }
-            db.cashBookDao().getAll().takeLast(100).forEach { cb ->
+            db.cashBookDao().getAll().takeLast(150).forEach { cb ->
                 candidates.add(Triple("CASH_BOOK", cb.uuid, SyncPayloadMapper.cashBookToJson(cb)))
             }
 
+            val missing = candidates.filter { (_, entityUuid, _) ->
+                val docId = sanitizeDocId(entityUuid)
+                docId.isNotBlank() && docId !in remoteIds
+            }
+
             var uploaded = 0
-            for ((entityType, entityUuid, rawJson) in candidates) {
-                val docId = entityUuid.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(128).ifBlank { continue }
-                val docRef = baseCol.document(docId)
-                val existing = docRef.get().await()
-                if (!existing.exists()) {
+            for (chunk in missing.chunked(400)) {
+                val batch = firestore.batch()
+                for ((entityType, entityUuid, rawJson) in chunk) {
+                    val docId = sanitizeDocId(entityUuid)
+                    val docRef = baseCol.document(docId)
                     val sanitized = sanitizePayloadForCloud(rawJson)
                     val checksum = BackupHelper.sha256Hex(sanitized.toByteArray(Charsets.UTF_8))
                     val cloud = ShopRecordCloud(
@@ -448,232 +580,329 @@ class FirebaseSyncRepository(
                         operation = "UPSERT",
                         payloadSummary = sanitized,
                         checksum = checksum,
-                        sourceDevice = deviceLabel()
+                        sourceDevice = sourceDevice
                     )
-                    docRef.set(cloud.toCreateMap()).await()
+                    batch.set(docRef, cloud.toCreateMap())
+                    knownRemoteDocIds.add(docId)
                     uploaded++
                 }
+                batch.commit().await()
             }
             Result.success(uploaded)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, "users/$uid/shop_records", auth)
+            handleFirestoreFailure(e, OperationType.WRITE, "users/$uid/shop_records", auth)
         }
     }
 
     /**
-     * Pulls shop_records from Firestore (written by Web or another Android device) and merges
-     * them into local Room database without re-enqueueing to sync_queue (no sync loops).
+     * Real-time Firestore delta listener using documentChanges() so ONLY newly added or
+     * modified remote records are streamed immediately (< 1s latency) while ignoring self-echoes.
      */
-    suspend fun pullAndMergeShopRecords(db: MrShopDatabase): Result<Int> {
+    fun observeRemoteShopDeltas(selfDeviceId: String): Flow<List<ShopRecordCloud>> = callbackFlow {
+        val uid = auth.currentUser?.uid
+        if (uid.isNullOrBlank()) {
+            close()
+            return@callbackFlow
+        }
+
+        val colRef = firestore.collection("users").document(uid).collection("shop_records")
+            .orderBy("updatedAt", Query.Direction.DESCENDING)
+            .limit(500)
+        val registration = colRef.addSnapshotListener { snapshot, error ->
+            if (error != null || snapshot == null) return@addSnapshotListener
+
+            val deltaRecords = mutableListOf<ShopRecordCloud>()
+            for (change in snapshot.documentChanges) {
+                val doc = change.document
+                knownRemoteDocIds.add(doc.id)
+                if (change.type == DocumentChange.Type.REMOVED) continue
+                if (doc.metadata.hasPendingWrites()) continue
+
+                val rec = doc.toObject(ShopRecordCloud::class.java)
+                if (rec.sourceDevice == selfDeviceId) continue
+                deltaRecords.add(rec)
+            }
+
+            if (deltaRecords.isNotEmpty()) {
+                trySend(deltaRecords)
+            }
+        }
+        awaitClose { registration.remove() }
+    }
+
+    /**
+     * Incremental catch-up pull used on resume, connect, and background WorkManager runs.
+     * Queries only documents updated after (sinceMs - 60_000) once an initial sync timestamp exists,
+     * otherwise fetches up to 500 records.
+     */
+    suspend fun pullAndMergeShopRecords(
+        db: MrShopDatabase,
+        sinceMs: Long = 0L
+    ): Result<Int> {
         val uid = auth.currentUser?.uid ?: return Result.success(0)
         val path = "users/$uid/shop_records"
         return try {
-            val snap = firestore.collection("users").document(uid)
-                .collection("shop_records")
-                .orderBy("updatedAt", Query.Direction.DESCENDING)
-                .limit(500)
-                .get(Source.SERVER)
-                .await()
+            val baseCol = firestore.collection("users").document(uid).collection("shop_records")
+            val query = if (sinceMs > 60_000L) {
+                baseCol.whereGreaterThan("updatedAt", Date(sinceMs - 60_000L))
+                    .orderBy("updatedAt", Query.Direction.ASCENDING)
+                    .limit(500)
+            } else {
+                baseCol.orderBy("updatedAt", Query.Direction.DESCENDING)
+                    .limit(500)
+            }
+
+            val snap = query.get(Source.SERVER).await()
+            snap.documents.forEach { knownRemoteDocIds.add(it.id) }
 
             val records = snap.documents.mapNotNull { d ->
                 d.toObject(ShopRecordCloud::class.java)
-            }.sortedBy { entityMergeOrder(it.entityType) }
+            }
+            val mergedCount = mergeCloudRecordsIntoDb(db, records, uid, deviceSourceId())
+            Result.success(mergedCount)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreFailure(e, OperationType.LIST, path, auth)
+        }
+    }
 
-            var mergedCount = 0
-            db.withTransaction {
-                for (rec in records) {
-                    val entityUuid = rec.entityUuid.ifBlank { rec.id }
-                    if (entityUuid.isBlank()) continue
-                    if (db.syncQueueDao().countUnsyncedForEntity(entityUuid) > 0) {
-                        continue
+    /**
+     * Merges a delta or full batch of cloud ShopRecordCloud entries into local Room DB
+     * without re-enqueueing to sync_queue (zero echo loops).
+     */
+    internal suspend fun mergeCloudRecordsIntoDb(
+        db: MrShopDatabase,
+        rawRecords: List<ShopRecordCloud>,
+        uidFallback: String = auth.currentUser?.uid ?: "cloud",
+        selfDeviceId: String = ""
+    ): Int {
+        if (rawRecords.isEmpty()) return 0
+        val records = rawRecords
+            .filter { selfDeviceId.isBlank() || it.sourceDevice != selfDeviceId }
+            .sortedBy { entityMergeOrder(it.entityType) }
+        if (records.isEmpty()) return 0
+
+        var mergedCount = 0
+        db.withTransaction {
+            for (rec in records) {
+                val entityUuid = rec.entityUuid.ifBlank { rec.id }
+                if (entityUuid.isBlank()) continue
+                if (db.syncQueueDao().countUnsyncedForEntity(entityUuid) > 0) {
+                    continue
+                }
+                val obj = runCatching { JSONObject(rec.payloadSummary) }.getOrNull() ?: continue
+                val op = rec.operation.ifBlank { "UPSERT" }
+                val serverUpdatedMs = rec.updatedAt?.time ?: 0L
+                val payloadUpdatedMs = obj.optLong("updatedAt", 0L)
+                val cloudUpdatedAt = maxOf(payloadUpdatedMs, serverUpdatedMs)
+                    .takeIf { it > 0L } ?: System.currentTimeMillis()
+
+                when (rec.entityType) {
+                    "PRODUCTS" -> {
+                        val existing = db.productDao().findByUuid(entityUuid)
+                        if (op == "DELETE") {
+                            if (existing != null) {
+                                val refs = db.productDao().countSalesForProduct(existing.id) +
+                                    db.productDao().countMovementsForProduct(existing.id)
+                                if (refs == 0) {
+                                    db.productDao().deleteByUuid(entityUuid)
+                                } else {
+                                    db.productDao().upsert(
+                                        existing.copy(
+                                            status = "INACTIVE",
+                                            updatedAt = cloudUpdatedAt,
+                                            syncStatus = "SYNCED"
+                                        )
+                                    )
+                                }
+                                mergedCount++
+                            }
+                        } else if (existing == null || cloudUpdatedAt > existing.updatedAt) {
+                            val entity = ProductEntity(
+                                id = existing?.id ?: 0L,
+                                uuid = entityUuid,
+                                name = obj.optString("name", existing?.name ?: "Product"),
+                                sku = obj.optString("sku", existing?.sku ?: ""),
+                                barcode = obj.optString("barcode", existing?.barcode ?: ""),
+                                category = obj.optString("category", existing?.category ?: ""),
+                                brand = obj.optString("brand", existing?.brand ?: ""),
+                                modelNumber = obj.optString("modelNumber", existing?.modelNumber ?: ""),
+                                purchasePrice = obj.optDouble("purchasePrice", existing?.purchasePrice ?: 0.0),
+                                sellingPrice = obj.optDouble("sellingPrice", existing?.sellingPrice ?: 0.0),
+                                wholesalePrice = obj.optDouble("wholesalePrice", existing?.wholesalePrice ?: 0.0),
+                                currentStock = obj.optInt("currentStock", existing?.currentStock ?: 0),
+                                minStockAlert = obj.optInt("minStockAlert", existing?.minStockAlert ?: 5),
+                                imageUri = existing?.imageUri ?: "",
+                                description = existing?.description ?: "",
+                                supplierId = existing?.supplierId,
+                                supplierName = obj.optString("supplierName", existing?.supplierName ?: ""),
+                                warrantyPeriod = obj.optString("warrantyPeriod", existing?.warrantyPeriod ?: ""),
+                                serialOrImei = obj.optString("serialOrImei", existing?.serialOrImei ?: ""),
+                                status = obj.optString("status", existing?.status ?: "ACTIVE").ifBlank { "ACTIVE" },
+                                createdAt = existing?.createdAt ?: obj.optLong("createdAt", cloudUpdatedAt),
+                                updatedAt = cloudUpdatedAt,
+                                syncStatus = "SYNCED"
+                            )
+                            db.productDao().upsert(entity)
+                            mergedCount++
+                        }
                     }
-                    val obj = runCatching { JSONObject(rec.payloadSummary) }.getOrNull() ?: continue
-                    val op = rec.operation.ifBlank { "UPSERT" }
 
-                    when (rec.entityType) {
-                        "PRODUCTS" -> {
-                            val existing = db.productDao().findByUuid(entityUuid)
-                            if (op == "DELETE") {
-                                if (existing != null) {
-                                    val refs = db.productDao().countSalesForProduct(existing.id) +
-                                        db.productDao().countMovementsForProduct(existing.id)
-                                    if (refs == 0) {
-                                        db.productDao().deleteByUuid(entityUuid)
-                                    } else {
-                                        db.productDao().upsert(existing.copy(status = "INACTIVE", updatedAt = System.currentTimeMillis(), syncStatus = "SYNCED"))
-                                    }
-                                    mergedCount++
-                                }
-                            } else {
-                                val cloudUpdatedAt = obj.optLong("updatedAt", rec.updatedAt?.time ?: System.currentTimeMillis())
-                                if (existing == null || cloudUpdatedAt > existing.updatedAt) {
-                                    val entity = ProductEntity(
-                                        id = existing?.id ?: 0L,
-                                        uuid = entityUuid,
-                                        name = obj.optString("name", existing?.name ?: "Product"),
-                                        sku = obj.optString("sku", existing?.sku ?: ""),
-                                        barcode = obj.optString("barcode", existing?.barcode ?: ""),
-                                        category = obj.optString("category", existing?.category ?: ""),
-                                        brand = obj.optString("brand", existing?.brand ?: ""),
-                                        modelNumber = obj.optString("modelNumber", existing?.modelNumber ?: ""),
-                                        purchasePrice = obj.optDouble("purchasePrice", existing?.purchasePrice ?: 0.0),
-                                        sellingPrice = obj.optDouble("sellingPrice", existing?.sellingPrice ?: 0.0),
-                                        wholesalePrice = obj.optDouble("wholesalePrice", existing?.wholesalePrice ?: 0.0),
-                                        currentStock = obj.optInt("currentStock", existing?.currentStock ?: 0),
-                                        minStockAlert = obj.optInt("minStockAlert", existing?.minStockAlert ?: 5),
-                                        imageUri = existing?.imageUri ?: "",
-                                        description = existing?.description ?: "",
-                                        supplierId = existing?.supplierId,
-                                        supplierName = obj.optString("supplierName", existing?.supplierName ?: ""),
-                                        warrantyPeriod = obj.optString("warrantyPeriod", existing?.warrantyPeriod ?: ""),
-                                        serialOrImei = obj.optString("serialOrImei", existing?.serialOrImei ?: ""),
-                                        status = obj.optString("status", existing?.status ?: "ACTIVE").ifBlank { "ACTIVE" },
-                                        createdAt = existing?.createdAt ?: obj.optLong("createdAt", cloudUpdatedAt),
-                                        updatedAt = cloudUpdatedAt,
-                                        syncStatus = "SYNCED"
+                    "CUSTOMERS" -> {
+                        val incomingIsDefault = obj.optBoolean("isDefault", false) ||
+                            entityUuid == "walkin-default-customer"
+                        val existingByUuid = db.customerDao().findByUuid(entityUuid)
+                        // Deduplicate walk-in default customer coming from Web or another device
+                        val existing = existingByUuid
+                            ?: if (incomingIsDefault) db.customerDao().findDefault() else null
+
+                        if (op == "DELETE") {
+                            if (existing != null && !existing.isDefault) {
+                                db.customerDao().softDelete(existing.id, cloudUpdatedAt)
+                                mergedCount++
+                            }
+                        } else if (existing == null) {
+                            val entity = CustomerEntity(
+                                id = 0L,
+                                uuid = entityUuid,
+                                name = obj.optString("name", "Customer"),
+                                phone = obj.optString("phone", ""),
+                                address = obj.optString("address", ""),
+                                totalPurchase = obj.optDouble("totalPurchase", 0.0),
+                                totalPaid = obj.optDouble("totalPaid", 0.0),
+                                totalDue = obj.optDouble("totalDue", 0.0),
+                                isDefault = incomingIsDefault,
+                                isActive = obj.optBoolean("isActive", true),
+                                createdAt = obj.optLong("createdAt", cloudUpdatedAt),
+                                updatedAt = cloudUpdatedAt,
+                                syncStatus = "SYNCED"
+                            )
+                            db.customerDao().upsert(entity)
+                            mergedCount++
+                        } else if (cloudUpdatedAt > existing.updatedAt) {
+                            val entity = existing.copy(
+                                name = obj.optString("name", existing.name),
+                                phone = obj.optString("phone", existing.phone),
+                                address = obj.optString("address", existing.address),
+                                totalPurchase = obj.optDouble("totalPurchase", existing.totalPurchase),
+                                totalPaid = obj.optDouble("totalPaid", existing.totalPaid),
+                                totalDue = obj.optDouble("totalDue", existing.totalDue),
+                                isDefault = existing.isDefault || incomingIsDefault,
+                                isActive = obj.optBoolean("isActive", existing.isActive),
+                                updatedAt = cloudUpdatedAt,
+                                syncStatus = "SYNCED"
+                            )
+                            db.customerDao().upsert(entity)
+                            mergedCount++
+                        }
+                    }
+
+                    "SUPPLIERS" -> {
+                        val existing = db.supplierDao().findByUuid(entityUuid)
+                        if (op == "DELETE") {
+                            if (existing != null) {
+                                db.supplierDao().deleteByUuid(entityUuid)
+                                mergedCount++
+                            }
+                        } else if (existing == null || cloudUpdatedAt > existing.updatedAt) {
+                            val entity = SupplierEntity(
+                                id = existing?.id ?: 0L,
+                                uuid = entityUuid,
+                                name = obj.optString("name", existing?.name ?: "Supplier"),
+                                phone = obj.optString("phone", existing?.phone ?: ""),
+                                address = obj.optString("address", existing?.address ?: ""),
+                                companyName = obj.optString("companyName", existing?.companyName ?: ""),
+                                totalPurchased = obj.optDouble("totalPurchased", existing?.totalPurchased ?: 0.0),
+                                totalPaid = obj.optDouble("totalPaid", existing?.totalPaid ?: 0.0),
+                                totalDue = obj.optDouble("totalDue", existing?.totalDue ?: 0.0),
+                                createdAt = existing?.createdAt ?: obj.optLong("createdAt", cloudUpdatedAt),
+                                updatedAt = cloudUpdatedAt,
+                                syncStatus = "SYNCED"
+                            )
+                            db.supplierDao().upsert(entity)
+                            mergedCount++
+                        }
+                    }
+
+                    "EXPENSES" -> {
+                        val existing = db.expenseDao().findByUuid(entityUuid)
+                        if (op == "DELETE") {
+                            if (existing != null) {
+                                db.expenseDao().deleteByUuid(entityUuid)
+                                mergedCount++
+                            }
+                        } else if (existing == null || cloudUpdatedAt > existing.updatedAt) {
+                            val entity = ExpenseEntity(
+                                id = existing?.id ?: 0L,
+                                uuid = entityUuid,
+                                title = obj.optString("title", existing?.title ?: "Expense"),
+                                category = obj.optString("category", existing?.category ?: "Other"),
+                                amount = obj.optDouble("amount", existing?.amount ?: 0.0),
+                                expenseDate = obj.optLong("expenseDate", cloudUpdatedAt),
+                                paymentMethod = obj.optString("paymentMethod", "CASH"),
+                                customPaymentMethod = obj.optString("customPaymentMethod", ""),
+                                description = obj.optString("description", ""),
+                                receiptImageUri = existing?.receiptImageUri ?: "",
+                                userId = obj.optString("userId", uidFallback),
+                                createdAt = existing?.createdAt ?: cloudUpdatedAt,
+                                updatedAt = cloudUpdatedAt,
+                                syncStatus = "SYNCED"
+                            )
+                            db.expenseDao().upsert(entity)
+                            mergedCount++
+                        }
+                    }
+
+                    "SALES" -> {
+                        if (op != "DELETE") {
+                            val invoiceNo = obj.optString("invoiceNumber", "INV-${entityUuid.take(6)}")
+                            val existing = db.saleDao().findSaleByUuid(entityUuid)
+                                ?: db.saleDao().findByInvoiceNumber(invoiceNo)
+                            if (existing == null || cloudUpdatedAt > existing.updatedAt) {
+                                val customerUuid = obj.optString("customerUuid", existing?.customerUuid ?: "")
+                                val customerId = existing?.customerId ?: (
+                                    if (customerUuid.isNotBlank()) db.customerDao().findByUuid(customerUuid)?.id
+                                    else db.customerDao().findDefault()?.id
                                     )
-                                    db.productDao().upsert(entity)
-                                    mergedCount++
-                                }
+                                val sale = SaleEntity(
+                                    id = existing?.id ?: 0L,
+                                    uuid = existing?.uuid ?: entityUuid,
+                                    invoiceNumber = existing?.invoiceNumber ?: invoiceNo,
+                                    customerId = customerId,
+                                    customerUuid = customerUuid,
+                                    customerName = obj.optString("customerName", existing?.customerName ?: "Walk-in"),
+                                    customerPhone = obj.optString("customerPhone", existing?.customerPhone ?: ""),
+                                    subtotal = obj.optDouble("subtotal", existing?.subtotal ?: 0.0),
+                                    discountAmount = obj.optDouble("discountAmount", existing?.discountAmount ?: 0.0),
+                                    grandTotal = obj.optDouble("grandTotal", existing?.grandTotal ?: 0.0),
+                                    paidAmount = obj.optDouble("paidAmount", existing?.paidAmount ?: 0.0),
+                                    dueAmount = obj.optDouble("dueAmount", existing?.dueAmount ?: 0.0),
+                                    totalPurchaseCost = obj.optDouble("totalPurchaseCost", existing?.totalPurchaseCost ?: 0.0),
+                                    grossProfit = obj.optDouble("grossProfit", existing?.grossProfit ?: 0.0),
+                                    paymentMethod = obj.optString("paymentMethod", existing?.paymentMethod ?: "CASH"),
+                                    customPaymentMethod = obj.optString("customPaymentMethod", existing?.customPaymentMethod ?: ""),
+                                    notes = obj.optString("notes", existing?.notes ?: ""),
+                                    userId = obj.optString("userId", existing?.userId ?: uidFallback),
+                                    userName = obj.optString("userName", existing?.userName ?: "Cloud"),
+                                    saleDate = existing?.saleDate ?: obj.optLong("saleDate", cloudUpdatedAt),
+                                    createdAt = existing?.createdAt ?: obj.optLong("createdAt", cloudUpdatedAt),
+                                    updatedAt = cloudUpdatedAt,
+                                    syncStatus = "SYNCED"
+                                )
+                                db.saleDao().upsertSale(sale)
+                                mergedCount++
                             }
                         }
+                    }
 
-                        "CUSTOMERS" -> {
-                            val existing = db.customerDao().findByUuid(entityUuid)
-                            if (op == "DELETE") {
-                                if (existing != null && !existing.isDefault) {
-                                    db.customerDao().softDelete(existing.id, System.currentTimeMillis())
-                                    mergedCount++
-                                }
-                            } else {
-                                val cloudUpdatedAt = obj.optLong("updatedAt", rec.updatedAt?.time ?: System.currentTimeMillis())
-                                if (existing == null || cloudUpdatedAt > existing.updatedAt) {
-                                    val entity = CustomerEntity(
-                                        id = existing?.id ?: 0L,
-                                        uuid = entityUuid,
-                                        name = obj.optString("name", existing?.name ?: "Customer"),
-                                        phone = obj.optString("phone", existing?.phone ?: ""),
-                                        address = obj.optString("address", existing?.address ?: ""),
-                                        totalPurchase = obj.optDouble("totalPurchase", existing?.totalPurchase ?: 0.0),
-                                        totalPaid = obj.optDouble("totalPaid", existing?.totalPaid ?: 0.0),
-                                        totalDue = obj.optDouble("totalDue", existing?.totalDue ?: 0.0),
-                                        isDefault = existing?.isDefault ?: obj.optBoolean("isDefault", false),
-                                        isActive = obj.optBoolean("isActive", true),
-                                        createdAt = existing?.createdAt ?: obj.optLong("createdAt", cloudUpdatedAt),
-                                        updatedAt = cloudUpdatedAt,
-                                        syncStatus = "SYNCED"
-                                    )
-                                    db.customerDao().upsert(entity)
-                                    mergedCount++
-                                }
-                            }
-                        }
-
-                        "SUPPLIERS" -> {
-                            val existing = db.supplierDao().findByUuid(entityUuid)
-                            if (op == "DELETE") {
-                                if (existing != null) {
-                                    db.supplierDao().deleteByUuid(entityUuid)
-                                    mergedCount++
-                                }
-                            } else {
-                                val cloudUpdatedAt = obj.optLong("updatedAt", rec.updatedAt?.time ?: System.currentTimeMillis())
-                                if (existing == null || cloudUpdatedAt > existing.updatedAt) {
-                                    val entity = SupplierEntity(
-                                        id = existing?.id ?: 0L,
-                                        uuid = entityUuid,
-                                        name = obj.optString("name", existing?.name ?: "Supplier"),
-                                        phone = obj.optString("phone", existing?.phone ?: ""),
-                                        address = obj.optString("address", existing?.address ?: ""),
-                                        companyName = obj.optString("companyName", existing?.companyName ?: ""),
-                                        totalPurchased = obj.optDouble("totalPurchased", existing?.totalPurchased ?: 0.0),
-                                        totalPaid = obj.optDouble("totalPaid", existing?.totalPaid ?: 0.0),
-                                        totalDue = obj.optDouble("totalDue", existing?.totalDue ?: 0.0),
-                                        createdAt = existing?.createdAt ?: obj.optLong("createdAt", cloudUpdatedAt),
-                                        updatedAt = cloudUpdatedAt,
-                                        syncStatus = "SYNCED"
-                                    )
-                                    db.supplierDao().upsert(entity)
-                                    mergedCount++
-                                }
-                            }
-                        }
-
-                        "EXPENSES" -> {
-                            val existing = db.expenseDao().findByUuid(entityUuid)
-                            if (op == "DELETE") {
-                                if (existing != null) {
-                                    db.expenseDao().deleteByUuid(entityUuid)
-                                    mergedCount++
-                                }
-                            } else {
-                                val cloudUpdatedAt = obj.optLong("updatedAt", rec.updatedAt?.time ?: System.currentTimeMillis())
-                                if (existing == null || cloudUpdatedAt > existing.updatedAt) {
-                                    val entity = ExpenseEntity(
-                                        id = existing?.id ?: 0L,
-                                        uuid = entityUuid,
-                                        title = obj.optString("title", existing?.title ?: "Expense"),
-                                        category = obj.optString("category", existing?.category ?: "Other"),
-                                        amount = obj.optDouble("amount", existing?.amount ?: 0.0),
-                                        expenseDate = obj.optLong("expenseDate", cloudUpdatedAt),
-                                        paymentMethod = obj.optString("paymentMethod", "CASH"),
-                                        customPaymentMethod = obj.optString("customPaymentMethod", ""),
-                                        description = obj.optString("description", ""),
-                                        receiptImageUri = existing?.receiptImageUri ?: "",
-                                        userId = obj.optString("userId", uid),
-                                        createdAt = existing?.createdAt ?: cloudUpdatedAt,
-                                        updatedAt = cloudUpdatedAt,
-                                        syncStatus = "SYNCED"
-                                    )
-                                    db.expenseDao().upsert(entity)
-                                    mergedCount++
-                                }
-                            }
-                        }
-
-                        "SALES" -> {
-                            if (op != "DELETE") {
-                                val invoiceNo = obj.optString("invoiceNumber", "INV-${entityUuid.take(6)}")
-                                val existing = db.saleDao().findSaleByUuid(entityUuid)
-                                    ?: db.saleDao().findByInvoiceNumber(invoiceNo)
-                                val cloudUpdatedAt = obj.optLong("updatedAt", rec.updatedAt?.time ?: System.currentTimeMillis())
-                                if (existing == null) {
-                                    val customerUuid = obj.optString("customerUuid", "")
-                                    val customerId = if (customerUuid.isNotBlank()) db.customerDao().findByUuid(customerUuid)?.id else null
-                                    val sale = SaleEntity(
-                                        uuid = entityUuid,
-                                        invoiceNumber = invoiceNo,
-                                        customerId = customerId,
-                                        customerUuid = customerUuid,
-                                        customerName = obj.optString("customerName", "Walk-in"),
-                                        customerPhone = obj.optString("customerPhone", ""),
-                                        subtotal = obj.optDouble("subtotal", 0.0),
-                                        discountAmount = obj.optDouble("discountAmount", 0.0),
-                                        grandTotal = obj.optDouble("grandTotal", 0.0),
-                                        paidAmount = obj.optDouble("paidAmount", 0.0),
-                                        dueAmount = obj.optDouble("dueAmount", 0.0),
-                                        totalPurchaseCost = obj.optDouble("totalPurchaseCost", 0.0),
-                                        grossProfit = obj.optDouble("grossProfit", 0.0),
-                                        paymentMethod = obj.optString("paymentMethod", "CASH"),
-                                        customPaymentMethod = obj.optString("customPaymentMethod", ""),
-                                        notes = obj.optString("notes", ""),
-                                        userId = obj.optString("userId", uid),
-                                        userName = obj.optString("userName", "Cloud"),
-                                        saleDate = obj.optLong("saleDate", cloudUpdatedAt),
-                                        createdAt = obj.optLong("createdAt", cloudUpdatedAt),
-                                        updatedAt = cloudUpdatedAt,
-                                        syncStatus = "SYNCED"
-                                    )
-                                    db.saleDao().upsertSale(sale)
-                                    mergedCount++
-                                }
-                            }
-                        }
-
-                        "SALE_ITEMS" -> {
-                            if (op != "DELETE" && db.saleDao().findSaleItemByUuid(entityUuid) == null) {
+                    "SALE_ITEMS" -> {
+                        if (op != "DELETE") {
+                            val existingItem = db.saleDao().findSaleItemByUuid(entityUuid)
+                            val returnedQty = obj.optInt("returnedQuantity", 0)
+                            if (existingItem == null) {
                                 val saleUuid = obj.optString("saleUuid", "")
                                 val parentSale = if (saleUuid.isNotBlank()) db.saleDao().findSaleByUuid(saleUuid) else null
                                 val productUuid = obj.optString("productUuid", "")
@@ -688,6 +917,7 @@ class FirebaseSyncRepository(
                                         productName = obj.optString("productName", "Product"),
                                         sku = obj.optString("sku", ""),
                                         quantity = obj.optInt("quantity", 1),
+                                        returnedQuantity = returnedQty,
                                         unitPrice = obj.optDouble("unitPrice", 0.0),
                                         purchasePrice = obj.optDouble("purchasePrice", 0.0),
                                         discount = obj.optDouble("discount", 0.0),
@@ -699,88 +929,87 @@ class FirebaseSyncRepository(
                                     db.saleDao().upsertSaleItems(listOf(item))
                                     mergedCount++
                                 }
-                            }
-                        }
-
-                        "PAYMENTS" -> {
-                            if (op != "DELETE" && db.paymentDao().findByUuid(entityUuid) == null) {
-                                val pay = PaymentEntity(
-                                    uuid = entityUuid,
-                                    referenceType = obj.optString("referenceType", "SALE"),
-                                    referenceUuid = obj.optString("referenceUuid", ""),
-                                    partyType = obj.optString("partyType", "CUSTOMER"),
-                                    partyId = null,
-                                    partyName = obj.optString("partyName", ""),
-                                    amount = obj.optDouble("amount", 0.0),
-                                    paymentMethod = obj.optString("paymentMethod", "CASH"),
-                                    customPaymentMethod = obj.optString("customPaymentMethod", ""),
-                                    direction = obj.optString("direction", "IN"),
-                                    notes = obj.optString("notes", ""),
-                                    userId = obj.optString("userId", uid),
-                                    paymentDate = obj.optLong("paymentDate", System.currentTimeMillis()),
-                                    createdAt = obj.optLong("createdAt", System.currentTimeMillis()),
-                                    syncStatus = "SYNCED"
-                                )
-                                db.paymentDao().upsert(pay)
-                                mergedCount++
-                            }
-                        }
-
-                        "STOCK_HISTORY" -> {
-                            if (op != "DELETE" && db.stockMovementDao().findByUuid(entityUuid) == null) {
-                                val productUuid = obj.optString("productUuid", "")
-                                val parentProduct = if (productUuid.isNotBlank()) db.productDao().findByUuid(productUuid) else null
-                                if (parentProduct != null) {
-                                    val mv = StockMovementEntity(
-                                        uuid = entityUuid,
-                                        productId = parentProduct.id,
-                                        productUuid = productUuid,
-                                        productName = obj.optString("productName", parentProduct.name),
-                                        movementType = obj.optString("movementType", "ADJUSTMENT"),
-                                        quantityDelta = obj.optInt("quantityDelta", 0),
-                                        stockBefore = obj.optInt("stockBefore", 0),
-                                        stockAfter = obj.optInt("stockAfter", 0),
-                                        unitCost = obj.optDouble("unitCost", 0.0),
-                                        referenceUuid = obj.optString("referenceUuid", ""),
-                                        notes = obj.optString("notes", ""),
-                                        userId = obj.optString("userId", uid),
-                                        createdAt = obj.optLong("createdAt", System.currentTimeMillis()),
-                                        syncStatus = "SYNCED"
-                                    )
-                                    db.stockMovementDao().insert(mv)
-                                    mergedCount++
-                                }
-                            }
-                        }
-
-                        "CASH_BOOK" -> {
-                            if (op != "DELETE" && db.cashBookDao().findByUuid(entityUuid) == null) {
-                                val entry = CashBookEntryEntity(
-                                    uuid = entityUuid,
-                                    entryType = obj.optString("entryType", "CASH_IN"),
-                                    sourceType = obj.optString("sourceType", "MANUAL"),
-                                    referenceUuid = obj.optString("referenceUuid", ""),
-                                    description = obj.optString("description", ""),
-                                    amount = obj.optDouble("amount", 0.0),
-                                    balanceAfter = obj.optDouble("balanceAfter", 0.0),
-                                    entryDate = obj.optLong("entryDate", System.currentTimeMillis()),
-                                    userId = obj.optString("userId", uid),
-                                    createdAt = obj.optLong("createdAt", System.currentTimeMillis()),
-                                    syncStatus = "SYNCED"
-                                )
-                                db.cashBookDao().insert(entry)
+                            } else if (returnedQty > existingItem.returnedQuantity) {
+                                db.saleDao().updateSaleItem(existingItem.copy(returnedQuantity = returnedQty))
                                 mergedCount++
                             }
                         }
                     }
+
+                    "PAYMENTS" -> {
+                        if (op != "DELETE" && db.paymentDao().findByUuid(entityUuid) == null) {
+                            val pay = PaymentEntity(
+                                uuid = entityUuid,
+                                referenceType = obj.optString("referenceType", "SALE"),
+                                referenceUuid = obj.optString("referenceUuid", ""),
+                                partyType = obj.optString("partyType", "CUSTOMER"),
+                                partyId = null,
+                                partyName = obj.optString("partyName", ""),
+                                amount = obj.optDouble("amount", 0.0),
+                                paymentMethod = obj.optString("paymentMethod", "CASH"),
+                                customPaymentMethod = obj.optString("customPaymentMethod", ""),
+                                direction = obj.optString("direction", "IN"),
+                                notes = obj.optString("notes", ""),
+                                userId = obj.optString("userId", uidFallback),
+                                paymentDate = obj.optLong("paymentDate", cloudUpdatedAt),
+                                createdAt = obj.optLong("createdAt", cloudUpdatedAt),
+                                syncStatus = "SYNCED"
+                            )
+                            db.paymentDao().upsert(pay)
+                            mergedCount++
+                        }
+                    }
+
+                    "STOCK_HISTORY" -> {
+                        if (op != "DELETE" && db.stockMovementDao().findByUuid(entityUuid) == null) {
+                            val productUuid = obj.optString("productUuid", "")
+                            val parentProduct = if (productUuid.isNotBlank()) db.productDao().findByUuid(productUuid) else null
+                            if (parentProduct != null) {
+                                val mv = StockMovementEntity(
+                                    uuid = entityUuid,
+                                    productId = parentProduct.id,
+                                    productUuid = productUuid,
+                                    productName = obj.optString("productName", parentProduct.name),
+                                    movementType = obj.optString("movementType", "ADJUSTMENT"),
+                                    quantityDelta = obj.optInt("quantityDelta", 0),
+                                    stockBefore = obj.optInt("stockBefore", 0),
+                                    stockAfter = obj.optInt("stockAfter", 0),
+                                    unitCost = obj.optDouble("unitCost", 0.0),
+                                    referenceUuid = obj.optString("referenceUuid", ""),
+                                    notes = obj.optString("notes", ""),
+                                    userId = obj.optString("userId", uidFallback),
+                                    createdAt = obj.optLong("createdAt", cloudUpdatedAt),
+                                    syncStatus = "SYNCED"
+                                )
+                                db.stockMovementDao().insert(mv)
+                                mergedCount++
+                            }
+                        }
+                    }
+
+                    "CASH_BOOK" -> {
+                        if (op != "DELETE" && db.cashBookDao().findByUuid(entityUuid) == null) {
+                            val entry = CashBookEntryEntity(
+                                uuid = entityUuid,
+                                entryType = obj.optString("entryType", "CASH_IN"),
+                                sourceType = obj.optString("sourceType", "MANUAL"),
+                                referenceUuid = obj.optString("referenceUuid", ""),
+                                description = obj.optString("description", ""),
+                                amount = obj.optDouble("amount", 0.0),
+                                balanceAfter = obj.optDouble("balanceAfter", 0.0),
+                                entryDate = obj.optLong("entryDate", cloudUpdatedAt),
+                                userId = obj.optString("userId", uidFallback),
+                                createdAt = obj.optLong("createdAt", obj.optLong("entryDate", cloudUpdatedAt)),
+                                syncStatus = "SYNCED"
+                            )
+                            db.cashBookDao().insert(entry)
+                            mergedCount++
+                        }
+                    }
                 }
             }
-            Result.success(mergedCount)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.LIST, path, auth)
         }
+        return mergedCount
     }
 
     private fun entityMergeOrder(entityType: String): Int = when (entityType) {
@@ -789,6 +1018,9 @@ class FirebaseSyncRepository(
         "SALE_ITEMS", "PAYMENTS", "STOCK_HISTORY", "CASH_BOOK" -> 2
         else -> 3
     }
+
+    private fun sanitizeDocId(rawId: String): String =
+        rawId.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(128).ifBlank { "rec" }
 
     private fun sanitizePayloadForCloud(payloadJson: String): String {
         return try {
@@ -801,7 +1033,4 @@ class FirebaseSyncRepository(
             payloadJson.replace("passwordHash", "redacted").take(8000)
         }
     }
-
-    private fun deviceLabel(): String =
-        "${Build.MANUFACTURER} ${Build.MODEL}".trim().take(60).ifBlank { "Android" }
 }

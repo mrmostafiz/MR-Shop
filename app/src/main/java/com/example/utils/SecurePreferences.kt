@@ -113,6 +113,7 @@ class SecurePreferences(private val context: Context) {
         val FIREBASE_CONNECTED_EMAIL = stringPreferencesKey("firebase_connected_email")
         val FIREBASE_LAST_SYNC_TIME = longPreferencesKey("firebase_last_sync_time")
         val FIREBASE_LAST_SYNC_STATUS = stringPreferencesKey("firebase_last_sync_status")
+        val DEVICE_ID = stringPreferencesKey("sync_device_id")
 
         // Security / Biometrics / PIN / Session Lock
         val GLOBAL_BIOMETRIC_ENABLED = booleanPreferencesKey("global_biometric_enabled")
@@ -331,6 +332,15 @@ class SecurePreferences(private val context: Context) {
             it[Keys.FIREBASE_LAST_SYNC_TIME] = timestamp
             it[Keys.FIREBASE_LAST_SYNC_STATUS] = status
         }
+    }
+
+    suspend fun getOrCreateDeviceId(): String {
+        val prefs = context.dataStore.data.first()
+        val existing = prefs[Keys.DEVICE_ID]
+        if (!existing.isNullOrBlank()) return existing
+        val generated = "Android_${java.util.UUID.randomUUID().toString().replace("-", "").take(12)}"
+        context.dataStore.edit { it[Keys.DEVICE_ID] = generated }
+        return generated
     }
 
     suspend fun setSecuritySettings(

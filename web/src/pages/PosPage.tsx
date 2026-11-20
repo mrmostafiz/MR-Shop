@@ -46,6 +46,13 @@ export function PosPage({ state, t, onCompleteSale }: Props) {
     });
   }, [state.products, search]);
 
+  const effectiveCustomerUuid = useMemo(() => {
+    if (customerUuid && state.customers.some((c) => c.uuid === customerUuid)) {
+      return customerUuid;
+    }
+    return state.customers.find((c) => c.isDefault)?.uuid ?? state.customers[0]?.uuid ?? '';
+  }, [customerUuid, state.customers]);
+
   const subtotal = cart.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0);
   const discount = Math.max(0, Math.min(subtotal, Number(discountInput) || 0));
   const grandTotal = Math.max(0, subtotal - discount);
@@ -86,7 +93,7 @@ export function PosPage({ state, t, onCompleteSale }: Props) {
     if (cart.length === 0) return;
     const sale = onCompleteSale({
       cart,
-      customerUuid: customerUuid || state.customers[0]?.uuid || '',
+      customerUuid: effectiveCustomerUuid,
       discountAmount: discount,
       paidAmount,
       paymentMethod,
@@ -289,7 +296,7 @@ export function PosPage({ state, t, onCompleteSale }: Props) {
             <div>
               <label className="mb-1 block font-semibold text-gray-600">{t.customer}</label>
               <select
-                value={customerUuid}
+                value={effectiveCustomerUuid}
                 onChange={(e) => setCustomerUuid(e.target.value)}
                 className="w-full rounded-xl border border-gray-300 px-3 py-2 text-xs focus:border-[#1565C0] focus:outline-none"
               >

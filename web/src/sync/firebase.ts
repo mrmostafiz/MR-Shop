@@ -15,10 +15,15 @@ import {
   getDocs,
   setDoc,
   updateDoc,
+  writeBatch,
+  onSnapshot,
   serverTimestamp,
   orderBy,
   query,
   limit,
+  where,
+  Timestamp,
+  type DocumentData,
 } from 'firebase/firestore';
 import type { ShopState, SyncQueueEvent } from '../types';
 import { sha256Hex } from '../utils/backup';
@@ -34,10 +39,28 @@ const FIREBASE_CONFIG = {
 };
 
 const FIRESTORE_DATABASE_ID = 'ai-studio-android-mrshop-d5cff2ab-0bd3-49a3-adee-f2436d326cbc';
+const DEVICE_ID_STORAGE_KEY = 'mr_shop_web_device_id';
 
 const app = getApps().length > 0 ? getApps()[0] : initializeApp(FIREBASE_CONFIG);
 export const firebaseAuth = getAuth(app);
 export const firestoreDb = getFirestore(app, FIRESTORE_DATABASE_ID);
+
+// Session cache of document IDs already verified in Firestore, eliminating redundant getDoc() reads
+const knownRemoteDocIds = new Set<string>();
+
+export function getWebDeviceId(): string {
+  try {
+    const existing = localStorage.getItem(DEVICE_ID_STORAGE_KEY);
+    if (existing && existing.trim()) return existing.trim();
+    const id =
+      'Web_' +
+      (crypto.randomUUID ? crypto.randomUUID().replace(/-/g, '').slice(0, 12) : Date.now().toString(36));
+    localStorage.setItem(DEVICE_ID_STORAGE_KEY, id);
+    return id;
+  } catch {
+    return 'Web_browser';
+  }
+}
 
 export function subscribeFirebaseAuth(cb: (user: User | null) => void): () => void {
   return onAuthStateChanged(firebaseAuth, cb);
@@ -47,11 +70,13 @@ export async function signInWithGoogleWeb(): Promise<User> {
   const provider = new GoogleAuthProvider();
   provider.setCustomParameters({ prompt: 'select_account' });
   const cred = await signInWithPopup(firebaseAuth, provider);
+  knownRemoteDocIds.clear();
   await updateSyncMetaWeb(cred.user.uid, 0, 0, 'CONNECTED').catch(() => undefined);
   return cred.user;
 }
 
 export async function signOutFirebaseWeb(): Promise<void> {
+  knownRemoteDocIds.clear();
   await fbSignOut(firebaseAuth);
 }
 
@@ -67,6 +92,10 @@ function sanitizePayload(payloadJson: string): string {
   }
 }
 
+function sanitizeDocId(rawId: string): string {
+  return rawId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128) || 'rec';
+}
+
 export async function updateSyncMetaWeb(
   uid: string,
   pendingCount: number,
@@ -77,27 +106,31 @@ export async function updateSyncMetaWeb(
   const snap = await getDoc(ref);
   if (snap.exists()) {
     await updateDoc(ref, {
-      deviceName: 'MR Shop Web',
+      deviceName: getWebDeviceId(),
       pendingCount,
       failedCount,
       lastSyncStatus: lastSyncStatus.slice(0, 180),
-      appVersion: '1.0-web',
+      appVersion: '1.2-web',
       updatedAt: serverTimestamp(),
     });
   } else {
     await setDoc(ref, {
       userId: uid,
-      deviceName: 'MR Shop Web',
+      deviceName: getWebDeviceId(),
       pendingCount,
       failedCount,
       lastSyncStatus: lastSyncStatus.slice(0, 180),
-      appVersion: '1.0-web',
+      appVersion: '1.2-web',
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
   }
 }
 
+/**
+ * Coalesces pending events by (entityType, entityUuid) so ONLY changed items are pushed
+ * in a single Firestore WriteBatch round-trip.
+ */
 export async function pushSyncQueueToFirestore(
   events: SyncQueueEvent[]
 ): Promise<{ acceptedUuids: string[]; error?: string }> {
@@ -105,39 +138,129 @@ export async function pushSyncQueueToFirestore(
   if (!user) return { acceptedUuids: [], error: 'Not signed in to Firebase' };
   if (events.length === 0) return { acceptedUuids: [] };
 
-  const accepted: string[] = [];
+  const sourceDevice = getWebDeviceId();
+
+  // Coalesce multiple edits for the same (entityType, entityUuid) into one latest write
+  const grouped = new Map<
+    string,
+    { docId: string; latest: SyncQueueEvent; eventUuids: string[] }
+  >();
   for (const ev of events) {
-    const docId = (ev.entityUuid || ev.eventUuid).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
-    const sanitized = sanitizePayload(ev.payloadJson);
-    const checksum = await sha256Hex(new TextEncoder().encode(sanitized));
-    const docRef = doc(firestoreDb, 'users', user.uid, 'shop_records', docId);
-    const snap = await getDoc(docRef);
-    if (snap.exists()) {
-      await updateDoc(docRef, {
-        operation: ev.operation,
-        payloadSummary: sanitized,
-        checksum,
-        sourceDevice: 'Web',
-        updatedAt: serverTimestamp(),
-      });
+    const rawId = ev.entityUuid || ev.eventUuid;
+    const key = `${ev.entityType}::${rawId}`;
+    const docId = sanitizeDocId(rawId);
+    const cur = grouped.get(key);
+    if (!cur) {
+      grouped.set(key, { docId, latest: ev, eventUuids: [ev.eventUuid] });
     } else {
-      await setDoc(docRef, {
-        userId: user.uid,
-        entityType: ev.entityType,
-        entityUuid: ev.entityUuid,
-        operation: ev.operation,
-        payloadSummary: sanitized,
-        checksum,
-        sourceDevice: 'Web',
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+      cur.eventUuids.push(ev.eventUuid);
+      if (ev.updatedAt >= cur.latest.updatedAt) {
+        cur.latest = ev;
+      }
     }
-    accepted.push(ev.eventUuid);
   }
 
-  await updateSyncMetaWeb(user.uid, 0, 0, `WEB_SYNCED_${accepted.length}`).catch(() => undefined);
-  return { acceptedUuids: accepted };
+  const ops = Array.from(grouped.values());
+  const accepted: string[] = [];
+
+  try {
+    // Process in chunks well under Firestore's 500-op WriteBatch limit
+    for (let i = 0; i < ops.length; i += 200) {
+      const chunk = ops.slice(i, i + 200);
+      const unknownIds = Array.from(
+        new Set(chunk.map((op) => op.docId).filter((id) => !knownRemoteDocIds.has(id)))
+      );
+
+      if (unknownIds.length > 0) {
+        await Promise.all(
+          unknownIds.map(async (id) => {
+            const snap = await getDoc(doc(firestoreDb, 'users', user.uid, 'shop_records', id));
+            if (snap.exists()) knownRemoteDocIds.add(id);
+          })
+        );
+      }
+
+      const prepared = await Promise.all(
+        chunk.map(async (op) => {
+          const sanitized = sanitizePayload(op.latest.payloadJson);
+          const checksum = await sha256Hex(new TextEncoder().encode(sanitized));
+          return { op, sanitized, checksum };
+        })
+      );
+
+      try {
+        const batch = writeBatch(firestoreDb);
+        for (const item of prepared) {
+          const docRef = doc(firestoreDb, 'users', user.uid, 'shop_records', item.op.docId);
+          if (knownRemoteDocIds.has(item.op.docId)) {
+            batch.update(docRef, {
+              operation: item.op.latest.operation,
+              payloadSummary: item.sanitized,
+              checksum: item.checksum,
+              sourceDevice,
+              updatedAt: serverTimestamp(),
+            });
+          } else {
+            batch.set(docRef, {
+              userId: user.uid,
+              entityType: item.op.latest.entityType,
+              entityUuid: item.op.latest.entityUuid,
+              operation: item.op.latest.operation,
+              payloadSummary: item.sanitized,
+              checksum: item.checksum,
+              sourceDevice,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          }
+        }
+        await batch.commit();
+      } catch {
+        // Fallback: re-check existence individually in case a cached remote doc was removed
+        for (const item of prepared) {
+          const docRef = doc(firestoreDb, 'users', user.uid, 'shop_records', item.op.docId);
+          const snap = await getDoc(docRef);
+          if (snap.exists()) {
+            knownRemoteDocIds.add(item.op.docId);
+            await updateDoc(docRef, {
+              operation: item.op.latest.operation,
+              payloadSummary: item.sanitized,
+              checksum: item.checksum,
+              sourceDevice,
+              updatedAt: serverTimestamp(),
+            });
+          } else {
+            knownRemoteDocIds.delete(item.op.docId);
+            await setDoc(docRef, {
+              userId: user.uid,
+              entityType: item.op.latest.entityType,
+              entityUuid: item.op.latest.entityUuid,
+              operation: item.op.latest.operation,
+              payloadSummary: item.sanitized,
+              checksum: item.checksum,
+              sourceDevice,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+            knownRemoteDocIds.add(item.op.docId);
+          }
+        }
+      }
+
+      for (const item of prepared) {
+        knownRemoteDocIds.add(item.op.docId);
+        accepted.push(...item.op.eventUuids);
+      }
+    }
+
+    await updateSyncMetaWeb(user.uid, 0, 0, `WEB_SYNCED_${accepted.length}`).catch(() => undefined);
+    return { acceptedUuids: accepted };
+  } catch (err) {
+    return {
+      acceptedUuids: accepted,
+      error: err instanceof Error ? err.message : 'Firestore write failed',
+    };
+  }
 }
 
 function entityOrder(entityType: string): number {
@@ -159,20 +282,36 @@ function entityOrder(entityType: string): number {
   }
 }
 
-export async function pullShopRecordsFromFirestore(current: ShopState): Promise<{
+function readServerMs(rawUpdatedAt: unknown): number {
+  if (rawUpdatedAt && typeof (rawUpdatedAt as { toMillis?: unknown }).toMillis === 'function') {
+    return (rawUpdatedAt as { toMillis: () => number }).toMillis();
+  }
+  return 0;
+}
+
+export interface CloudRecordSnapshot {
+  id: string;
+  data: DocumentData;
+}
+
+/**
+ * Pure merge helper used by both initial catch-up pull and real-time onSnapshot deltas.
+ * - Ignores self-echoes matching this browser's device ID
+ * - Protects locally pending unsynced entities in syncQueue
+ * - Deduplicates default Walk-In customers across Android & Web
+ * - Resolves clock skew via Math.max(payload.updatedAt, serverTimestamp)
+ */
+export function mergeCloudDocsIntoState(
+  current: ShopState,
+  docs: CloudRecordSnapshot[],
+  uidFallback = 'cloud'
+): {
   merged: ShopState;
-  pulledCount: number;
-}> {
-  const user = firebaseAuth.currentUser;
-  if (!user) throw new Error('Sign in with Google first');
+  appliedCount: number;
+} {
+  if (docs.length === 0) return { merged: current, appliedCount: 0 };
 
-  const q = query(
-    collection(firestoreDb, 'users', user.uid, 'shop_records'),
-    orderBy('updatedAt', 'desc'),
-    limit(500)
-  );
-  const snap = await getDocs(q);
-
+  const selfDeviceId = getWebDeviceId();
   const pendingEntityUuids = new Set(
     current.syncQueue.filter((ev) => ev.status !== 'SYNCED').map((ev) => ev.entityUuid)
   );
@@ -186,15 +325,14 @@ export async function pullShopRecordsFromFirestore(current: ShopState): Promise<
   const stockMap = new Map(current.stockMovements.map((m) => [m.uuid, m]));
   const cashMap = new Map(current.cashBook.map((c) => [c.uuid, c]));
 
-  const sortedDocs = [...snap.docs].sort((a, b) => {
-    const ta = String(a.data().entityType || '');
-    const tb = String(b.data().entityType || '');
-    return entityOrder(ta) - entityOrder(tb);
-  });
+  const sortedDocs = [...docs]
+    .filter((d) => String(d.data.sourceDevice ?? '') !== selfDeviceId)
+    .sort((a, b) => entityOrder(String(a.data.entityType || '')) - entityOrder(String(b.data.entityType || '')));
 
-  let count = 0;
+  let appliedCount = 0;
   for (const d of sortedDocs) {
-    const data = d.data();
+    knownRemoteDocIds.add(d.id);
+    const data = d.data;
     const entityType = String(data.entityType || '');
     const op = String(data.operation || 'UPSERT');
     const entityUuid = String(data.entityUuid || d.id);
@@ -206,15 +344,17 @@ export async function pullShopRecordsFromFirestore(current: ShopState): Promise<
     } catch {
       continue;
     }
-    count++;
+
+    const serverMs = readServerMs(data.updatedAt);
+    const payloadUpdatedMs = Number(payload.updatedAt ?? 0);
+    const effectiveUpdatedAt = Math.max(payloadUpdatedMs, serverMs) || Date.now();
 
     if (entityType === 'PRODUCTS') {
       if (op === 'DELETE') {
-        productsMap.delete(entityUuid);
+        if (productsMap.delete(entityUuid)) appliedCount++;
       } else {
         const existing = productsMap.get(entityUuid);
-        const updatedAt = Number(payload.updatedAt ?? Date.now());
-        if (!existing || updatedAt > existing.updatedAt) {
+        if (!existing || effectiveUpdatedAt > existing.updatedAt) {
           productsMap.set(entityUuid, {
             uuid: entityUuid,
             name: String(payload.name ?? existing?.name ?? 'Product'),
@@ -232,43 +372,51 @@ export async function pullShopRecordsFromFirestore(current: ShopState): Promise<
             warrantyPeriod: String(payload.warrantyPeriod ?? existing?.warrantyPeriod ?? ''),
             serialOrImei: String(payload.serialOrImei ?? existing?.serialOrImei ?? ''),
             status: payload.status === 'INACTIVE' ? 'INACTIVE' : 'ACTIVE',
-            createdAt: existing?.createdAt ?? updatedAt,
-            updatedAt,
+            createdAt: existing?.createdAt ?? Number(payload.createdAt ?? effectiveUpdatedAt),
+            updatedAt: effectiveUpdatedAt,
             syncStatus: 'SYNCED',
           });
+          appliedCount++;
         }
       }
     } else if (entityType === 'CUSTOMERS') {
+      const incomingIsDefault =
+        Boolean(payload.isDefault) || entityUuid === 'walkin-default-customer';
+      const existingByUuid = customersMap.get(entityUuid);
+      const existingDefault = incomingIsDefault
+        ? Array.from(customersMap.values()).find((c) => c.isDefault)
+        : undefined;
+      const targetExisting = existingByUuid ?? existingDefault;
+      const targetKey = targetExisting?.uuid ?? entityUuid;
+
       if (op === 'DELETE') {
-        const existing = customersMap.get(entityUuid);
-        if (existing && !existing.isDefault) customersMap.delete(entityUuid);
-      } else {
-        const existing = customersMap.get(entityUuid);
-        const updatedAt = Number(payload.updatedAt ?? Date.now());
-        if (!existing || updatedAt > existing.updatedAt) {
-          customersMap.set(entityUuid, {
-            uuid: entityUuid,
-            name: String(payload.name ?? existing?.name ?? 'Customer'),
-            phone: String(payload.phone ?? existing?.phone ?? ''),
-            address: String(payload.address ?? existing?.address ?? ''),
-            totalPurchase: Number(payload.totalPurchase ?? existing?.totalPurchase ?? 0),
-            totalPaid: Number(payload.totalPaid ?? existing?.totalPaid ?? 0),
-            totalDue: Number(payload.totalDue ?? existing?.totalDue ?? 0),
-            isDefault: Boolean(existing?.isDefault ?? false),
-            isActive: payload.isActive !== false,
-            createdAt: existing?.createdAt ?? updatedAt,
-            updatedAt,
-            syncStatus: 'SYNCED',
-          });
+        if (targetExisting && !targetExisting.isDefault) {
+          customersMap.delete(targetKey);
+          appliedCount++;
         }
+      } else if (!targetExisting || effectiveUpdatedAt > targetExisting.updatedAt) {
+        customersMap.set(targetKey, {
+          uuid: targetKey,
+          name: String(payload.name ?? targetExisting?.name ?? 'Customer'),
+          phone: String(payload.phone ?? targetExisting?.phone ?? ''),
+          address: String(payload.address ?? targetExisting?.address ?? ''),
+          totalPurchase: Number(payload.totalPurchase ?? targetExisting?.totalPurchase ?? 0),
+          totalPaid: Number(payload.totalPaid ?? targetExisting?.totalPaid ?? 0),
+          totalDue: Number(payload.totalDue ?? targetExisting?.totalDue ?? 0),
+          isDefault: Boolean(targetExisting?.isDefault || incomingIsDefault),
+          isActive: payload.isActive !== false,
+          createdAt: targetExisting?.createdAt ?? Number(payload.createdAt ?? effectiveUpdatedAt),
+          updatedAt: effectiveUpdatedAt,
+          syncStatus: 'SYNCED',
+        });
+        appliedCount++;
       }
     } else if (entityType === 'SUPPLIERS') {
       if (op === 'DELETE') {
-        suppliersMap.delete(entityUuid);
+        if (suppliersMap.delete(entityUuid)) appliedCount++;
       } else {
         const existing = suppliersMap.get(entityUuid);
-        const updatedAt = Number(payload.updatedAt ?? Date.now());
-        if (!existing || updatedAt > existing.updatedAt) {
+        if (!existing || effectiveUpdatedAt > existing.updatedAt) {
           suppliersMap.set(entityUuid, {
             uuid: entityUuid,
             name: String(payload.name ?? existing?.name ?? 'Supplier'),
@@ -278,63 +426,64 @@ export async function pullShopRecordsFromFirestore(current: ShopState): Promise<
             totalPurchased: Number(payload.totalPurchased ?? existing?.totalPurchased ?? 0),
             totalPaid: Number(payload.totalPaid ?? existing?.totalPaid ?? 0),
             totalDue: Number(payload.totalDue ?? existing?.totalDue ?? 0),
-            createdAt: existing?.createdAt ?? updatedAt,
-            updatedAt,
+            createdAt: existing?.createdAt ?? Number(payload.createdAt ?? effectiveUpdatedAt),
+            updatedAt: effectiveUpdatedAt,
             syncStatus: 'SYNCED',
           });
+          appliedCount++;
         }
       }
     } else if (entityType === 'EXPENSES') {
       if (op === 'DELETE') {
-        expensesMap.delete(entityUuid);
+        if (expensesMap.delete(entityUuid)) appliedCount++;
       } else {
         const existing = expensesMap.get(entityUuid);
-        const updatedAt = Number(payload.updatedAt ?? Date.now());
-        if (!existing || updatedAt > existing.updatedAt) {
+        if (!existing || effectiveUpdatedAt > existing.updatedAt) {
           expensesMap.set(entityUuid, {
             uuid: entityUuid,
             title: String(payload.title ?? existing?.title ?? 'Expense'),
             category: String(payload.category ?? existing?.category ?? 'Other'),
             amount: Number(payload.amount ?? existing?.amount ?? 0),
-            expenseDate: Number(payload.expenseDate ?? updatedAt),
-            paymentMethod: String(payload.paymentMethod ?? 'CASH'),
-            customPaymentMethod: '',
-            description: String(payload.description ?? ''),
-            userId: String(payload.userId ?? user.uid),
-            createdAt: existing?.createdAt ?? updatedAt,
-            updatedAt,
+            expenseDate: Number(payload.expenseDate ?? effectiveUpdatedAt),
+            paymentMethod: String(payload.paymentMethod ?? existing?.paymentMethod ?? 'CASH'),
+            customPaymentMethod: String(payload.customPaymentMethod ?? existing?.customPaymentMethod ?? ''),
+            description: String(payload.description ?? existing?.description ?? ''),
+            userId: String(payload.userId ?? existing?.userId ?? uidFallback),
+            createdAt: existing?.createdAt ?? effectiveUpdatedAt,
+            updatedAt: effectiveUpdatedAt,
             syncStatus: 'SYNCED',
           });
+          appliedCount++;
         }
       }
     } else if (entityType === 'SALES' && op !== 'DELETE') {
       const existing = salesMap.get(entityUuid);
-      const updatedAt = Number(payload.updatedAt ?? Date.now());
-      if (!existing) {
+      if (!existing || effectiveUpdatedAt > existing.updatedAt) {
         salesMap.set(entityUuid, {
           uuid: entityUuid,
-          invoiceNumber: String(payload.invoiceNumber ?? `INV-${entityUuid.slice(0, 6)}`),
-          customerUuid: String(payload.customerUuid ?? ''),
-          customerName: String(payload.customerName ?? 'Walk-in'),
-          customerPhone: String(payload.customerPhone ?? ''),
-          subtotal: Number(payload.subtotal ?? 0),
-          discountAmount: Number(payload.discountAmount ?? 0),
-          grandTotal: Number(payload.grandTotal ?? 0),
-          paidAmount: Number(payload.paidAmount ?? 0),
-          dueAmount: Number(payload.dueAmount ?? 0),
-          totalPurchaseCost: Number(payload.totalPurchaseCost ?? 0),
-          grossProfit: Number(payload.grossProfit ?? 0),
-          paymentMethod: String(payload.paymentMethod ?? 'CASH'),
-          customPaymentMethod: '',
-          notes: '',
-          userId: String(payload.userId ?? user.uid),
-          userName: String(payload.userName ?? 'Android'),
-          saleDate: Number(payload.saleDate ?? updatedAt),
-          createdAt: updatedAt,
-          updatedAt,
-          items: [],
+          invoiceNumber: String(payload.invoiceNumber ?? existing?.invoiceNumber ?? `INV-${entityUuid.slice(0, 6)}`),
+          customerUuid: String(payload.customerUuid ?? existing?.customerUuid ?? ''),
+          customerName: String(payload.customerName ?? existing?.customerName ?? 'Walk-in'),
+          customerPhone: String(payload.customerPhone ?? existing?.customerPhone ?? ''),
+          subtotal: Number(payload.subtotal ?? existing?.subtotal ?? 0),
+          discountAmount: Number(payload.discountAmount ?? existing?.discountAmount ?? 0),
+          grandTotal: Number(payload.grandTotal ?? existing?.grandTotal ?? 0),
+          paidAmount: Number(payload.paidAmount ?? existing?.paidAmount ?? 0),
+          dueAmount: Number(payload.dueAmount ?? existing?.dueAmount ?? 0),
+          totalPurchaseCost: Number(payload.totalPurchaseCost ?? existing?.totalPurchaseCost ?? 0),
+          grossProfit: Number(payload.grossProfit ?? existing?.grossProfit ?? 0),
+          paymentMethod: String(payload.paymentMethod ?? existing?.paymentMethod ?? 'CASH'),
+          customPaymentMethod: String(payload.customPaymentMethod ?? existing?.customPaymentMethod ?? ''),
+          notes: String(payload.notes ?? existing?.notes ?? ''),
+          userId: String(payload.userId ?? existing?.userId ?? uidFallback),
+          userName: String(payload.userName ?? existing?.userName ?? 'Android'),
+          saleDate: existing?.saleDate ?? Number(payload.saleDate ?? effectiveUpdatedAt),
+          createdAt: existing?.createdAt ?? Number(payload.createdAt ?? effectiveUpdatedAt),
+          updatedAt: effectiveUpdatedAt,
+          items: existing?.items ?? [],
           syncStatus: 'SYNCED',
         });
+        appliedCount++;
       }
     } else if (entityType === 'SALE_ITEMS' && op !== 'DELETE') {
       const saleUuid = String(payload.saleUuid ?? '');
@@ -358,63 +507,68 @@ export async function pullShopRecordsFromFirestore(current: ShopState): Promise<
             serialOrImei: String(payload.serialOrImei ?? ''),
           },
         ];
+        appliedCount++;
       }
     } else if (entityType === 'PAYMENTS' && op !== 'DELETE' && !paymentsMap.has(entityUuid)) {
-      const paymentDate = Number(payload.paymentDate ?? Date.now());
+      const paymentDate = Number(payload.paymentDate ?? effectiveUpdatedAt);
       paymentsMap.set(entityUuid, {
         uuid: entityUuid,
-        referenceType: (String(payload.referenceType ?? 'SALE') as ShopState['payments'][number]['referenceType']),
+        referenceType: String(payload.referenceType ?? 'SALE') as ShopState['payments'][number]['referenceType'],
         referenceUuid: String(payload.referenceUuid ?? ''),
-        partyType: (String(payload.partyType ?? 'CUSTOMER') as ShopState['payments'][number]['partyType']),
+        partyType: String(payload.partyType ?? 'CUSTOMER') as ShopState['payments'][number]['partyType'],
         partyUuid: String(payload.partyUuid ?? ''),
         partyName: String(payload.partyName ?? ''),
         amount: Number(payload.amount ?? 0),
         paymentMethod: String(payload.paymentMethod ?? 'CASH'),
-        customPaymentMethod: '',
+        customPaymentMethod: String(payload.customPaymentMethod ?? ''),
         direction: payload.direction === 'OUT' ? 'OUT' : 'IN',
         notes: String(payload.notes ?? ''),
-        userId: String(payload.userId ?? user.uid),
+        userId: String(payload.userId ?? uidFallback),
         paymentDate,
-        createdAt: paymentDate,
+        createdAt: Number(payload.createdAt ?? paymentDate),
         syncStatus: 'SYNCED',
       });
+      appliedCount++;
     } else if (entityType === 'STOCK_HISTORY' && op !== 'DELETE' && !stockMap.has(entityUuid)) {
-      const createdAt = Number(payload.createdAt ?? Date.now());
+      const createdAt = Number(payload.createdAt ?? effectiveUpdatedAt);
       stockMap.set(entityUuid, {
         uuid: entityUuid,
         productUuid: String(payload.productUuid ?? ''),
         productName: String(payload.productName ?? ''),
-        movementType: (String(payload.movementType ?? 'ADJUSTMENT') as ShopState['stockMovements'][number]['movementType']),
+        movementType: String(payload.movementType ?? 'ADJUSTMENT') as ShopState['stockMovements'][number]['movementType'],
         quantityDelta: Number(payload.quantityDelta ?? 0),
         stockBefore: Number(payload.stockBefore ?? 0),
         stockAfter: Number(payload.stockAfter ?? 0),
         unitCost: Number(payload.unitCost ?? 0),
         referenceUuid: String(payload.referenceUuid ?? ''),
         notes: String(payload.notes ?? ''),
-        userId: String(payload.userId ?? user.uid),
+        userId: String(payload.userId ?? uidFallback),
         createdAt,
         syncStatus: 'SYNCED',
       });
+      appliedCount++;
     } else if (entityType === 'CASH_BOOK' && op !== 'DELETE' && !cashMap.has(entityUuid)) {
-      const entryDate = Number(payload.entryDate ?? Date.now());
+      const entryDate = Number(payload.entryDate ?? effectiveUpdatedAt);
+      const createdAt = Number(payload.createdAt ?? entryDate);
       cashMap.set(entityUuid, {
         uuid: entityUuid,
-        entryType: (String(payload.entryType ?? 'CASH_IN') as ShopState['cashBook'][number]['entryType']),
-        sourceType: (String(payload.sourceType ?? 'MANUAL') as ShopState['cashBook'][number]['sourceType']),
+        entryType: String(payload.entryType ?? 'CASH_IN') as ShopState['cashBook'][number]['entryType'],
+        sourceType: String(payload.sourceType ?? 'MANUAL') as ShopState['cashBook'][number]['sourceType'],
         referenceUuid: String(payload.referenceUuid ?? ''),
         description: String(payload.description ?? ''),
         amount: Number(payload.amount ?? 0),
         balanceAfter: Number(payload.balanceAfter ?? 0),
         entryDate,
-        userId: String(payload.userId ?? user.uid),
-        createdAt: entryDate,
+        userId: String(payload.userId ?? uidFallback),
+        createdAt,
         syncStatus: 'SYNCED',
       });
+      appliedCount++;
     }
   }
 
   return {
-    pulledCount: count,
+    appliedCount,
     merged: {
       ...current,
       products: Array.from(productsMap.values()).sort((a, b) => b.updatedAt - a.updatedAt),
@@ -424,11 +578,93 @@ export async function pullShopRecordsFromFirestore(current: ShopState): Promise<
       sales: Array.from(salesMap.values()).sort((a, b) => b.saleDate - a.saleDate),
       payments: Array.from(paymentsMap.values()).sort((a, b) => b.paymentDate - a.paymentDate),
       stockMovements: Array.from(stockMap.values()).sort((a, b) => b.createdAt - a.createdAt),
-      cashBook: Array.from(cashMap.values()).sort((a, b) => b.entryDate - a.entryDate),
+      cashBook: Array.from(cashMap.values()).sort(
+        (a, b) => b.entryDate - a.entryDate || b.createdAt - a.createdAt
+      ),
       settings: {
         ...current.settings,
+        lastCloudSyncAt: appliedCount > 0 ? Date.now() : current.settings.lastCloudSyncAt,
+      },
+    },
+  };
+}
+
+/**
+ * Incremental catch-up pull: fetches only docs updated after (sinceMs - 60_000) once synced before,
+ * or initial up to 500 docs on first connect.
+ */
+export async function pullShopRecordsFromFirestore(
+  current: ShopState,
+  sinceMs = 0
+): Promise<{
+  merged: ShopState;
+  pulledCount: number;
+}> {
+  const user = firebaseAuth.currentUser;
+  if (!user) throw new Error('Sign in with Google first');
+
+  const baseCol = collection(firestoreDb, 'users', user.uid, 'shop_records');
+  const q =
+    sinceMs > 60_000
+      ? query(
+          baseCol,
+          where('updatedAt', '>', Timestamp.fromMillis(sinceMs - 60_000)),
+          orderBy('updatedAt', 'asc'),
+          limit(500)
+        )
+      : query(baseCol, orderBy('updatedAt', 'desc'), limit(500));
+
+  const snap = await getDocs(q);
+  const docs: CloudRecordSnapshot[] = snap.docs.map((d) => ({ id: d.id, data: d.data() }));
+  const { merged, appliedCount } = mergeCloudDocsIntoState(current, docs, user.uid);
+  return {
+    pulledCount: appliedCount,
+    merged: {
+      ...merged,
+      settings: {
+        ...merged.settings,
         lastCloudSyncAt: Date.now(),
       },
     },
   };
+}
+
+/**
+ * Real-time Firestore delta listener via docChanges().
+ * Streams ONLY added or modified remote records (< 1s latency) while skipping self-echoes.
+ */
+export function subscribeShopRecordsDelta(
+  onDelta: (docs: CloudRecordSnapshot[]) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const user = firebaseAuth.currentUser;
+  if (!user) return () => undefined;
+
+  const selfDeviceId = getWebDeviceId();
+  const q = query(
+    collection(firestoreDb, 'users', user.uid, 'shop_records'),
+    orderBy('updatedAt', 'desc'),
+    limit(500)
+  );
+
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const changed: CloudRecordSnapshot[] = [];
+      for (const change of snapshot.docChanges()) {
+        knownRemoteDocIds.add(change.doc.id);
+        if (change.type === 'removed') continue;
+        if (change.doc.metadata.hasPendingWrites) continue;
+        const data = change.doc.data();
+        if (String(data.sourceDevice ?? '') === selfDeviceId) continue;
+        changed.push({ id: change.doc.id, data });
+      }
+      if (changed.length > 0) {
+        onDelta(changed);
+      }
+    },
+    (err) => {
+      onError?.(err);
+    }
+  );
 }

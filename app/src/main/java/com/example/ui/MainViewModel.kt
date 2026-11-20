@@ -38,11 +38,19 @@ import com.example.utils.AppLanguage
 import com.example.utils.BackupHelper
 import com.example.utils.PasswordHasher
 import com.example.utils.ShopSettingsState
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -172,6 +180,67 @@ class MainViewModel(val repository: ShopRepository) : ViewModel() {
                 repository.driveBackupManager.triggerImmediateAutoCheck()
             }
         }
+        startRealtimePushLoop()
+        startRealtimePullListener()
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun startRealtimePushLoop() {
+        viewModelScope.launch {
+            combine(
+                repository.db.syncQueueDao().observePendingCount(),
+                isOnline,
+                repository.firebaseSync.observeAuthUser(),
+                settings.map { it.appsScriptUrl.isNotBlank() }.distinctUntilChanged()
+            ) { pendingCount, online, fbUser, hasSheets ->
+                Triple(pendingCount > 0 && online && (fbUser != null || hasSheets), online, pendingCount)
+            }
+                .distinctUntilChanged()
+                .collectLatest { (ready, _, _) ->
+                    if (ready) {
+                        // ~800ms debounce bundles rapid keystrokes/POS cart steps into a 1s delta push
+                        delay(800L)
+                        repository.pushPendingDeltaNow(pullRemote = false)
+                    }
+                }
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun startRealtimePullListener() {
+        viewModelScope.launch {
+            combine(
+                repository.firebaseSync.observeAuthUser().map { it?.uid }.distinctUntilChanged(),
+                isOnline
+            ) { uid, online -> uid to online }
+                .distinctUntilChanged()
+                .flatMapLatest { (uid, online) ->
+                    if (uid.isNullOrBlank() || !online) {
+                        emptyFlow()
+                    } else {
+                        val deviceId = repository.firebaseSync.deviceSourceId()
+                        // Catch-up push+pull immediately on connect/reconnect, then stream live docChanges()
+                        repository.pushPendingDeltaNow(pullRemote = true)
+                        repository.firebaseSync.observeRemoteShopDeltas(deviceId)
+                            .map { deltas -> Triple(uid, deviceId, deltas) }
+                            .catch { /* Handled gracefully; periodic WorkManager & next reconnect recover */ }
+                    }
+                }
+                .collect { (uid, deviceId, deltaRecords) ->
+                    val merged = repository.firebaseSync.mergeCloudRecordsIntoDb(
+                        db = repository.db,
+                        rawRecords = deltaRecords,
+                        uidFallback = uid,
+                        selfDeviceId = deviceId
+                    )
+                    if (merged > 0) {
+                        repository.prefs.recordFirebaseSync(
+                            System.currentTimeMillis(),
+                            "Live synced ↓$merged"
+                        )
+                    }
+                }
+        }
     }
 
     fun clearAuthMessage() {
@@ -213,8 +282,9 @@ class MainViewModel(val repository: ShopRepository) : ViewModel() {
                     _isSessionLocked.value = true
                 }
             }
-            if (repository.firebaseSync.currentUserSummary() != null) {
-                repository.syncManager.scheduleImmediateSync()
+            if (repository.firebaseSync.currentUserSummary() != null && isOnline.value) {
+                repository.retryFailedSyncs()
+                repository.pushPendingDeltaNow(pullRemote = true)
             }
         }
     }
@@ -404,6 +474,7 @@ class MainViewModel(val repository: ShopRepository) : ViewModel() {
     fun triggerSyncNow() {
         viewModelScope.launch {
             repository.retryFailedSyncs()
+            repository.pushPendingDeltaNow(pullRemote = true)
         }
     }
 

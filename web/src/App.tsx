@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react';
-import type { User } from 'firebase/auth';
 import {
   BarChart3,
   Boxes,
@@ -25,24 +24,12 @@ import { ReportsPage } from './pages/ReportsPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { StockPage } from './pages/StockPage';
 import { useShopStore } from './state/useShopStore';
-import { subscribeFirebaseAuth } from './sync/firebase';
 import type { NavTab } from './types';
 
 export function App() {
   const store = useShopStore();
   const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
-  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [locked, setLocked] = useState(false);
-
-  useEffect(() => {
-    return subscribeFirebaseAuth((user) => setFirebaseUser(user));
-  }, []);
-
-  useEffect(() => {
-    if (store.loaded && firebaseUser && store.isOnline) {
-      store.syncAllNow();
-    }
-  }, [store.loaded, firebaseUser?.uid]);
 
   useEffect(() => {
     if (store.loaded && store.state.settings.pinEnabled && store.state.settings.pinHash) {
@@ -179,7 +166,7 @@ export function App() {
             <SettingsPage
               state={store.state}
               t={t}
-              firebaseUser={firebaseUser}
+              firebaseUser={store.firebaseUser}
               pendingCount={store.pendingSyncCount}
               syncing={store.syncing}
               syncNotice={store.syncNotice}

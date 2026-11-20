@@ -275,6 +275,9 @@ interface SyncQueueDao {
     @Query("SELECT COUNT(*) FROM sync_queue WHERE status = 'PENDING'")
     fun observePendingCount(): Flow<Int>
 
+    @Query("SELECT COUNT(*) FROM sync_queue WHERE status IN ('PENDING', 'FAILED')")
+    fun observeUnsyncedCount(): Flow<Int>
+
     @Query("SELECT COUNT(*) FROM sync_queue WHERE status = 'SYNCING'")
     fun observeSyncingCount(): Flow<Int>
 
@@ -298,6 +301,9 @@ interface SyncQueueDao {
 
     @Query("SELECT COUNT(*) FROM sync_queue WHERE entityUuid = :entityUuid AND status IN ('PENDING', 'SYNCING', 'FAILED')")
     suspend fun countUnsyncedForEntity(entityUuid: String): Int
+
+    @Query("UPDATE sync_queue SET status = 'PENDING', updatedAt = :now WHERE status = 'SYNCING'")
+    suspend fun resetStuckSyncing(now: Long)
 }
 
 @Dao
