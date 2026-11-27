@@ -240,6 +240,7 @@ private fun MrShopRoot(
     var accountsSubScreen by rememberSaveable { mutableStateOf(AccountsSubScreen.HUB) }
     var productInitialScan by remember { mutableStateOf(false) }
     var productInitialAdd by remember { mutableStateOf(false) }
+    var stockInitialLowStockOnly by remember { mutableStateOf(false) }
 
     val strings = LocalAppStrings.current
     val toggleLang = {
@@ -327,11 +328,22 @@ private fun MrShopRoot(
                                 alerts = alerts,
                                 unreadAlerts = unreadAlerts,
                                 canViewProfit = mainViewModel.hasPermission(AppPermission.VIEW_PROFIT),
+                                canManageProducts = mainViewModel.hasPermission(AppPermission.MANAGE_PRODUCTS),
                                 onSelectPeriod = { dashboardViewModel.selectPeriod(it) },
                                 onSelectCustomRange = { s, e -> dashboardViewModel.selectCustomRange(s, e) },
                                 onToggleLanguage = toggleLang,
                                 onSyncNow = { mainViewModel.triggerSyncNow() },
                                 onMarkAlertsRead = { mainViewModel.markAlertsRead() },
+                                onDismissLowStockBanner = { sig -> mainViewModel.dismissDashboardLowStockBanner(sig) },
+                                onUpdateThresholdSettings = { threshold, useGlobal, notifyLow, applyAll, onDone ->
+                                    mainViewModel.updateInventoryThresholdSettings(
+                                        defaultThreshold = threshold,
+                                        useGlobalThreshold = useGlobal,
+                                        notifyLowStock = notifyLow,
+                                        applyToAllProducts = applyAll,
+                                        onDone = onDone
+                                    )
+                                },
                                 onNavigateToPos = { selectedTab = MainTab.POS },
                                 onNavigateToScanProduct = {
                                     productInitialScan = true
@@ -346,6 +358,11 @@ private fun MrShopRoot(
                                     accountsSubScreen = AccountsSubScreen.EXPENSES
                                 },
                                 onNavigateToStock = {
+                                    selectedTab = MainTab.ACCOUNTS
+                                    accountsSubScreen = AccountsSubScreen.STOCK
+                                },
+                                onNavigateToLowStock = {
+                                    stockInitialLowStockOnly = true
                                     selectedTab = MainTab.ACCOUNTS
                                     accountsSubScreen = AccountsSubScreen.STOCK
                                 },
@@ -376,6 +393,7 @@ private fun MrShopRoot(
                         MainTab.PRODUCTS -> {
                             ProductsScreen(
                                 user = user,
+                                settings = settings,
                                 products = products,
                                 suppliers = suppliers,
                                 repository = app.repository,
@@ -405,6 +423,7 @@ private fun MrShopRoot(
                                 )
                                 AccountsSubScreen.STOCK -> StockScreen(
                                     user = user,
+                                    settings = settings,
                                     products = products,
                                     suppliers = suppliers,
                                     movements = stockMovements,
@@ -413,6 +432,8 @@ private fun MrShopRoot(
                                     syncSummary = syncSummary,
                                     canManageStock = mainViewModel.hasPermission(AppPermission.MANAGE_STOCK),
                                     canViewProfit = mainViewModel.hasPermission(AppPermission.VIEW_PROFIT),
+                                    initialLowStockOnly = stockInitialLowStockOnly,
+                                    onConsumedInitialLowStock = { stockInitialLowStockOnly = false },
                                     onToggleLanguage = toggleLang,
                                     onSyncNow = { mainViewModel.triggerSyncNow() },
                                     onBack = { accountsSubScreen = AccountsSubScreen.HUB }

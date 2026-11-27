@@ -701,6 +701,50 @@ export function useShopStore() {
     }));
   }, []);
 
+  const updateInventoryThresholdSettings = useCallback(
+    (params: {
+      defaultThreshold: number;
+      useGlobalThreshold: boolean;
+      notifyLowStock: boolean;
+      applyToAllProducts: boolean;
+    }) => {
+      const safeThreshold = Math.max(1, Math.min(9999, Math.trunc(params.defaultThreshold || 5)));
+      setState((prev) => {
+        const now = Date.now();
+        let products = prev.products;
+        let queue = prev.syncQueue;
+
+        if (params.applyToAllProducts) {
+          products = prev.products.map((p) => {
+            if (p.status !== 'ACTIVE' || p.minStockAlert === safeThreshold) return p;
+            const updated: Product = {
+              ...p,
+              minStockAlert: safeThreshold,
+              updatedAt: now,
+              syncStatus: 'PENDING',
+            };
+            queue = enqueueEvent(queue, 'PRODUCTS', updated.uuid, 'UPSERT', updated, prev.settings.operatorName);
+            return updated;
+          });
+        }
+
+        return {
+          ...prev,
+          products,
+          syncQueue: queue,
+          settings: {
+            ...prev.settings,
+            defaultMinStockThreshold: safeThreshold,
+            useGlobalMinStockThreshold: params.useGlobalThreshold,
+            notifyLowStock: params.notifyLowStock,
+            dismissedLowStockSignature: '',
+          },
+        };
+      });
+    },
+    []
+  );
+
   const restoreState = useCallback((incoming: Partial<ShopState>) => {
     setState((prev) => ({
       ...prev,
@@ -922,6 +966,7 @@ export function useShopStore() {
     addExpense,
     deleteExpense,
     updateSettings,
+    updateInventoryThresholdSettings,
     restoreState,
     syncAllNow,
     pullCloudOnly,

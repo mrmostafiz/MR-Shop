@@ -32,6 +32,11 @@ object ShopNotificationHelper {
     }
 
     @Synchronized
+    fun clearKey(dedupKey: String) {
+        recentlyNotifiedKeys.remove(dedupKey)
+    }
+
+    @Synchronized
     fun notifyOnce(
         context: Context,
         dedupKey: String,

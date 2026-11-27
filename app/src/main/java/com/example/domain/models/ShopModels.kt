@@ -109,7 +109,8 @@ data class DashboardMetrics(
     val totalProducts: Int = 0,
     val chartPoints: List<ChartPoint> = emptyList(),
     val bestSelling: List<BestSellerSummary> = emptyList(),
-    val lowStockProducts: List<ProductEntity> = emptyList()
+    val lowStockProducts: List<ProductEntity> = emptyList(),
+    val inventoryAlertSummary: InventoryAlertSummary = InventoryAlertSummary()
 )
 
 data class SyncSummary(

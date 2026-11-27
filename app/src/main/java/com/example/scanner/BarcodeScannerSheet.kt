@@ -22,16 +22,26 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.FlashOff
 import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -44,12 +54,18 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
@@ -57,23 +73,36 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.ui.theme.BrandYellow
+import com.example.ui.theme.ExpenseCoral
+import com.example.ui.theme.NavyInk
+import com.example.ui.theme.PrimaryBlue
+import com.example.ui.theme.ProfitEmerald
 import com.example.utils.LocalAppStrings
 import com.google.mlkit.vision.barcode.BarcodeScannerOptions
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.common.InputImage
+import kotlinx.coroutines.delay
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 @OptIn(ExperimentalGetImage::class)
 @Composable
 fun BarcodeScannerDialog(
     onBarcodeScanned: (String) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    continuousScanDefault: Boolean = false,
+    allowContinuousToggle: Boolean = false,
+    cartItemCount: Int = 0,
+    cartTotalFormatted: String? = null,
+    lastScanFeedback: Pair<Boolean, String>? = null,
+    onContinuousModeChanged: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
     val strings = LocalAppStrings.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val haptic = LocalHapticFeedback.current
 
     var hasCameraPermission by remember {
         mutableStateOf(
@@ -82,9 +111,17 @@ fun BarcodeScannerDialog(
         )
     }
     var torchEnabled by remember { mutableStateOf(false) }
+    var continuousMode by remember { mutableStateOf(continuousScanDefault) }
     var manualCode by remember { mutableStateOf("") }
     var boundCamera by remember { mutableStateOf<Camera?>(null) }
-    val scannedFlag = remember { AtomicBoolean(false) }
+    var cameraProviderRef by remember { mutableStateOf<ProcessCameraProvider?>(null) }
+    var cameraInitError by remember { mutableStateOf<String?>(null) }
+    var reticleFlashActive by remember { mutableStateOf(false) }
+
+    val scannedSingleFlag = remember { AtomicBoolean(false) }
+    val lastDetectedRef = remember { AtomicReference("" to 0L) }
+    val currentContinuousMode by rememberUpdatedState(continuousMode)
+    val currentOnBarcodeScanned by rememberUpdatedState(onBarcodeScanned)
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -93,30 +130,52 @@ fun BarcodeScannerDialog(
     }
 
     LaunchedEffect(Unit) {
+        onContinuousModeChanged(continuousMode)
         if (!hasCameraPermission) {
             permissionLauncher.launch(Manifest.permission.CAMERA)
         }
     }
 
+    LaunchedEffect(reticleFlashActive) {
+        if (reticleFlashActive) {
+            delay(450L)
+            reticleFlashActive = false
+        }
+    }
+
+    fun submitManualCode() {
+        val trimmed = manualCode.trim()
+        if (trimmed.isNotEmpty()) {
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            reticleFlashActive = true
+            currentOnBarcodeScanned(trimmed)
+            manualCode = ""
+        }
+    }
+
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
         Surface(
             color = Color.Black,
             modifier = Modifier.fillMaxSize()
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
-                // Top bar
+                // Top bar with Notch/Status bar inset padding
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(Color(0xCC0D2B5C))
+                        .background(Color(0xD90D2B5C))
+                        .statusBarsPadding()
                         .padding(horizontal = 12.dp, vertical = 10.dp)
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
                         Icon(
                             imageVector = Icons.Default.QrCodeScanner,
                             contentDescription = null,
@@ -126,21 +185,51 @@ fun BarcodeScannerDialog(
                         Text(
                             text = strings.scanBarcode,
                             style = MaterialTheme.typography.titleMedium,
-                            color = Color.White
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Row {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (allowContinuousToggle) {
+                            FilterChip(
+                                selected = continuousMode,
+                                onClick = {
+                                    val next = !continuousMode
+                                    continuousMode = next
+                                    scannedSingleFlag.set(false)
+                                    onContinuousModeChanged(next)
+                                },
+                                label = {
+                                    Text(
+                                        strings.continuousScanLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = BrandYellow,
+                                    selectedLabelColor = NavyInk,
+                                    containerColor = Color(0x33FFFFFF),
+                                    labelColor = Color.White
+                                ),
+                                modifier = Modifier
+                                    .padding(end = 4.dp)
+                                    .testTag("scanner_continuous_toggle")
+                            )
+                        }
                         if (hasCameraPermission) {
                             IconButton(
                                 onClick = {
                                     torchEnabled = !torchEnabled
                                     boundCamera?.cameraControl?.enableTorch(torchEnabled)
-                                }
+                                },
+                                modifier = Modifier.testTag("scanner_flash_button")
                             ) {
                                 Icon(
                                     imageVector = if (torchEnabled) Icons.Default.FlashOn else Icons.Default.FlashOff,
                                     contentDescription = "Flash",
-                                    tint = Color.White
+                                    tint = if (torchEnabled) BrandYellow else Color.White
                                 )
                             }
                         }
@@ -157,7 +246,7 @@ fun BarcodeScannerDialog(
                     }
                 }
 
-                // Camera Preview or Permission Prompt
+                // Camera Preview or Permission / Error State
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
@@ -168,20 +257,14 @@ fun BarcodeScannerDialog(
                         val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
                         val barcodeScanner = remember {
                             val options = BarcodeScannerOptions.Builder()
-                                .setBarcodeFormats(
-                                    Barcode.FORMAT_EAN_13,
-                                    Barcode.FORMAT_EAN_8,
-                                    Barcode.FORMAT_UPC_A,
-                                    Barcode.FORMAT_UPC_E,
-                                    Barcode.FORMAT_CODE_128,
-                                    Barcode.FORMAT_QR_CODE
-                                )
+                                .setBarcodeFormats(Barcode.FORMAT_ALL_FORMATS)
                                 .build()
                             BarcodeScanning.getClient(options)
                         }
 
-                        DisposableEffect(Unit) {
+                        DisposableEffect(lifecycleOwner) {
                             onDispose {
+                                runCatching { cameraProviderRef?.unbindAll() }
                                 runCatching { barcodeScanner.close() }
                                 analysisExecutor.shutdown()
                             }
@@ -192,36 +275,59 @@ fun BarcodeScannerDialog(
                                 val previewView = PreviewView(ctx)
                                 val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
                                 cameraProviderFuture.addListener({
-                                    val cameraProvider = cameraProviderFuture.get()
-                                    val preview = Preview.Builder().build().also {
-                                        it.surfaceProvider = previewView.surfaceProvider
-                                    }
-                                    val analyzer = ImageAnalysis.Builder()
-                                        .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                                        .build()
-                                    analyzer.setAnalyzer(analysisExecutor) { imageProxy ->
-                                        val mediaImage = imageProxy.image
-                                        if (mediaImage != null && !scannedFlag.get()) {
-                                            val inputImage = InputImage.fromMediaImage(
-                                                mediaImage,
-                                                imageProxy.imageInfo.rotationDegrees
-                                            )
-                                            barcodeScanner.process(inputImage)
-                                                .addOnSuccessListener { barcodes ->
-                                                    val value = barcodes.firstOrNull()?.rawValue
-                                                    if (!value.isNullOrBlank() && scannedFlag.compareAndSet(false, true)) {
-                                                        previewView.post { onBarcodeScanned(value) }
-                                                    }
-                                                }
-                                                .addOnCompleteListener {
-                                                    imageProxy.close()
-                                                }
-                                        } else {
-                                            imageProxy.close()
+                                    try {
+                                        val cameraProvider = cameraProviderFuture.get()
+                                        cameraProviderRef = cameraProvider
+                                        val preview = Preview.Builder().build().also {
+                                            it.surfaceProvider = previewView.surfaceProvider
                                         }
-                                    }
+                                        val analyzer = ImageAnalysis.Builder()
+                                            .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                                            .build()
+                                        analyzer.setAnalyzer(analysisExecutor) { imageProxy ->
+                                            val mediaImage = imageProxy.image
+                                            if (mediaImage != null && (currentContinuousMode || !scannedSingleFlag.get())) {
+                                                val inputImage = InputImage.fromMediaImage(
+                                                    mediaImage,
+                                                    imageProxy.imageInfo.rotationDegrees
+                                                )
+                                                barcodeScanner.process(inputImage)
+                                                    .addOnSuccessListener { barcodes ->
+                                                        val value = barcodes.firstOrNull { !it.rawValue.isNullOrBlank() }
+                                                            ?.rawValue
+                                                            ?.trim()
+                                                        if (!value.isNullOrBlank()) {
+                                                            if (currentContinuousMode) {
+                                                                val now = System.currentTimeMillis()
+                                                                val (prevCode, prevAt) = lastDetectedRef.get()
+                                                                val sameWithinCooldown =
+                                                                    prevCode == value && (now - prevAt) < 1500L
+                                                                if (!sameWithinCooldown &&
+                                                                    lastDetectedRef.compareAndSet(prevCode to prevAt, value to now)
+                                                                ) {
+                                                                    previewView.post {
+                                                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                                        reticleFlashActive = true
+                                                                        currentOnBarcodeScanned(value)
+                                                                    }
+                                                                }
+                                                            } else if (scannedSingleFlag.compareAndSet(false, true)) {
+                                                                previewView.post {
+                                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                                    reticleFlashActive = true
+                                                                    currentOnBarcodeScanned(value)
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                    .addOnCompleteListener {
+                                                        imageProxy.close()
+                                                    }
+                                            } else {
+                                                imageProxy.close()
+                                            }
+                                        }
 
-                                    runCatching {
                                         cameraProvider.unbindAll()
                                         boundCamera = cameraProvider.bindToLifecycle(
                                             lifecycleOwner,
@@ -229,6 +335,9 @@ fun BarcodeScannerDialog(
                                             preview,
                                             analyzer
                                         )
+                                        cameraInitError = null
+                                    } catch (e: Exception) {
+                                        cameraInitError = e.message ?: strings.cameraInitErrorMsg
                                     }
                                 }, ContextCompat.getMainExecutor(ctx))
                                 previewView
@@ -236,12 +345,79 @@ fun BarcodeScannerDialog(
                             modifier = Modifier.fillMaxSize()
                         )
 
-                        // Scan reticle overlay
+                        // Scan reticle overlay (square-ish rounded box works for both 1D barcodes & 2D QR codes)
                         Box(
                             modifier = Modifier
-                                .size(260.dp, 160.dp)
-                                .border(2.5.dp, BrandYellow, RoundedCornerShape(16.dp))
+                                .size(240.dp, 200.dp)
+                                .border(
+                                    width = if (reticleFlashActive) 4.dp else 2.5.dp,
+                                    color = if (reticleFlashActive) ProfitEmerald else BrandYellow,
+                                    shape = RoundedCornerShape(18.dp)
+                                )
                         )
+
+                        // Hint / Live Feedback Overlay
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(horizontal = 20.dp, vertical = 16.dp)
+                        ) {
+                            if (cameraInitError != null) {
+                                Surface(
+                                    color = ExpenseCoral.copy(alpha = 0.92f),
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Text(
+                                        text = strings.cameraInitErrorMsg,
+                                        color = Color.White,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                                    )
+                                }
+                            } else if (lastScanFeedback != null) {
+                                val (isSuccess, msg) = lastScanFeedback
+                                Surface(
+                                    color = if (isSuccess) ProfitEmerald.copy(alpha = 0.94f) else ExpenseCoral.copy(alpha = 0.94f),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.testTag("scanner_feedback_banner")
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isSuccess) Icons.Default.CheckCircle else Icons.Default.ErrorOutline,
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = msg,
+                                            color = Color.White,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            } else {
+                                Surface(
+                                    color = Color(0xAA000000),
+                                    shape = RoundedCornerShape(20.dp)
+                                ) {
+                                    Text(
+                                        text = strings.scanReadyHint,
+                                        color = Color.White,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
+                        }
                     } else {
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
@@ -260,34 +436,61 @@ fun BarcodeScannerDialog(
                     }
                 }
 
-                // Manual barcode entry fallback
+                // Manual barcode/QR entry fallback + Quick View Cart action
                 Surface(
                     color = MaterialTheme.colorScheme.surface,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(12.dp)
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .navigationBarsPadding()
+                            .padding(12.dp)
                     ) {
-                        OutlinedTextField(
-                            value = manualCode,
-                            onValueChange = { manualCode = it },
-                            placeholder = { Text(strings.manualBarcodeHint) },
-                            singleLine = true,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("manual_barcode_input")
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Button(
-                            onClick = {
-                                if (manualCode.isNotBlank()) {
-                                    onBarcodeScanned(manualCode.trim())
+                        if (continuousMode && cartItemCount > 0) {
+                            Button(
+                                onClick = onDismiss,
+                                colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("scanner_view_cart_button")
+                            ) {
+                                Icon(Icons.Default.ShoppingCart, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                val summarySuffix = if (!cartTotalFormatted.isNullOrBlank()) {
+                                    " ($cartItemCount • $cartTotalFormatted)"
+                                } else {
+                                    " ($cartItemCount)"
                                 }
-                            },
-                            modifier = Modifier.testTag("manual_barcode_submit")
+                                Text("${strings.doneAndViewCart}$summarySuffix", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text(strings.confirm)
+                            OutlinedTextField(
+                                value = manualCode,
+                                onValueChange = { manualCode = it },
+                                placeholder = { Text(strings.manualBarcodeHint) },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                keyboardActions = KeyboardActions(onDone = { submitManualCode() }),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("manual_barcode_input")
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Button(
+                                onClick = { submitManualCode() },
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("manual_barcode_submit")
+                            ) {
+                                Text(strings.confirm)
+                            }
                         }
                     }
                 }

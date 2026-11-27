@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   BarChart3,
+  Bell,
   Boxes,
   Languages,
   LayoutDashboard,
@@ -12,8 +13,10 @@ import {
   Users,
   Wifi,
   WifiOff,
+  X,
 } from 'lucide-react';
 import { LockOverlay } from './components/LockOverlay';
+import { evaluateInventoryAlerts } from './utils/inventoryAlerts';
 import { getStrings } from './i18n/strings';
 import { AccountsPage } from './pages/AccountsPage';
 import { DashboardPage } from './pages/DashboardPage';
@@ -30,6 +33,15 @@ export function App() {
   const store = useShopStore();
   const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
   const [locked, setLocked] = useState(false);
+  const [alertsModalOpen, setAlertsModalOpen] = useState(false);
+  const [stockFocusProductUuid, setStockFocusProductUuid] = useState<string | undefined>(undefined);
+  const [stockFocusLowOnly, setStockFocusLowOnly] = useState(false);
+
+  function navigateTo(tab: NavTab, focusProductUuid?: string, showLowStock?: boolean) {
+    setStockFocusProductUuid(focusProductUuid);
+    setStockFocusLowOnly(Boolean(showLowStock));
+    setActiveTab(tab);
+  }
 
   useEffect(() => {
     if (store.loaded && store.state.settings.pinEnabled && store.state.settings.pinHash) {
@@ -39,6 +51,10 @@ export function App() {
 
   const lang = store.state.settings.language;
   const t = getStrings(lang);
+  const alertSummary = useMemo(
+    () => evaluateInventoryAlerts(store.state.products, store.state.settings),
+    [store.state.products, store.state.settings]
+  );
 
   const navItems: Array<{ id: NavTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
     { id: 'dashboard', label: t.navDashboard, icon: LayoutDashboard },
@@ -94,6 +110,19 @@ export function App() {
               <Languages className="h-3.5 w-3.5" />
               {lang === 'bn' ? 'EN' : 'বাংলা'}
             </button>
+
+            <button
+              onClick={() => setAlertsModalOpen(true)}
+              aria-label={t.notificationsTitle}
+              className="relative inline-flex items-center justify-center rounded-xl bg-white/90 p-1.5 text-[#0D2B5C] hover:bg-white"
+            >
+              <Bell className="h-4 w-4" />
+              {store.state.settings.notifyLowStock !== false && alertSummary.items.length > 0 && (
+                <span className="absolute -right-1.5 -top-1.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#E02424] px-1 text-[10px] font-extrabold text-white">
+                  {alertSummary.items.length}
+                </span>
+              )}
+            </button>
           </div>
         </div>
       </header>
@@ -108,7 +137,7 @@ export function App() {
               return (
                 <button
                   key={item.id}
-                  onClick={() => setActiveTab(item.id)}
+                  onClick={() => navigateTo(item.id)}
                   className={`flex w-full items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-left text-xs font-bold transition ${
                     active
                       ? 'bg-[#1565C0] text-white shadow-sm'
@@ -126,7 +155,15 @@ export function App() {
         {/* Main Content */}
         <main className="min-w-0 flex-1">
           {activeTab === 'dashboard' && (
-            <DashboardPage state={store.state} t={t} onNavigate={setActiveTab} />
+            <DashboardPage
+              state={store.state}
+              t={t}
+              onNavigate={navigateTo}
+              onDismissLowStockBanner={(sig) =>
+                store.updateSettings({ dismissedLowStockSignature: sig })
+              }
+              onUpdateThresholdSettings={store.updateInventoryThresholdSettings}
+            />
           )}
           {activeTab === 'pos' && (
             <PosPage state={store.state} t={t} onCompleteSale={store.completeSale} />
@@ -140,7 +177,17 @@ export function App() {
             />
           )}
           {activeTab === 'stock' && (
-            <StockPage state={store.state} t={t} onAdjustStock={store.adjustStock} />
+            <StockPage
+              state={store.state}
+              t={t}
+              focusProductUuid={stockFocusProductUuid}
+              initialLowStockOnly={stockFocusLowOnly}
+              onConsumedFocus={() => {
+                setStockFocusProductUuid(undefined);
+                setStockFocusLowOnly(false);
+              }}
+              onAdjustStock={store.adjustStock}
+            />
           )}
           {activeTab === 'accounts' && (
             <AccountsPage
@@ -171,6 +218,7 @@ export function App() {
               syncing={store.syncing}
               syncNotice={store.syncNotice}
               onUpdateSettings={store.updateSettings}
+              onUpdateThresholdSettings={store.updateInventoryThresholdSettings}
               onSyncAll={store.syncAllNow}
               onPullCloud={store.pullCloudOnly}
               onRestoreState={store.restoreState}
@@ -188,7 +236,7 @@ export function App() {
           return (
             <button
               key={item.id}
-              onClick={() => setActiveTab(item.id)}
+              onClick={() => navigateTo(item.id)}
               className={`flex min-w-[56px] flex-col items-center gap-0.5 rounded-xl px-2 py-1 text-[10px] font-bold ${
                 active ? 'text-[#1565C0]' : 'text-gray-500'
               }`}
@@ -199,6 +247,68 @@ export function App() {
           );
         })}
       </nav>
+
+      {alertsModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <div className="max-h-[80vh] w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-2xl flex flex-col">
+            <div className="flex items-center justify-between border-b border-gray-100 px-5 py-4">
+              <div className="flex items-center gap-2">
+                <Bell className="h-4 w-4 text-[#1565C0]" />
+                <h3 className="text-sm font-extrabold text-[#0D2B5C]">{t.notificationsTitle}</h3>
+              </div>
+              <button
+                onClick={() => setAlertsModalOpen(false)}
+                className="rounded-full p-1 text-gray-500 hover:bg-gray-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="flex-1 space-y-2.5 overflow-y-auto p-5 text-xs">
+              <p className="font-bold text-[#1565C0]">{t.activeThresholdAlertsHeader}</p>
+              {alertSummary.items.length === 0 ? (
+                <p className="rounded-xl bg-emerald-50 p-3 text-emerald-800">{t.noLowStock}</p>
+              ) : (
+                alertSummary.items.map((item) => (
+                  <button
+                    key={item.product.uuid}
+                    onClick={() => {
+                      setAlertsModalOpen(false);
+                      navigateTo('stock', item.product.uuid, true);
+                    }}
+                    className={`flex w-full items-center justify-between rounded-xl border p-3 text-left ${
+                      item.isOutOfStock
+                        ? 'border-red-200 bg-red-50/70'
+                        : 'border-amber-200 bg-amber-50/70'
+                    }`}
+                  >
+                    <div className="min-w-0 pr-2">
+                      <p className="truncate font-bold text-[#0D2B5C]">{item.product.name}</p>
+                      <p className="text-[11px] text-gray-600">
+                        {t.stock}: {item.product.currentStock} / {t.minAlert}: {item.effectiveThreshold}
+                      </p>
+                    </div>
+                    <span
+                      className={`shrink-0 rounded-lg px-2 py-0.5 font-mono-num font-bold text-white ${
+                        item.isOutOfStock ? 'bg-[#E02424]' : 'bg-[#D97706]'
+                      }`}
+                    >
+                      {item.isOutOfStock ? t.outOfStockBadge : t.lowStockBadge}
+                    </span>
+                  </button>
+                ))
+              )}
+            </div>
+            <div className="flex justify-end border-t border-gray-100 px-5 py-3">
+              <button
+                onClick={() => setAlertsModalOpen(false)}
+                className="rounded-xl border border-gray-300 px-4 py-1.5 text-xs font-bold text-gray-700"
+              >
+                {t.close}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {locked && store.state.settings.pinEnabled && store.state.settings.pinHash && (
         <LockOverlay

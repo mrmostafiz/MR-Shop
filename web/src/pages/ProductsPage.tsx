@@ -3,6 +3,7 @@ import { Download, Edit3, Plus, Search, Trash2, X } from 'lucide-react';
 import { downloadCsv } from '../db/storage';
 import { formatBdt, type WebStrings } from '../i18n/strings';
 import type { Product, ShopState } from '../types';
+import { isProductBelowThreshold } from '../utils/inventoryAlerts';
 
 interface Props {
   state: ShopState;
@@ -60,7 +61,10 @@ export function ProductsPage({ state, t, onSaveProduct, onDeleteProduct }: Props
   }, [state.products, search, categoryFilter]);
 
   function openNew() {
-    setForm(emptyForm);
+    setForm({
+      ...emptyForm,
+      minStockAlert: String(Math.max(1, state.settings.defaultMinStockThreshold || 5)),
+    });
     setModalOpen(true);
   }
 
@@ -88,6 +92,10 @@ export function ProductsPage({ state, t, onSaveProduct, onDeleteProduct }: Props
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!form.name.trim()) return;
+    const shopDefault = Math.max(1, state.settings.defaultMinStockThreshold || 5);
+    const parsedMinAlert = form.minStockAlert.trim() === '' ? Number.NaN : Number(form.minStockAlert);
+    const effectiveMinAlert =
+      Number.isFinite(parsedMinAlert) && parsedMinAlert >= 1 ? Math.trunc(parsedMinAlert) : shopDefault;
     onSaveProduct({
       uuid: form.uuid || undefined,
       name: form.name.trim(),
@@ -100,7 +108,7 @@ export function ProductsPage({ state, t, onSaveProduct, onDeleteProduct }: Props
       sellingPrice: Number(form.sellingPrice) || 0,
       wholesalePrice: Number(form.wholesalePrice) || 0,
       currentStock: Math.max(0, Math.trunc(Number(form.currentStock) || 0)),
-      minStockAlert: Math.max(0, Math.trunc(Number(form.minStockAlert) || 5)),
+      minStockAlert: effectiveMinAlert,
       supplierName: form.supplierName.trim(),
       warrantyPeriod: form.warrantyPeriod.trim(),
       serialOrImei: form.serialOrImei.trim(),
@@ -112,7 +120,7 @@ export function ProductsPage({ state, t, onSaveProduct, onDeleteProduct }: Props
   function handleExportCsv() {
     downloadCsv(
       'mr-shop-products.csv',
-      ['Name', 'SKU', 'Barcode', 'Category', 'Brand', 'Purchase', 'Selling', 'Wholesale', 'Stock'],
+      ['Name', 'SKU', 'Barcode', 'Category', 'Brand', 'Purchase', 'Selling', 'Wholesale', 'Stock', 'MinAlert'],
       filtered.map((p) => [
         p.name,
         p.sku,
@@ -123,6 +131,7 @@ export function ProductsPage({ state, t, onSaveProduct, onDeleteProduct }: Props
         p.sellingPrice,
         p.wholesalePrice,
         p.currentStock,
+        p.minStockAlert,
       ])
     );
   }
@@ -205,9 +214,11 @@ export function ProductsPage({ state, t, onSaveProduct, onDeleteProduct }: Props
                 <td className="px-4 py-3 text-center">
                   <span
                     className={`rounded-lg px-2 py-0.5 font-mono-num font-bold ${
-                      p.currentStock <= p.minStockAlert
+                      p.currentStock <= 0
                         ? 'bg-red-100 text-red-700'
-                        : 'bg-emerald-100 text-emerald-700'
+                        : isProductBelowThreshold(p, state.settings)
+                          ? 'bg-amber-100 text-amber-800'
+                          : 'bg-emerald-100 text-emerald-700'
                     }`}
                   >
                     {p.currentStock}

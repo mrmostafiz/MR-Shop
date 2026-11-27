@@ -206,6 +206,10 @@ export interface ShopSettings {
   pinHash: string;
   operatorName: string;
   lastCloudSyncAt: number;
+  defaultMinStockThreshold: number;
+  useGlobalMinStockThreshold: boolean;
+  notifyLowStock: boolean;
+  dismissedLowStockSignature: string;
 }
 
 export interface ShopState {

@@ -240,6 +240,7 @@ fun ProfileSettingsScreen(
                     BackupHelper.createLocalSafetyBackup(context, repository.db)
                     BackupHelper.restoreFromJson(repository.db, jsonText)
                         .onSuccess { count ->
+                            repository.reconcileLowStockAlerts(sendSystemNotifications = false)
                             Toast.makeText(context, "Restored $count records", Toast.LENGTH_LONG).show()
                         }
                         .onFailure { err ->
@@ -937,26 +938,64 @@ fun ProfileSettingsScreen(
     }
 
     if (showNotificationsDialog) {
-        var lowStock by remember { mutableStateOf(settings.notifyLowStock) }
-        var newSale by remember { mutableStateOf(settings.notifyNewSale) }
-        var syncStatus by remember { mutableStateOf(settings.notifySyncStatus) }
-        var dueAlert by remember { mutableStateOf(settings.notifyDueAlert) }
+        var lowStock by remember(settings.notifyLowStock) { mutableStateOf(settings.notifyLowStock) }
+        var newSale by remember(settings.notifyNewSale) { mutableStateOf(settings.notifyNewSale) }
+        var syncStatus by remember(settings.notifySyncStatus) { mutableStateOf(settings.notifySyncStatus) }
+        var dueAlert by remember(settings.notifyDueAlert) { mutableStateOf(settings.notifyDueAlert) }
+        var minThresholdText by remember(settings.defaultMinStockThreshold) {
+            mutableStateOf(settings.defaultMinStockThreshold.coerceAtLeast(1).toString())
+        }
+        var useGlobalThreshold by remember(settings.useGlobalMinStockThreshold) {
+            mutableStateOf(settings.useGlobalMinStockThreshold)
+        }
 
         AlertDialog(
             onDismissRequest = { showNotificationsDialog = false },
             title = { Text(strings.notificationsTitle, fontWeight = FontWeight.Bold) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.verticalScroll(rememberScrollState())
+                ) {
                     NotifToggleRow(strings.lowStockProducts, lowStock) { lowStock = it }
                     NotifToggleRow(strings.newSale, newSale) { newSale = it }
                     NotifToggleRow(strings.syncHistory, syncStatus) { syncStatus = it }
                     NotifToggleRow(strings.customerDue, dueAlert) { dueAlert = it }
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                    Text(
+                        text = strings.thresholdSettingsTitle,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = PrimaryBlue
+                    )
+                    OutlinedTextField(
+                        value = minThresholdText,
+                        onValueChange = { input -> minThresholdText = input.filter(Char::isDigit).take(4) },
+                        label = { Text(strings.defaultMinThresholdLabel) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_min_threshold_input")
+                    )
+                    NotifToggleRow(strings.useGlobalThresholdLabel, useGlobalThreshold) {
+                        useGlobalThreshold = it
+                    }
                 }
             },
             confirmButton = {
                 Button(onClick = {
+                    val threshold = (minThresholdText.toIntOrNull() ?: settings.defaultMinStockThreshold).coerceIn(1, 9999)
                     scope.launch {
                         repository.prefs.setNotificationPreferences(lowStock, newSale, syncStatus, dueAlert)
+                        repository.updateInventoryThresholdSettings(
+                            actor = user,
+                            defaultThreshold = threshold,
+                            useGlobalThreshold = useGlobalThreshold,
+                            notifyLowStock = lowStock,
+                            applyToAllProducts = false
+                        )
+                        Toast.makeText(context, strings.thresholdUpdatedMsg, Toast.LENGTH_SHORT).show()
                         showNotificationsDialog = false
                     }
                 }) { Text(strings.save) }

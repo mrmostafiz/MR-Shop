@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { User } from 'firebase/auth';
-import { Cloud, DatabaseBackup, FileSpreadsheet, Lock, ShieldCheck, Store } from 'lucide-react';
+import { Cloud, DatabaseBackup, FileSpreadsheet, Lock, ShieldCheck, SlidersHorizontal, Store } from 'lucide-react';
 import { signInWithGoogleWeb, signOutFirebaseWeb } from '../sync/firebase';
 import { pingAppsScript } from '../sync/appsScript';
 import {
@@ -20,6 +20,12 @@ interface Props {
   syncing: boolean;
   syncNotice: string;
   onUpdateSettings: (patch: Partial<ShopSettings>) => void;
+  onUpdateThresholdSettings: (params: {
+    defaultThreshold: number;
+    useGlobalThreshold: boolean;
+    notifyLowStock: boolean;
+    applyToAllProducts: boolean;
+  }) => void;
   onSyncAll: () => void;
   onPullCloud: () => void;
   onRestoreState: (incoming: Partial<ShopState>) => void;
@@ -34,6 +40,7 @@ export function SettingsPage({
   syncing,
   syncNotice,
   onUpdateSettings,
+  onUpdateThresholdSettings,
   onSyncAll,
   onPullCloud,
   onRestoreState,
@@ -49,6 +56,34 @@ export function SettingsPage({
   const [recoveryKey, setRecoveryKey] = useState('');
   const [newPin, setNewPin] = useState('');
   const [authError, setAuthError] = useState('');
+  const [minThreshold, setMinThreshold] = useState(
+    String(Math.max(1, state.settings.defaultMinStockThreshold || 5))
+  );
+  const [useGlobalThreshold, setUseGlobalThreshold] = useState(
+    Boolean(state.settings.useGlobalMinStockThreshold)
+  );
+  const [notifyLowStock, setNotifyLowStock] = useState(state.settings.notifyLowStock !== false);
+  const [thresholdSavedMsg, setThresholdSavedMsg] = useState('');
+
+  useEffect(() => {
+    setShopName(state.settings.shopName);
+    setShopPhone(state.settings.shopPhone);
+    setShopAddress(state.settings.shopAddress);
+    setAppsScriptUrl(state.settings.appsScriptUrl);
+    setSpreadsheetId(state.settings.spreadsheetId);
+    setMinThreshold(String(Math.max(1, state.settings.defaultMinStockThreshold || 5)));
+    setUseGlobalThreshold(Boolean(state.settings.useGlobalMinStockThreshold));
+    setNotifyLowStock(state.settings.notifyLowStock !== false);
+  }, [
+    state.settings.shopName,
+    state.settings.shopPhone,
+    state.settings.shopAddress,
+    state.settings.appsScriptUrl,
+    state.settings.spreadsheetId,
+    state.settings.defaultMinStockThreshold,
+    state.settings.useGlobalMinStockThreshold,
+    state.settings.notifyLowStock,
+  ]);
 
   async function handleGoogleLogin() {
     setAuthError('');
@@ -333,6 +368,62 @@ export function SettingsPage({
             </button>
           </div>
         </form>
+
+        {/* Minimum Stock Threshold Settings */}
+        <div className="border-t border-gray-100 pt-3 space-y-2.5">
+          <div className="flex items-center gap-1.5 font-bold text-[#0D2B5C]">
+            <SlidersHorizontal className="h-4 w-4 text-[#1565C0]" />
+            <span>{t.thresholdSettingsTitle}</span>
+          </div>
+          <div>
+            <label className="mb-1 block font-semibold text-gray-700">{t.defaultMinThresholdLabel}</label>
+            <input
+              type="number"
+              min={1}
+              max={9999}
+              value={minThreshold}
+              onChange={(e) => setMinThreshold(e.target.value)}
+              className="w-full rounded-xl border border-gray-300 px-3 py-2 font-mono-num"
+            />
+          </div>
+          <label className="flex items-center justify-between gap-2 cursor-pointer">
+            <span className="text-gray-700">{t.useGlobalThresholdLabel}</span>
+            <input
+              type="checkbox"
+              checked={useGlobalThreshold}
+              onChange={(e) => setUseGlobalThreshold(e.target.checked)}
+              className="h-4 w-4 accent-[#1565C0]"
+            />
+          </label>
+          <label className="flex items-center justify-between gap-2 cursor-pointer">
+            <span className="text-gray-700">{t.enableDashboardStockAlerts}</span>
+            <input
+              type="checkbox"
+              checked={notifyLowStock}
+              onChange={(e) => setNotifyLowStock(e.target.checked)}
+              className="h-4 w-4 accent-[#1565C0]"
+            />
+          </label>
+          <button
+            type="button"
+            onClick={() => {
+              const parsed = Math.max(1, Math.min(9999, Math.trunc(Number(minThreshold) || 5)));
+              onUpdateThresholdSettings({
+                defaultThreshold: parsed,
+                useGlobalThreshold,
+                notifyLowStock,
+                applyToAllProducts: false,
+              });
+              setThresholdSavedMsg(t.thresholdUpdatedMsg);
+            }}
+            className="rounded-xl bg-[#1565C0] px-4 py-2 font-bold text-white"
+          >
+            {t.save}
+          </button>
+          {thresholdSavedMsg && (
+            <p className="rounded-lg bg-emerald-50 px-3 py-1.5 text-emerald-800">{thresholdSavedMsg}</p>
+          )}
+        </div>
       </div>
     </div>
   );

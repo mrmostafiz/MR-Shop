@@ -79,7 +79,9 @@ import com.example.data.entities.ProductEntity
 import com.example.data.entities.SupplierEntity
 import com.example.data.entities.UserEntity
 import com.example.data.repository.ShopRepository
+import com.example.domain.models.InventoryAlertHelper
 import com.example.domain.models.SyncSummary
+import com.example.utils.ShopSettingsState
 import com.example.scanner.BarcodeScannerDialog
 import com.example.ui.components.MrShopYellowHeader
 import com.example.ui.components.OfflineStatusBanner
@@ -104,6 +106,7 @@ import java.io.InputStreamReader
 @Composable
 fun ProductsScreen(
     user: UserEntity,
+    settings: ShopSettingsState = ShopSettingsState(),
     products: List<ProductEntity>,
     suppliers: List<SupplierEntity>,
     repository: ShopRepository,
@@ -135,7 +138,7 @@ fun ProductsScreen(
             showScanner = true
             onConsumedInitialAction()
         } else if (initialOpenAdd && canManageProducts) {
-            editingProduct = ProductEntity(name = "")
+            editingProduct = ProductEntity(name = "", minStockAlert = settings.defaultMinStockThreshold)
             showFormDialog = true
             onConsumedInitialAction()
         }
@@ -173,7 +176,7 @@ fun ProductsScreen(
     ) { uri: Uri? ->
         if (uri != null) {
             scope.launch {
-                val imported = parseProductsFromCsv(context, uri)
+                val imported = parseProductsFromCsv(context, uri, settings.defaultMinStockThreshold.coerceAtLeast(1))
                 if (imported.isNotEmpty()) {
                     repository.bulkImportProducts(user, imported)
                     Toast.makeText(context, "${strings.bulkImportSuccess}: ${imported.size}", Toast.LENGTH_SHORT).show()
@@ -187,7 +190,7 @@ fun ProductsScreen(
             if (canManageProducts) {
                 FloatingActionButton(
                     onClick = {
-                        editingProduct = ProductEntity(name = "")
+                        editingProduct = ProductEntity(name = "", minStockAlert = settings.defaultMinStockThreshold)
                         showFormDialog = true
                     },
                     containerColor = PrimaryBlue,
@@ -339,6 +342,7 @@ fun ProductsScreen(
                     items(pagedProducts, key = { it.id }) { product ->
                         ProductCard(
                             product = product,
+                            settings = settings,
                             canViewProfit = canViewProfit,
                             onClick = { detailProduct = product }
                         )
@@ -367,7 +371,7 @@ fun ProductsScreen(
                     if (found != null) {
                         detailProduct = found
                     } else if (canManageProducts) {
-                        editingProduct = ProductEntity(name = "", barcode = code)
+                        editingProduct = ProductEntity(name = "", barcode = code, minStockAlert = settings.defaultMinStockThreshold)
                         showFormDialog = true
                     } else {
                         Toast.makeText(context, "${strings.barcode}: $code — ${strings.noDataYet}", Toast.LENGTH_SHORT).show()
@@ -460,6 +464,7 @@ fun ProductsScreen(
     if (showFormDialog && editingProduct != null) {
         ProductFormDialog(
             initial = editingProduct!!,
+            settings = settings,
             suppliers = suppliers,
             canViewProfit = canViewProfit,
             repository = repository,
@@ -478,6 +483,7 @@ fun ProductsScreen(
 @Composable
 private fun ProductCard(
     product: ProductEntity,
+    settings: ShopSettingsState,
     canViewProfit: Boolean,
     onClick: () -> Unit
 ) {
@@ -522,14 +528,15 @@ private fun ProductCard(
                 }
                 Spacer(modifier = Modifier.height(4.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val threshold = InventoryAlertHelper.effectiveThreshold(product, settings)
                     val stockColor = when {
                         product.currentStock <= 0 -> ExpenseCoral
-                        product.currentStock <= product.minStockAlert -> DueAmber
+                        product.currentStock <= threshold -> DueAmber
                         else -> ProfitEmerald
                     }
                     val stockBg = when {
                         product.currentStock <= 0 -> ExpenseCoralSoft
-                        product.currentStock <= product.minStockAlert -> DueAmberSoft
+                        product.currentStock <= threshold -> DueAmberSoft
                         else -> ProfitEmeraldSoft
                     }
                     StatusPill(
@@ -570,6 +577,7 @@ private fun ProductCard(
 @Composable
 private fun ProductFormDialog(
     initial: ProductEntity,
+    settings: ShopSettingsState,
     suppliers: List<SupplierEntity>,
     canViewProfit: Boolean,
     repository: ShopRepository,
@@ -862,7 +870,7 @@ private fun ProductFormDialog(
                         sellingPrice = sellingPrice.toDoubleOrNull() ?: 0.0,
                         wholesalePrice = wholesalePrice.toDoubleOrNull() ?: 0.0,
                         currentStock = currentStock.toIntOrNull() ?: 0,
-                        minStockAlert = minStockAlert.toIntOrNull() ?: 5,
+                        minStockAlert = (minStockAlert.toIntOrNull() ?: settings.defaultMinStockThreshold).coerceAtLeast(1),
                         imageUri = imageUri,
                         description = description.trim(),
                         supplierId = selectedSupplierId,
@@ -912,7 +920,11 @@ private fun DetailRow(label: String, value: String) {
     HorizontalDivider(modifier = Modifier.padding(top = 4.dp))
 }
 
-private fun parseProductsFromCsv(context: android.content.Context, uri: Uri): List<ProductEntity> {
+private fun parseProductsFromCsv(
+    context: android.content.Context,
+    uri: Uri,
+    defaultThreshold: Int = 5
+): List<ProductEntity> {
     val result = mutableListOf<ProductEntity>()
     runCatching {
         context.contentResolver.openInputStream(uri)?.use { stream ->
@@ -932,7 +944,7 @@ private fun parseProductsFromCsv(context: android.content.Context, uri: Uri): Li
                                 sellingPrice = cols.getOrNull(7)?.toDoubleOrNull() ?: 0.0,
                                 wholesalePrice = cols.getOrNull(8)?.toDoubleOrNull() ?: 0.0,
                                 currentStock = cols.getOrNull(9)?.toIntOrNull() ?: 0,
-                                minStockAlert = cols.getOrNull(10)?.toIntOrNull() ?: 5,
+                                minStockAlert = (cols.getOrNull(10)?.toIntOrNull() ?: defaultThreshold).coerceAtLeast(1),
                                 warrantyPeriod = cols.getOrElse(11) { "" }
                             )
                         )

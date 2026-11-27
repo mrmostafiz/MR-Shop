@@ -49,12 +49,22 @@ data class PosUiState(
     val estimatedGrossProfit: Double get() = grandTotal - totalPurchaseCost
 }
 
+sealed class CartAddResult {
+    data class Added(val productName: String, val newQuantity: Int) : CartAddResult()
+    data class StockLimitReached(val productName: String, val availableStock: Int) : CartAddResult()
+    data class OutOfStock(val productName: String) : CartAddResult()
+}
+
 class PosViewModel(private val repository: ShopRepository) : ViewModel() {
 
     private val _uiState = MutableStateFlow(PosUiState())
     val uiState: StateFlow<PosUiState> = _uiState.asStateFlow()
 
-    fun addProductToCart(product: ProductEntity) {
+    fun addProductToCart(product: ProductEntity, allowNegativeStock: Boolean = true): CartAddResult {
+        if (!allowNegativeStock && product.currentStock <= 0) {
+            return CartAddResult.OutOfStock(product.name)
+        }
+        var outcome: CartAddResult = CartAddResult.Added(product.name, 1)
         _uiState.update { state ->
             val price = if (state.isWholesaleMode && product.wholesalePrice > 0) {
                 product.wholesalePrice
@@ -63,24 +73,37 @@ class PosViewModel(private val repository: ShopRepository) : ViewModel() {
             }
             val existingIndex = state.cart.indexOfFirst { it.product.id == product.id }
             val updatedCart = if (existingIndex >= 0) {
+                val current = state.cart[existingIndex]
+                if (!allowNegativeStock && current.quantity >= product.currentStock) {
+                    outcome = CartAddResult.StockLimitReached(product.name, product.currentStock)
+                    return@update state
+                }
+                val nextQty = current.quantity + 1
+                outcome = CartAddResult.Added(product.name, nextQty)
                 state.cart.toMutableList().apply {
-                    val current = this[existingIndex]
-                    this[existingIndex] = current.copy(quantity = current.quantity + 1)
+                    this[existingIndex] = current.copy(quantity = nextQty, product = product, unitPrice = price)
                 }
             } else {
+                outcome = CartAddResult.Added(product.name, 1)
                 state.cart + PosCartItem(product = product, quantity = 1, unitPrice = price)
             }
             state.copy(cart = updatedCart, errorMessage = null)
         }
+        return outcome
     }
 
-    fun updateQuantity(productId: Long, delta: Int) {
+    fun updateQuantity(productId: Long, delta: Int, allowNegativeStock: Boolean = true) {
         _uiState.update { state ->
             val updated = state.cart.mapNotNull { item ->
                 if (item.product.id != productId) item
                 else {
                     val nextQty = item.quantity + delta
-                    if (nextQty <= 0) null else item.copy(quantity = nextQty)
+                    if (nextQty <= 0) null
+                    else if (delta > 0 && !allowNegativeStock && nextQty > item.product.currentStock) {
+                        return@update state.copy(errorMessage = "NEGATIVE_STOCK_BLOCKED")
+                    } else {
+                        item.copy(quantity = nextQty)
+                    }
                 }
             }
             state.copy(cart = updated, errorMessage = null)

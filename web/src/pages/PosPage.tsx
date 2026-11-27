@@ -4,6 +4,7 @@ import { BarcodeScannerModal } from '../components/BarcodeScannerModal';
 import { InvoiceModal } from '../components/InvoiceModal';
 import { formatBdt, formatDateTime, type WebStrings } from '../i18n/strings';
 import type { Product, Sale, ShopState } from '../types';
+import { isProductBelowThreshold } from '../utils/inventoryAlerts';
 
 interface Props {
   state: ShopState;
@@ -30,6 +31,7 @@ export function PosPage({ state, t, onCompleteSale }: Props) {
   const [customMethod, setCustomMethod] = useState('');
   const [notes, setNotes] = useState('');
   const [scannerOpen, setScannerOpen] = useState(false);
+  const [scanFeedback, setScanFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [activeInvoice, setActiveInvoice] = useState<Sale | null>(null);
 
   const activeProducts = useMemo(() => {
@@ -59,34 +61,92 @@ export function PosPage({ state, t, onCompleteSale }: Props) {
   const paidAmount = paidInput === '' ? grandTotal : Math.max(0, Math.min(grandTotal, Number(paidInput) || 0));
   const dueAmount = Math.max(0, grandTotal - paidAmount);
 
-  function addToCart(prod: Product) {
-    if (prod.currentStock <= 0) return;
+  function extractScanCandidates(rawCode: string): string[] {
+    const trimmed = rawCode.trim();
+    if (!trimmed) return [];
+    const set = new Set<string>([trimmed]);
+    if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+      try {
+        const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+        for (const key of ['barcode', 'sku', 'code', 'serial', 'serialOrImei', 'imei']) {
+          const val = parsed[key];
+          if (typeof val === 'string' && val.trim()) set.add(val.trim());
+        }
+      } catch {
+        // not JSON
+      }
+    }
+    for (const part of trimmed.split(/[\n;|,]/)) {
+      const clean = part.trim();
+      const idx = Math.min(
+        clean.indexOf('=') > 0 ? clean.indexOf('=') : Infinity,
+        clean.indexOf(':') > 0 ? clean.indexOf(':') : Infinity
+      );
+      if (Number.isFinite(idx)) {
+        const value = clean.slice(idx + 1).trim();
+        if (value) set.add(value);
+      }
+    }
+    return Array.from(set);
+  }
+
+  function findProductForScan(rawCode: string): Product | undefined {
+    const candidates = extractScanCandidates(rawCode).map((c) => c.toLowerCase());
+    for (const candidate of candidates) {
+      const match = state.products.find(
+        (p) =>
+          p.status === 'ACTIVE' &&
+          ((p.barcode && p.barcode.trim().toLowerCase() === candidate) ||
+            (p.sku && p.sku.trim().toLowerCase() === candidate) ||
+            (p.serialOrImei && p.serialOrImei.trim().toLowerCase() === candidate))
+      );
+      if (match) return match;
+    }
+    return undefined;
+  }
+
+  function addToCartChecked(prod: Product): { ok: boolean; text: string } {
+    if (prod.currentStock <= 0) {
+      return { ok: false, text: `${t.outOfStockMsg}: ${prod.name}` };
+    }
+    const existing = cart.find((i) => i.product.uuid === prod.uuid);
+    if (existing && existing.quantity >= prod.currentStock) {
+      return { ok: false, text: `${t.stockLimitReachedMsg}: ${prod.name} (${prod.currentStock})` };
+    }
+    const nextQty = (existing?.quantity ?? 0) + 1;
     const price = wholesaleMode && prod.wholesalePrice > 0 ? prod.wholesalePrice : prod.sellingPrice;
     setCart((prev) => {
-      const existing = prev.find((i) => i.product.uuid === prod.uuid);
-      if (existing) {
-        if (existing.quantity >= prod.currentStock) return prev;
+      const cur = prev.find((i) => i.product.uuid === prod.uuid);
+      if (cur) {
+        if (cur.quantity >= prod.currentStock) return prev;
         return prev.map((i) =>
           i.product.uuid === prod.uuid ? { ...i, quantity: i.quantity + 1 } : i
         );
       }
       return [...prev, { product: prod, quantity: 1, unitPrice: price }];
     });
+    return { ok: true, text: `${t.addedToCartPrefix}: ${prod.name} (×${nextQty})` };
   }
 
-  function handleBarcodeMatch(code: string) {
-    const match = state.products.find(
-      (p) =>
-        p.status === 'ACTIVE' &&
-        (p.barcode.toLowerCase() === code.toLowerCase() || p.sku.toLowerCase() === code.toLowerCase())
-    );
+  function addToCart(prod: Product) {
+    addToCartChecked(prod);
+  }
+
+  function handleBarcodeMatch(code: string, keepOpen = false) {
+    const match = findProductForScan(code);
     if (match) {
-      addToCart(match);
+      const feedback = addToCartChecked(match);
+      setScanFeedback(feedback);
       setSearch('');
     } else {
-      setSearch(code);
+      setScanFeedback({ ok: false, text: `${t.productNotFoundMsg}: ${code}` });
+      if (!keepOpen) {
+        setSearch(code);
+      }
     }
-    setScannerOpen(false);
+    if (!keepOpen) {
+      setScannerOpen(false);
+    }
   }
 
   function handleCheckout() {
@@ -123,14 +183,10 @@ export function PosPage({ state, t, onCompleteSale }: Props) {
                 onChange={(e) => setSearch(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && search.trim()) {
-                    const exact = state.products.find(
-                      (p) =>
-                        p.barcode.toLowerCase() === search.trim().toLowerCase() ||
-                        p.sku.toLowerCase() === search.trim().toLowerCase()
-                    );
+                    const exact = findProductForScan(search);
                     if (exact) {
                       e.preventDefault();
-                      addToCart(exact);
+                      addToCartChecked(exact);
                       setSearch('');
                     }
                   }
@@ -141,7 +197,10 @@ export function PosPage({ state, t, onCompleteSale }: Props) {
             </div>
 
             <button
-              onClick={() => setScannerOpen(true)}
+              onClick={() => {
+                setScanFeedback(null);
+                setScannerOpen(true);
+              }}
               className="flex items-center gap-1.5 rounded-xl bg-[#FFC400] px-3.5 py-2 text-xs font-bold text-[#0D2B5C] hover:bg-[#E5AE00]"
             >
               <Camera className="h-4 w-4" />
@@ -181,9 +240,11 @@ export function PosPage({ state, t, onCompleteSale }: Props) {
                       <p className="font-bold text-sm text-[#0D2B5C] line-clamp-2">{p.name}</p>
                       <span
                         className={`shrink-0 rounded-lg px-2 py-0.5 font-mono-num text-[11px] font-bold ${
-                          p.currentStock <= p.minStockAlert
+                          outOfStock
                             ? 'bg-red-100 text-red-700'
-                            : 'bg-emerald-100 text-emerald-700'
+                            : isProductBelowThreshold(p, state.settings)
+                              ? 'bg-amber-100 text-amber-800'
+                              : 'bg-emerald-100 text-emerald-700'
                         }`}
                       >
                         {p.currentStock}
@@ -433,8 +494,16 @@ export function PosPage({ state, t, onCompleteSale }: Props) {
       {scannerOpen && (
         <BarcodeScannerModal
           title={t.cameraScan}
+          t={t}
+          continuousDefault
+          cartCount={cart.reduce((sum, item) => sum + item.quantity, 0)}
+          cartTotalFormatted={formatBdt(grandTotal)}
+          lastFeedback={scanFeedback}
           onDetected={handleBarcodeMatch}
-          onClose={() => setScannerOpen(false)}
+          onClose={() => {
+            setScannerOpen(false);
+            setScanFeedback(null);
+          }}
         />
       )}
 

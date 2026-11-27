@@ -18,6 +18,7 @@ import com.example.data.entities.SupplierEntity
 import com.example.data.entities.SyncQueueEntity
 import com.example.data.entities.UserEntity
 import com.example.domain.models.AppPermission
+import com.example.domain.models.InventoryAlertHelper
 import com.example.domain.models.PaymentMethodType
 import com.example.domain.models.PosCartItem
 import com.example.domain.models.StockMovementType
@@ -36,7 +37,9 @@ import com.example.utils.ShopNotificationHelper
 import android.util.Base64
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import org.json.JSONObject
 import java.security.SecureRandom
 import java.util.UUID
 
@@ -53,9 +56,16 @@ class ShopRepository(
     val driveBackupManager: DriveBackupManager = DriveBackupManager(context),
     val firebaseSync: FirebaseSyncRepository = FirebaseSyncRepository(context)
 ) {
+    private val alertReconcileMutex = Mutex()
+
     val usersFlow: Flow<List<UserEntity>> = db.userDao().observeAll()
     val productsFlow: Flow<List<ProductEntity>> = db.productDao().observeAll()
-    val lowStockProductsFlow: Flow<List<ProductEntity>> = db.productDao().observeLowStock()
+    val lowStockProductsFlow: Flow<List<ProductEntity>> = combine(
+        db.productDao().observeAll(),
+        prefs.settingsFlow
+    ) { products, settings ->
+        InventoryAlertHelper.evaluate(products, settings).items.map { it.product }
+    }
     val customersFlow: Flow<List<CustomerEntity>> = db.customerDao().observeAll()
     val suppliersFlow: Flow<List<SupplierEntity>> = db.supplierDao().observeAll()
     val salesFlow: Flow<List<SaleEntity>> = db.saleDao().observeAllSales()
@@ -294,6 +304,40 @@ class ShopRepository(
     suspend fun findProductByBarcode(barcode: String): ProductEntity? =
         db.productDao().findByBarcode(barcode.trim())
 
+    suspend fun findProductForPosScan(rawCode: String): ProductEntity? {
+        for (candidate in extractScanCodeCandidates(rawCode)) {
+            val found = db.productDao().findActiveByScanCode(candidate)
+            if (found != null) return found
+        }
+        return null
+    }
+
+    private fun extractScanCodeCandidates(rawCode: String): List<String> {
+        val trimmed = rawCode.trim()
+        if (trimmed.isEmpty()) return emptyList()
+        val candidates = linkedSetOf(trimmed)
+        if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+            runCatching {
+                val obj = JSONObject(trimmed)
+                listOf("barcode", "sku", "code", "serial", "serialOrImei", "imei").forEach { key ->
+                    val v = obj.optString(key, "").trim()
+                    if (v.isNotEmpty()) candidates.add(v)
+                }
+            }
+        }
+        trimmed.split('\n', ';', '|', ',').forEach { part ->
+            val cleanPart = part.trim()
+            val eqIdx = cleanPart.indexOf('=')
+            val colonIdx = cleanPart.indexOf(':')
+            val sepIdx = listOf(eqIdx, colonIdx).filter { it > 0 }.minOrNull()
+            if (sepIdx != null) {
+                val value = cleanPart.substring(sepIdx + 1).trim()
+                if (value.isNotEmpty()) candidates.add(value)
+            }
+        }
+        return candidates.toList()
+    }
+
     suspend fun isBarcodeDuplicate(barcode: String, excludeProductId: Long): Boolean {
         if (barcode.isBlank()) return false
         return db.productDao().countDuplicateBarcode(barcode.trim(), excludeProductId) > 0
@@ -336,7 +380,7 @@ class ShopRepository(
                 }
                 logAuditInternal(actor, if (isNew) "CREATE_PRODUCT" else "UPDATE_PRODUCT", "PRODUCTS", saved.uuid, saved.name)
             }
-            checkLowStockAlert(saved)
+            reconcileLowStockAlerts()
             syncManager.scheduleImmediateSync()
             saved
         }
@@ -373,6 +417,7 @@ class ShopRepository(
                 }
                 logAuditInternal(actor, "BULK_IMPORT", "PRODUCTS", "batch", "Imported $count products")
             }
+            reconcileLowStockAlerts()
             syncManager.scheduleImmediateSync()
             count
         }
@@ -395,12 +440,17 @@ class ShopRepository(
                     enqueueSync("PRODUCTS", product.uuid, "DELETE", "{\"uuid\":\"${product.uuid}\"}", actor.uuid)
                     logAuditInternal(actor, "DELETE_PRODUCT", "PRODUCTS", product.uuid, "Deleted ${product.name}")
                 } else {
-                    val deactivated = product.copy(status = "INACTIVE", updatedAt = System.currentTimeMillis())
+                    val deactivated = product.copy(
+                        status = "INACTIVE",
+                        updatedAt = System.currentTimeMillis(),
+                        syncStatus = "PENDING"
+                    )
                     db.productDao().upsert(deactivated)
                     enqueueSync("PRODUCTS", deactivated.uuid, "UPSERT", SyncPayloadMapper.productToJson(deactivated), actor.uuid)
                     logAuditInternal(actor, "DEACTIVATE_PRODUCT", "PRODUCTS", product.uuid, "Deactivated ${product.name} (has history)")
                 }
             }
+            reconcileLowStockAlerts(sendSystemNotifications = false)
             syncManager.scheduleImmediateSync()
             hardDeleted
         }
@@ -505,7 +555,7 @@ class ShopRepository(
 
                 logAuditInternal(actor, "STOCK_${movementType.name}", "STOCK_HISTORY", savedMovement.uuid, "${product.name}: $delta -> $newStock")
             }
-            checkLowStockAlert(updatedProduct)
+            reconcileLowStockAlerts()
             syncManager.scheduleImmediateSync()
             savedMovement
         }
@@ -710,7 +760,7 @@ class ShopRepository(
                 )
             }
 
-            updatedProducts.forEach { checkLowStockAlert(it) }
+            reconcileLowStockAlerts()
             if (settings.notifyNewSale) {
                 createAlertIfAbsent(
                     alertKey = "sale_${savedSale.uuid}",
@@ -761,7 +811,8 @@ class ShopRepository(
                 if (product != null) {
                     val updatedProduct = product.copy(
                         currentStock = product.currentStock + returnQty,
-                        updatedAt = now
+                        updatedAt = now,
+                        syncStatus = "PENDING"
                     )
                     db.productDao().upsert(updatedProduct)
                     enqueueSync("PRODUCTS", updatedProduct.uuid, "UPSERT", SyncPayloadMapper.productToJson(updatedProduct), actor.uuid)
@@ -836,6 +887,7 @@ class ShopRepository(
                 }
                 logAuditInternal(actor, "SALE_RETURN", "SALES", sale.uuid, "Returned ${item.productName} x$returnQty")
             }
+            reconcileLowStockAlerts(sendSystemNotifications = false)
             syncManager.scheduleImmediateSync()
         }
     }
@@ -1196,6 +1248,10 @@ class ShopRepository(
                 }
             }
 
+            if (pulled > 0) {
+                reconcileLowStockAlerts()
+            }
+
             if (totalSynced > 0 || pulled > 0) {
                 val now = System.currentTimeMillis()
                 if (sheetsConfigured && totalSynced > 0) {
@@ -1304,25 +1360,155 @@ class ShopRepository(
         enqueueSync("AUDIT_LOGS", log.uuid, "UPSERT", SyncPayloadMapper.auditLogToJson(log), user.uuid)
     }
 
-    private suspend fun checkLowStockAlert(product: ProductEntity) {
-        if (product.status == "ACTIVE" && product.currentStock <= product.minStockAlert) {
-            val settings = prefs.getSnapshot()
-            val key = "low_stock_${product.uuid}_${product.currentStock}"
-            createAlertIfAbsent(
-                alertKey = key,
-                title = "Low Stock: ${product.name}",
-                message = "Remaining: ${product.currentStock} (Alert threshold: ${product.minStockAlert})",
-                type = "LOW_STOCK"
+    suspend fun dismissDashboardLowStockBanner(signature: String) {
+        prefs.setDismissedLowStockSignature(signature)
+    }
+
+    suspend fun updateInventoryThresholdSettings(
+        actor: UserEntity?,
+        defaultThreshold: Int,
+        useGlobalThreshold: Boolean,
+        notifyLowStock: Boolean,
+        applyToAllProducts: Boolean
+    ): Result<Int> {
+        val cleanThreshold = defaultThreshold.coerceAtLeast(1)
+        return runCatching {
+            prefs.setInventoryThresholdSettings(
+                defaultThreshold = cleanThreshold,
+                useGlobalThreshold = useGlobalThreshold,
+                notifyLowStock = notifyLowStock
             )
-            if (settings.notifyLowStock) {
+            var updatedCount = 0
+            if (applyToAllProducts && actor != null && hasPermission(actor, AppPermission.MANAGE_PRODUCTS)) {
+                val now = System.currentTimeMillis()
+                db.withTransaction {
+                    val products = db.productDao().getAll()
+                    for (p in products) {
+                        if (p.status == "ACTIVE" && p.minStockAlert != cleanThreshold) {
+                            val updated = p.copy(
+                                minStockAlert = cleanThreshold,
+                                updatedAt = now,
+                                syncStatus = "PENDING"
+                            )
+                            db.productDao().upsert(updated)
+                            enqueueSync(
+                                "PRODUCTS",
+                                updated.uuid,
+                                "UPSERT",
+                                SyncPayloadMapper.productToJson(updated),
+                                actor.uuid
+                            )
+                            updatedCount++
+                        }
+                    }
+                    if (updatedCount > 0) {
+                        logAuditInternal(
+                            actor,
+                            "UPDATE_STOCK_THRESHOLDS",
+                            "PRODUCTS",
+                            "bulk",
+                            "Updated min threshold to $cleanThreshold for $updatedCount products"
+                        )
+                    }
+                }
+                if (updatedCount > 0) {
+                    syncManager.scheduleImmediateSync()
+                }
+            }
+            reconcileLowStockAlerts(sendSystemNotifications = false)
+            updatedCount
+        }
+    }
+
+    suspend fun reconcileLowStockAlerts(sendSystemNotifications: Boolean = true) {
+        alertReconcileMutex.withLock {
+            val settings = prefs.getSnapshot()
+            val pendingSystemNotifications = mutableListOf<Triple<String, String, String>>()
+            val keysToResetCooldown = mutableListOf<String>()
+
+            db.withTransaction {
+                val products = db.productDao().getAll()
+                val summary = InventoryAlertHelper.evaluate(products, settings)
+                val activeKeys = summary.items.map { InventoryAlertHelper.alertKeyFor(it.product, it.effectiveThreshold) }
+                val activeKeySet = activeKeys.toHashSet()
+                val existingAlerts = db.appAlertDao().getAllLowStockAlerts()
+                val existingByKey = existingAlerts.associateBy { it.alertKey }
+
+                for (old in existingAlerts) {
+                    if (old.alertKey !in activeKeySet) {
+                        val uuid = old.alertKey.removePrefix("low_stock_").substringBeforeLast("_t")
+                        if (uuid.isNotBlank()) {
+                            keysToResetCooldown.add("low_stock_$uuid")
+                        }
+                    }
+                }
+
+                if (!settings.notifyLowStock || activeKeys.isEmpty()) {
+                    db.appAlertDao().deleteAllLowStockAlerts()
+                    return@withTransaction
+                }
+
+                db.appAlertDao().deleteLowStockAlertsNotIn(activeKeys)
+
+                for (entry in summary.items) {
+                    val product = entry.product
+                    val threshold = entry.effectiveThreshold
+                    val key = InventoryAlertHelper.alertKeyFor(product, threshold)
+                    val title = if (entry.isOutOfStock) {
+                        "Out of Stock: ${product.name}"
+                    } else {
+                        "Low Stock: ${product.name}"
+                    }
+                    val message = "Stock: ${product.currentStock} / Min threshold: $threshold"
+                    val dedupKey = "low_stock_${product.uuid}"
+                    val existing = existingByKey[key]
+
+                    if (existing == null) {
+                        val insertedId = db.appAlertDao().insertIgnore(
+                            AppAlertEntity(
+                                alertKey = key,
+                                title = title,
+                                message = message,
+                                type = "LOW_STOCK"
+                            )
+                        )
+                        if (sendSystemNotifications && insertedId > 0L) {
+                            pendingSystemNotifications.add(Triple(dedupKey, title, message))
+                        }
+                    } else if (existing.title != title || existing.message != message) {
+                        val escalatedToOutOfStock =
+                            entry.isOutOfStock && !existing.title.startsWith("Out of Stock")
+                        db.appAlertDao().update(
+                            existing.copy(
+                                title = title,
+                                message = message,
+                                isRead = if (escalatedToOutOfStock) false else existing.isRead
+                            )
+                        )
+                        if (sendSystemNotifications && escalatedToOutOfStock) {
+                            keysToResetCooldown.add(dedupKey)
+                            pendingSystemNotifications.add(Triple(dedupKey, title, message))
+                        }
+                    }
+                }
+            }
+
+            for (dedupKey in keysToResetCooldown) {
+                ShopNotificationHelper.clearKey(dedupKey)
+            }
+            for ((dedupKey, title, message) in pendingSystemNotifications) {
                 ShopNotificationHelper.notifyOnce(
                     context = context,
-                    dedupKey = "low_stock_${product.uuid}",
-                    title = "Low Stock: ${product.name}",
-                    message = "Remaining stock: ${product.currentStock}"
+                    dedupKey = dedupKey,
+                    title = title,
+                    message = message
                 )
             }
         }
+    }
+
+    private suspend fun checkLowStockAlert(product: ProductEntity) {
+        reconcileLowStockAlerts()
     }
 
     suspend fun createAlertIfAbsent(

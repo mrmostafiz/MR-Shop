@@ -62,6 +62,20 @@ interface ProductDao {
     @Query("SELECT * FROM products WHERE barcode = :barcode AND barcode != '' LIMIT 1")
     suspend fun findByBarcode(barcode: String): ProductEntity?
 
+    @Query(
+        """
+        SELECT * FROM products
+        WHERE status = 'ACTIVE'
+          AND (
+            (barcode != '' AND LOWER(barcode) = LOWER(:code))
+            OR (sku != '' AND LOWER(sku) = LOWER(:code))
+            OR (serialOrImei != '' AND LOWER(serialOrImei) = LOWER(:code))
+          )
+        LIMIT 1
+        """
+    )
+    suspend fun findActiveByScanCode(code: String): ProductEntity?
+
     @Query("SELECT COUNT(*) FROM products WHERE barcode = :barcode AND barcode != '' AND id != :excludeId")
     suspend fun countDuplicateBarcode(barcode: String, excludeId: Long): Int
 
@@ -329,11 +343,23 @@ interface AppAlertDao {
     @Query("SELECT * FROM app_alerts WHERE alertKey = :key LIMIT 1")
     suspend fun findByKey(key: String): AppAlertEntity?
 
+    @Query("SELECT * FROM app_alerts WHERE type = 'LOW_STOCK'")
+    suspend fun getAllLowStockAlerts(): List<AppAlertEntity>
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertIgnore(alert: AppAlertEntity): Long
 
+    @Update
+    suspend fun update(alert: AppAlertEntity)
+
     @Query("UPDATE app_alerts SET isRead = 1")
     suspend fun markAllRead()
+
+    @Query("DELETE FROM app_alerts WHERE type = 'LOW_STOCK'")
+    suspend fun deleteAllLowStockAlerts()
+
+    @Query("DELETE FROM app_alerts WHERE type = 'LOW_STOCK' AND alertKey NOT IN (:activeKeys)")
+    suspend fun deleteLowStockAlertsNotIn(activeKeys: List<String>)
 }
 
 @Dao

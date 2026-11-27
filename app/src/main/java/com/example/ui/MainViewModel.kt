@@ -166,6 +166,7 @@ class MainViewModel(val repository: ShopRepository) : ViewModel() {
     init {
         viewModelScope.launch {
             repository.ensureSeeded()
+            repository.reconcileLowStockAlerts(sendSystemNotifications = false)
             // Ensure key fingerprint is initialized in prefs
             repository.prefs.getOrCreateDriveEncryptionKey()
             // Sync Firebase Auth state snapshot cleanly
@@ -234,6 +235,7 @@ class MainViewModel(val repository: ShopRepository) : ViewModel() {
                         selfDeviceId = deviceId
                     )
                     if (merged > 0) {
+                        repository.reconcileLowStockAlerts()
                         repository.prefs.recordFirebaseSync(
                             System.currentTimeMillis(),
                             "Live synced ↓$merged"
@@ -794,6 +796,7 @@ class MainViewModel(val repository: ShopRepository) : ViewModel() {
                 prepared = prepared
             )
             res.onSuccess { count ->
+                repository.reconcileLowStockAlerts(sendSystemNotifications = false)
                 _driveActionMessage.value = "Safety snapshot saved & $count records restored from ${prepared.record.fileName}"
                 _preparedRestore.value = null
             }.onFailure { err ->
@@ -933,6 +936,31 @@ class MainViewModel(val repository: ShopRepository) : ViewModel() {
     fun markAlertsRead() {
         viewModelScope.launch {
             repository.markAllAlertsRead()
+        }
+    }
+
+    fun dismissDashboardLowStockBanner(signature: String) {
+        viewModelScope.launch {
+            repository.dismissDashboardLowStockBanner(signature)
+        }
+    }
+
+    fun updateInventoryThresholdSettings(
+        defaultThreshold: Int,
+        useGlobalThreshold: Boolean,
+        notifyLowStock: Boolean,
+        applyToAllProducts: Boolean,
+        onDone: (Result<Int>) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val res = repository.updateInventoryThresholdSettings(
+                actor = currentUser.value,
+                defaultThreshold = defaultThreshold,
+                useGlobalThreshold = useGlobalThreshold,
+                notifyLowStock = notifyLowStock,
+                applyToAllProducts = applyToAllProducts
+            )
+            onDone(res)
         }
     }
 

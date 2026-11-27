@@ -8,6 +8,7 @@ import com.example.domain.models.BestSellerSummary
 import com.example.domain.models.ChartPoint
 import com.example.domain.models.DashboardMetrics
 import com.example.domain.models.DashboardPeriod
+import com.example.domain.models.InventoryAlertHelper
 import com.example.utils.DateTimeUtils
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -33,9 +34,13 @@ class DashboardViewModel(repository: ShopRepository) : ViewModel() {
         repository.salesFlow,
         repository.saleItemsFlow,
         repository.expensesFlow,
-        combine(repository.productsFlow, repository.customersFlow) { p, c -> p to c }
-    ) { rangeFilter, sales, saleItems, expenses, productsAndCustomers ->
-        val (products, customers) = productsAndCustomers
+        combine(
+            repository.productsFlow,
+            repository.customersFlow,
+            repository.prefs.settingsFlow
+        ) { p, c, s -> Triple(p, c, s) }
+    ) { rangeFilter, sales, saleItems, expenses, productsCustomersSettings ->
+        val (products, customers, settingsState) = productsCustomersSettings
         val (startMs, endMs) = resolveRange(rangeFilter)
 
         val filteredSales = sales.filter { it.saleDate in startMs..endMs }
@@ -53,9 +58,8 @@ class DashboardViewModel(repository: ShopRepository) : ViewModel() {
         val totalStockQty = activeProducts.sumOf { it.currentStock.coerceAtLeast(0) }
         val stockPurchaseVal = activeProducts.sumOf { it.currentStock.coerceAtLeast(0) * it.purchasePrice }
         val stockSaleVal = activeProducts.sumOf { it.currentStock.coerceAtLeast(0) * it.sellingPrice }
-        val lowStock = activeProducts
-            .filter { it.currentStock <= it.minStockAlert }
-            .sortedBy { it.currentStock }
+        val alertSummary = InventoryAlertHelper.evaluate(activeProducts, settingsState)
+        val lowStock = alertSummary.items.map { it.product }
 
         val bestSelling = filteredItems
             .groupBy { it.productId }
@@ -88,7 +92,8 @@ class DashboardViewModel(repository: ShopRepository) : ViewModel() {
             totalProducts = activeProducts.size,
             chartPoints = chartPoints,
             bestSelling = bestSelling,
-            lowStockProducts = lowStock
+            lowStockProducts = lowStock,
+            inventoryAlertSummary = alertSummary
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), DashboardMetrics())
 

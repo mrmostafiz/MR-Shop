@@ -54,17 +54,20 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.LaunchedEffect
 import com.example.data.entities.ProductEntity
 import com.example.data.entities.StockMovementEntity
 import com.example.data.entities.SupplierEntity
 import com.example.data.entities.UserEntity
 import com.example.data.repository.ShopRepository
+import com.example.domain.models.InventoryAlertHelper
 import com.example.domain.models.PaymentMethodType
 import com.example.domain.models.StockMovementType
 import com.example.domain.models.SyncSummary
 import com.example.ui.components.KpiMetricCard
 import com.example.ui.components.MrShopYellowHeader
 import com.example.ui.components.StatusPill
+import com.example.utils.ShopSettingsState
 import com.example.ui.theme.DueAmber
 import com.example.ui.theme.DueAmberSoft
 import com.example.ui.theme.ExpenseCoral
@@ -85,6 +88,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun StockScreen(
     user: UserEntity,
+    settings: ShopSettingsState = ShopSettingsState(),
     products: List<ProductEntity>,
     suppliers: List<SupplierEntity>,
     movements: List<StockMovementEntity>,
@@ -93,6 +97,8 @@ fun StockScreen(
     syncSummary: SyncSummary,
     canManageStock: Boolean,
     canViewProfit: Boolean,
+    initialLowStockOnly: Boolean = false,
+    onConsumedInitialLowStock: () -> Unit = {},
     onToggleLanguage: () -> Unit,
     onSyncNow: () -> Unit,
     onBack: () -> Unit
@@ -103,20 +109,34 @@ fun StockScreen(
     val language = LocalAppLanguage.current
     val scope = rememberCoroutineScope()
 
-    var showLowStockOnly by remember { mutableStateOf(false) }
+    var showLowStockOnly by remember { mutableStateOf(initialLowStockOnly) }
     var showMovementDialog by remember { mutableStateOf(false) }
+    var preselectedProduct by remember { mutableStateOf<ProductEntity?>(null) }
+
+    LaunchedEffect(initialLowStockOnly) {
+        if (initialLowStockOnly) {
+            showLowStockOnly = true
+            onConsumedInitialLowStock()
+        }
+    }
 
     val activeProducts = remember(products) { products.filter { it.status == "ACTIVE" } }
     val totalQty = remember(activeProducts) { activeProducts.sumOf { it.currentStock.coerceAtLeast(0) } }
     val purchaseValue = remember(activeProducts) { activeProducts.sumOf { it.currentStock.coerceAtLeast(0) * it.purchasePrice } }
     val sellingValue = remember(activeProducts) { activeProducts.sumOf { it.currentStock.coerceAtLeast(0) * it.sellingPrice } }
-    val lowStockList = remember(activeProducts) { activeProducts.filter { it.currentStock <= it.minStockAlert } }
+    val lowStockAlerts = remember(activeProducts, settings) {
+        InventoryAlertHelper.evaluate(activeProducts, settings).items
+    }
+    val lowStockList = remember(lowStockAlerts) { lowStockAlerts.map { it.product } }
 
     Scaffold(
         floatingActionButton = {
             if (canManageStock && activeProducts.isNotEmpty()) {
                 FloatingActionButton(
-                    onClick = { showMovementDialog = true },
+                    onClick = {
+                        preselectedProduct = null
+                        showMovementDialog = true
+                    },
                     containerColor = PrimaryBlue,
                     contentColor = Color.White
                 ) {
@@ -206,10 +226,21 @@ fun StockScreen(
                 }
 
                 if (showLowStockOnly) {
-                    items(lowStockList, key = { it.id }) { p ->
+                    items(lowStockAlerts, key = { it.product.id }) { itemAlert ->
+                        val p = itemAlert.product
                         Card(
                             shape = RoundedCornerShape(14.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            modifier = Modifier.then(
+                                if (canManageStock) {
+                                    Modifier.clickable {
+                                        preselectedProduct = p
+                                        showMovementDialog = true
+                                    }
+                                } else {
+                                    Modifier
+                                }
+                            )
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -219,12 +250,12 @@ fun StockScreen(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(p.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                    Text("${strings.minStockAlert}: ${p.minStockAlert}", style = MaterialTheme.typography.bodySmall)
+                                    Text("${strings.minStockAlert}: ${itemAlert.effectiveThreshold}", style = MaterialTheme.typography.bodySmall)
                                 }
                                 StatusPill(
                                     text = "${p.currentStock}",
-                                    color = if (p.currentStock <= 0) ExpenseCoral else DueAmber,
-                                    background = if (p.currentStock <= 0) ExpenseCoralSoft else DueAmberSoft
+                                    color = if (itemAlert.isOutOfStock) ExpenseCoral else DueAmber,
+                                    background = if (itemAlert.isOutOfStock) ExpenseCoralSoft else DueAmberSoft
                                 )
                             }
                         }
@@ -270,12 +301,13 @@ fun StockScreen(
     }
 
     if (showMovementDialog && activeProducts.isNotEmpty()) {
-        var selectedProduct by remember { mutableStateOf(activeProducts.first()) }
+        val initialProduct = preselectedProduct ?: activeProducts.first()
+        var selectedProduct by remember(initialProduct.id) { mutableStateOf(initialProduct) }
         var productExpanded by remember { mutableStateOf(false) }
         var selectedType by remember { mutableStateOf(StockMovementType.PURCHASE) }
         var isPositiveAdj by remember { mutableStateOf(true) }
         var qtyText by remember { mutableStateOf("1") }
-        var costText by remember { mutableStateOf(selectedProduct.purchasePrice.toString()) }
+        var costText by remember(initialProduct.id) { mutableStateOf(initialProduct.purchasePrice.toString()) }
         var notes by remember { mutableStateOf("") }
         var selectedSupplier by remember { mutableStateOf<SupplierEntity?>(null) }
         var supplierExpanded by remember { mutableStateOf(false) }
@@ -293,7 +325,10 @@ fun StockScreen(
         )
 
         AlertDialog(
-            onDismissRequest = { showMovementDialog = false },
+            onDismissRequest = {
+                preselectedProduct = null
+                showMovementDialog = false
+            },
             title = { Text(strings.stockTitle, fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -441,7 +476,10 @@ fun StockScreen(
                                 paymentMethod = PaymentMethodType.CASH,
                                 notes = notes
                             )
-                            res.onSuccess { showMovementDialog = false }
+                            res.onSuccess {
+                                showMovementDialog = false
+                                preselectedProduct = null
+                            }
                                 .onFailure { err ->
                                     errorMsg = if (err.message == "NEGATIVE_STOCK_BLOCKED") strings.negativeStockBlocked else err.message
                                 }
@@ -453,7 +491,10 @@ fun StockScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showMovementDialog = false }) {
+                TextButton(onClick = {
+                    showMovementDialog = false
+                    preselectedProduct = null
+                }) {
                     Text(strings.cancel)
                 }
             }

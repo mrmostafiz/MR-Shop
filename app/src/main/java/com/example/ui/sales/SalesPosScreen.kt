@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -70,6 +71,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -80,6 +82,7 @@ import com.example.data.entities.SaleEntity
 import com.example.data.entities.SaleItemEntity
 import com.example.data.entities.UserEntity
 import com.example.data.repository.ShopRepository
+import com.example.domain.models.InventoryAlertHelper
 import com.example.domain.models.PaymentMethodType
 import com.example.domain.models.SyncSummary
 import com.example.scanner.BarcodeScannerDialog
@@ -129,7 +132,24 @@ fun SalesPosScreen(
     var productSearch by remember { mutableStateOf("") }
     var invoiceSearch by remember { mutableStateOf("") }
     var showScanner by remember { mutableStateOf(false) }
+    var scannerContinuousMode by remember { mutableStateOf(true) }
+    var scannerFeedback by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
     var customerExpanded by remember { mutableStateOf(false) }
+
+    fun handleCartAddFeedback(product: ProductEntity, fromScanner: Boolean) {
+        val result = posViewModel.addProductToCart(product, allowNegativeStock = settings.allowNegativeStock)
+        val feedback = when (result) {
+            is CartAddResult.Added -> true to "${strings.addedToCartPrefix}: ${result.productName} (×${result.newQuantity})"
+            is CartAddResult.OutOfStock -> false to "${strings.outOfStockMsg}: ${result.productName}"
+            is CartAddResult.StockLimitReached -> false to "${strings.stockLimitReachedMsg}: ${result.productName} (${result.availableStock})"
+        }
+        if (fromScanner) {
+            scannerFeedback = feedback
+        }
+        if (!fromScanner || !scannerContinuousMode) {
+            Toast.makeText(context, feedback.second, Toast.LENGTH_SHORT).show()
+        }
+    }
 
     var previewSale by remember { mutableStateOf<SaleEntity?>(null) }
     var previewItems by remember { mutableStateOf<List<SaleItemEntity>>(emptyList()) }
@@ -236,6 +256,21 @@ fun SalesPosScreen(
                                 placeholder = { Text(strings.searchProductsHint, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                                 singleLine = true,
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                keyboardActions = KeyboardActions(
+                                    onSearch = {
+                                        val q = productSearch.trim()
+                                        if (q.isNotEmpty()) {
+                                            scope.launch {
+                                                val found = repository.findProductForPosScan(q)
+                                                if (found != null) {
+                                                    handleCartAddFeedback(found, fromScanner = false)
+                                                    productSearch = ""
+                                                }
+                                            }
+                                        }
+                                    }
+                                ),
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("pos_search_input")
@@ -245,7 +280,10 @@ fun SalesPosScreen(
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier
                                     .size(54.dp)
-                                    .clickable { showScanner = true }
+                                    .clickable {
+                                        scannerFeedback = null
+                                        showScanner = true
+                                    }
                                     .testTag("pos_scan_button")
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
@@ -288,7 +326,7 @@ fun SalesPosScreen(
                                     elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
                                     modifier = Modifier
                                         .width(155.dp)
-                                        .clickable { posViewModel.addProductToCart(p) }
+                                        .clickable { handleCartAddFeedback(p, fromScanner = false) }
                                         .testTag("pos_product_card_${p.id}")
                                 ) {
                                     Column(modifier = Modifier.padding(10.dp)) {
@@ -302,7 +340,7 @@ fun SalesPosScreen(
                                         Text(
                                             "${strings.currentStock}: ${p.currentStock}",
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = if (p.currentStock <= p.minStockAlert) ExpenseCoral else MaterialTheme.colorScheme.onSurfaceVariant
+                                            color = if (InventoryAlertHelper.isBelowThreshold(p, settings)) ExpenseCoral else MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
                                 }
@@ -339,11 +377,11 @@ fun SalesPosScreen(
                                                     color = PrimaryBlue
                                                 )
                                             }
-                                            IconButton(onClick = { posViewModel.updateQuantity(item.product.id, -1) }) {
+                                            IconButton(onClick = { posViewModel.updateQuantity(item.product.id, -1, settings.allowNegativeStock) }) {
                                                 Icon(Icons.Default.RemoveCircleOutline, contentDescription = null)
                                             }
                                             Text("${item.quantity}", fontWeight = FontWeight.Bold)
-                                            IconButton(onClick = { posViewModel.updateQuantity(item.product.id, 1) }) {
+                                            IconButton(onClick = { posViewModel.updateQuantity(item.product.id, 1, settings.allowNegativeStock) }) {
                                                 Icon(Icons.Default.AddCircleOutline, contentDescription = null)
                                             }
                                             IconButton(onClick = { posViewModel.removeItem(item.product.id) }) {
@@ -617,18 +655,32 @@ fun SalesPosScreen(
     if (showScanner) {
         BarcodeScannerDialog(
             onBarcodeScanned = { code ->
-                showScanner = false
+                if (!scannerContinuousMode) {
+                    showScanner = false
+                }
                 scope.launch {
-                    val found = repository.findProductByBarcode(code)
+                    val found = repository.findProductForPosScan(code)
                     if (found != null) {
-                        posViewModel.addProductToCart(found)
-                        Toast.makeText(context, "+ ${found.name}", Toast.LENGTH_SHORT).show()
+                        handleCartAddFeedback(found, fromScanner = true)
                     } else {
-                        Toast.makeText(context, "${strings.barcode}: $code — ${strings.noDataYet}", Toast.LENGTH_SHORT).show()
+                        val notFoundMsg = "${strings.barcode}: $code — ${strings.noDataYet}"
+                        scannerFeedback = false to notFoundMsg
+                        if (!scannerContinuousMode) {
+                            Toast.makeText(context, notFoundMsg, Toast.LENGTH_SHORT).show()
+                        }
                     }
                 }
             },
-            onDismiss = { showScanner = false }
+            onDismiss = {
+                showScanner = false
+                scannerFeedback = null
+            },
+            continuousScanDefault = scannerContinuousMode,
+            allowContinuousToggle = true,
+            cartItemCount = posUiState.cart.sumOf { it.quantity },
+            cartTotalFormatted = CurrencyFormatter.formatBdt(posUiState.grandTotal),
+            lastScanFeedback = scannerFeedback,
+            onContinuousModeChanged = { scannerContinuousMode = it }
         )
     }
 

@@ -319,6 +319,35 @@ interface AppStrings {
     val forgotPassword: String
     val forgotPasswordHelp: String
     val revokeSessions: String
+
+    // Inventory Threshold Notification & Settings
+    val inventoryWarningTitle: String
+    val inventoryCriticalTitle: String
+    val inventoryWarningSummary: String
+    val configureThreshold: String
+    val thresholdSettingsTitle: String
+    val defaultMinThresholdLabel: String
+    val thresholdRuleHint: String
+    val useGlobalThresholdLabel: String
+    val applyThresholdToAllLabel: String
+    val enableDashboardStockAlerts: String
+    val restockAction: String
+    val inspectAllAlerts: String
+    val dismissWarning: String
+    val allStockHealthyMsg: String
+    val activeThresholdAlertsHeader: String
+    val recentNotificationHistory: String
+    val markAllRead: String
+    val thresholdUpdatedMsg: String
+
+    // POS QR & Barcode Scanner
+    val continuousScanLabel: String
+    val scanReadyHint: String
+    val doneAndViewCart: String
+    val addedToCartPrefix: String
+    val outOfStockMsg: String
+    val stockLimitReachedMsg: String
+    val cameraInitErrorMsg: String
 }
 
 object BanglaStrings : AppStrings {
@@ -626,6 +655,33 @@ object BanglaStrings : AppStrings {
     override val forgotPassword = "পাসওয়ার্ড ভুলে গেছেন?"
     override val forgotPasswordHelp = "অফলাইন নিরাপত্তার কারণে অ্যাডমিনের সাথে যোগাযোগ করুন অথবা অ্যাডমিন ইউজার ম্যানেজমেন্ট থেকে পাসওয়ার্ড রিসেট করুন।"
     override val revokeSessions = "সেশন ও বায়োমেট্রিক বাতিল"
+
+    override val inventoryWarningTitle = "স্টক সীমা সতর্কতা"
+    override val inventoryCriticalTitle = "জরুরি স্টক সতর্কতা"
+    override val inventoryWarningSummary = "নিচে থাকা পণ্যের স্টক নির্ধারিত সর্বনিম্ন সীমার নিচে বা সমান নেমে গেছে"
+    override val configureThreshold = "সীমা সেট করুন"
+    override val thresholdSettingsTitle = "সর্বনিম্ন স্টক সীমা সেটিংস"
+    override val defaultMinThresholdLabel = "সর্বনিম্ন স্টক সীমা (থ্রেশহোল্ড)"
+    override val thresholdRuleHint = "স্টক এই সংখ্যা বা এর কম হলে ড্যাশবোর্ডে সতর্কবার্তা দেখাবে।"
+    override val useGlobalThresholdLabel = "সব পণ্যে এই অভিন্ন সীমা প্রয়োগ করুন"
+    override val applyThresholdToAllLabel = "বিদ্যমান সকল সক্রিয় পণ্যের সীমা আপডেট করুন"
+    override val enableDashboardStockAlerts = "ড্যাশবোর্ড ও লো-স্টক বিজ্ঞপ্তি চালু রাখুন"
+    override val restockAction = "স্টক যোগ করুন"
+    override val inspectAllAlerts = "বিস্তারিত দেখুন"
+    override val dismissWarning = "লুকান"
+    override val allStockHealthyMsg = "সব পণ্যের স্টক নির্ধারিত সীমার উপরে আছে"
+    override val activeThresholdAlertsHeader = "সক্রিয় স্টক সীমা সতর্কতা"
+    override val recentNotificationHistory = "সাম্প্রতিক বিজ্ঞপ্তির ইতিহাস"
+    override val markAllRead = "সব পঠিত চিহ্নিত করুন"
+    override val thresholdUpdatedMsg = "স্টক সীমা সেটিংস সংরক্ষিত হয়েছে"
+
+    override val continuousScanLabel = "টানা স্ক্যান"
+    override val scanReadyHint = "ফ্রেমের ভেতরে QR কোড বা বারকোড ধরুন"
+    override val doneAndViewCart = "কার্ট দেখুন"
+    override val addedToCartPrefix = "কার্টে যোগ হয়েছে"
+    override val outOfStockMsg = "স্টক শেষ"
+    override val stockLimitReachedMsg = "সর্বোচ্চ স্টক সীমা পূর্ণ"
+    override val cameraInitErrorMsg = "ক্যামেরা চালু করা যায়নি। নিচে ম্যানুয়ালি কোড দিন।"
 }
 
 object EnglishStrings : AppStrings {
@@ -933,6 +989,33 @@ object EnglishStrings : AppStrings {
     override val forgotPassword = "Forgot Password?"
     override val forgotPasswordHelp = "For offline security, ask the Shop Administrator to reset your password or PIN under Users & Permissions."
     override val revokeSessions = "Revoke Sessions & Biometrics"
+
+    override val inventoryWarningTitle = "Inventory Threshold Warning"
+    override val inventoryCriticalTitle = "Critical Stock Alert"
+    override val inventoryWarningSummary = "Products below have dropped to or below their minimum stock threshold"
+    override val configureThreshold = "Set Threshold"
+    override val thresholdSettingsTitle = "Minimum Stock Threshold"
+    override val defaultMinThresholdLabel = "Minimum Stock Threshold"
+    override val thresholdRuleHint = "Warn on Dashboard when stock is at or below this quantity."
+    override val useGlobalThresholdLabel = "Override per-product limits with this threshold"
+    override val applyThresholdToAllLabel = "Also update existing active products to this limit"
+    override val enableDashboardStockAlerts = "Enable Dashboard & Low Stock Alerts"
+    override val restockAction = "Restock"
+    override val inspectAllAlerts = "Inspect All"
+    override val dismissWarning = "Dismiss"
+    override val allStockHealthyMsg = "All active products are above their minimum threshold"
+    override val activeThresholdAlertsHeader = "Active Threshold Warnings"
+    override val recentNotificationHistory = "Notification History"
+    override val markAllRead = "Mark All Read"
+    override val thresholdUpdatedMsg = "Inventory threshold settings saved"
+
+    override val continuousScanLabel = "Continuous"
+    override val scanReadyHint = "Point camera at a QR code or barcode"
+    override val doneAndViewCart = "View Cart"
+    override val addedToCartPrefix = "Added"
+    override val outOfStockMsg = "Out of stock"
+    override val stockLimitReachedMsg = "Max available stock reached"
+    override val cameraInitErrorMsg = "Camera unavailable. Enter code manually below."
 }
 
 fun stringsFor(language: AppLanguage): AppStrings =

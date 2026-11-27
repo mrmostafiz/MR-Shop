@@ -51,6 +51,7 @@ import com.example.data.entities.ExpenseEntity
 import com.example.data.entities.ProductEntity
 import com.example.data.entities.SaleEntity
 import com.example.data.entities.SaleItemEntity
+import com.example.domain.models.InventoryAlertHelper
 import com.example.domain.models.SyncSummary
 import com.example.ui.components.MrShopYellowHeader
 import com.example.ui.theme.DueAmber
@@ -128,7 +129,7 @@ fun ReportsScreen(
     val netProfit = grossProfit - totalExpenses
 
     val reportData: Triple<List<String>, List<List<String>>, List<Pair<String, String>>> = remember(
-        selectedReport, filteredSales, filteredItems, filteredExpenses, products, customers, cashBookEntries, canViewProfit
+        selectedReport, filteredSales, filteredItems, filteredExpenses, products, customers, cashBookEntries, canViewProfit, settings
     ) {
         when (selectedReport) {
             ReportType.DAILY_SALES, ReportType.MONTHLY_SALES -> {
@@ -203,10 +204,10 @@ fun ReportsScreen(
                 Triple(headers, rows, emptyList())
             }
             ReportType.LOW_STOCK -> {
-                val low = products.filter { it.status == "ACTIVE" && it.currentStock <= it.minStockAlert }
+                val lowAlerts = InventoryAlertHelper.evaluate(products, settings).items
                 val headers = listOf(strings.productName, strings.currentStock, strings.minStockAlert)
-                val rows = low.map { listOf(it.name, "${it.currentStock}", "${it.minStockAlert}") }
-                Triple(headers, rows, listOf(strings.lowStockProducts to "${low.size}"))
+                val rows = lowAlerts.map { listOf(it.product.name, "${it.product.currentStock}", "${it.effectiveThreshold}") }
+                Triple(headers, rows, listOf(strings.lowStockProducts to "${lowAlerts.size}"))
             }
             ReportType.CUSTOMER_DUE -> {
                 val dueList = customers.filter { it.totalDue > 0 }

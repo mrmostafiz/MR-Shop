@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -46,6 +47,9 @@ data class ShopSettingsState(
     val notifyNewSale: Boolean = true,
     val notifySyncStatus: Boolean = true,
     val notifyDueAlert: Boolean = true,
+    val defaultMinStockThreshold: Int = 5,
+    val useGlobalMinStockThreshold: Boolean = false,
+    val dismissedLowStockSignature: String = "",
     val driveConnectedEmail: String = "",
     val driveFolderId: String = "",
     val driveAutoBackupEnabled: Boolean = true,
@@ -95,6 +99,9 @@ class SecurePreferences(private val context: Context) {
         val NOTIFY_NEW_SALE = booleanPreferencesKey("notify_new_sale")
         val NOTIFY_SYNC_STATUS = booleanPreferencesKey("notify_sync_status")
         val NOTIFY_DUE_ALERT = booleanPreferencesKey("notify_due_alert")
+        val DEFAULT_MIN_STOCK_THRESHOLD = intPreferencesKey("default_min_stock_threshold")
+        val USE_GLOBAL_MIN_STOCK_THRESHOLD = booleanPreferencesKey("use_global_min_stock_threshold")
+        val DISMISSED_LOW_STOCK_SIGNATURE = stringPreferencesKey("dismissed_low_stock_signature")
         val DRIVE_CONNECTED_EMAIL = stringPreferencesKey("drive_connected_email")
         val DRIVE_FOLDER_ID = stringPreferencesKey("drive_folder_id")
         val DRIVE_AUTO_BACKUP_ENABLED = booleanPreferencesKey("drive_auto_backup_enabled")
@@ -152,6 +159,9 @@ class SecurePreferences(private val context: Context) {
             notifyNewSale = prefs[Keys.NOTIFY_NEW_SALE] ?: true,
             notifySyncStatus = prefs[Keys.NOTIFY_SYNC_STATUS] ?: true,
             notifyDueAlert = prefs[Keys.NOTIFY_DUE_ALERT] ?: true,
+            defaultMinStockThreshold = (prefs[Keys.DEFAULT_MIN_STOCK_THRESHOLD] ?: 5).coerceAtLeast(1),
+            useGlobalMinStockThreshold = prefs[Keys.USE_GLOBAL_MIN_STOCK_THRESHOLD] ?: false,
+            dismissedLowStockSignature = prefs[Keys.DISMISSED_LOW_STOCK_SIGNATURE] ?: "",
             driveConnectedEmail = prefs[Keys.DRIVE_CONNECTED_EMAIL] ?: "",
             driveFolderId = prefs[Keys.DRIVE_FOLDER_ID] ?: "",
             driveAutoBackupEnabled = prefs[Keys.DRIVE_AUTO_BACKUP_ENABLED] ?: true,
@@ -260,6 +270,30 @@ class SecurePreferences(private val context: Context) {
             it[Keys.NOTIFY_NEW_SALE] = newSale
             it[Keys.NOTIFY_SYNC_STATUS] = syncStatus
             it[Keys.NOTIFY_DUE_ALERT] = dueAlert
+        }
+    }
+
+    suspend fun setInventoryThresholdSettings(
+        defaultThreshold: Int,
+        useGlobalThreshold: Boolean,
+        notifyLowStock: Boolean
+    ) {
+        context.dataStore.edit {
+            it[Keys.DEFAULT_MIN_STOCK_THRESHOLD] = defaultThreshold.coerceAtLeast(1)
+            it[Keys.USE_GLOBAL_MIN_STOCK_THRESHOLD] = useGlobalThreshold
+            it[Keys.NOTIFY_LOW_STOCK] = notifyLowStock
+            // Reset banner dismissal when threshold configuration changes so user sees updated warnings
+            it.remove(Keys.DISMISSED_LOW_STOCK_SIGNATURE)
+        }
+    }
+
+    suspend fun setDismissedLowStockSignature(signature: String) {
+        context.dataStore.edit {
+            if (signature.isBlank()) {
+                it.remove(Keys.DISMISSED_LOW_STOCK_SIGNATURE)
+            } else {
+                it[Keys.DISMISSED_LOW_STOCK_SIGNATURE] = signature
+            }
         }
     }
 

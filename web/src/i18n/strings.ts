@@ -111,6 +111,33 @@ export interface WebStrings {
   lockNow: string;
   cameraScan: string;
   stopCamera: string;
+  notificationsTitle: string;
+  inventoryWarningTitle: string;
+  inventoryCriticalTitle: string;
+  inventoryWarningSummary: string;
+  configureThreshold: string;
+  thresholdSettingsTitle: string;
+  defaultMinThresholdLabel: string;
+  thresholdRuleHint: string;
+  useGlobalThresholdLabel: string;
+  applyThresholdToAllLabel: string;
+  enableDashboardStockAlerts: string;
+  restockAction: string;
+  inspectAllAlerts: string;
+  dismissWarning: string;
+  outOfStockBadge: string;
+  lowStockBadge: string;
+  activeThresholdAlertsHeader: string;
+  thresholdUpdatedMsg: string;
+  continuousScanLabel: string;
+  scanReadyHint: string;
+  doneAndViewCart: string;
+  addedToCartPrefix: string;
+  outOfStockMsg: string;
+  stockLimitReachedMsg: string;
+  productNotFoundMsg: string;
+  switchCameraLabel: string;
+  close: string;
 }
 
 export const bnStrings: WebStrings = {
@@ -224,6 +251,33 @@ export const bnStrings: WebStrings = {
   lockNow: 'লক করুন',
   cameraScan: 'ক্যামেরা স্ক্যান',
   stopCamera: 'ক্যামেরা বন্ধ',
+  notificationsTitle: 'নোটিফিকেশন ও অ্যালার্ট',
+  inventoryWarningTitle: 'স্টক সীমা সতর্কতা',
+  inventoryCriticalTitle: 'জরুরি স্টক সতর্কতা',
+  inventoryWarningSummary: 'নিচের পণ্যগুলোর স্টক নির্ধারিত সর্বনিম্ন সীমার নিচে বা সমান নেমে এসেছে',
+  configureThreshold: 'সীমা সেট করুন',
+  thresholdSettingsTitle: 'সর্বনিম্ন স্টক সীমা সেটিংস',
+  defaultMinThresholdLabel: 'সর্বনিম্ন স্টক সীমা',
+  thresholdRuleHint: 'স্টক এই সংখ্যার সমান বা কম হলে ড্যাশবোর্ডে সতর্কতা দেখাবে।',
+  useGlobalThresholdLabel: 'সব পণ্যের জন্য এই সর্বজনীন সীমা ব্যবহার করুন',
+  applyThresholdToAllLabel: 'সকল সক্রিয় পণ্যের সীমা এখনই আপডেট করুন',
+  enableDashboardStockAlerts: 'ড্যাশবোর্ড ও লো-স্টক সতর্কতা চালু রাখুন',
+  restockAction: 'স্টক বাড়ান',
+  inspectAllAlerts: 'সবগুলো দেখুন',
+  dismissWarning: 'বন্ধ করুন',
+  outOfStockBadge: 'স্টক শেষ',
+  lowStockBadge: 'কম স্টক',
+  activeThresholdAlertsHeader: 'সক্রিয় স্টক সীমা সতর্কতা',
+  thresholdUpdatedMsg: 'স্টক সীমা সেটিংস সংরক্ষিত হয়েছে',
+  continuousScanLabel: 'টানা স্ক্যান',
+  scanReadyHint: 'ক্যামেরার ফ্রেমে QR কোড বা বারকোড ধরুন',
+  doneAndViewCart: 'কার্ট দেখুন',
+  addedToCartPrefix: 'কার্টে যোগ হয়েছে',
+  outOfStockMsg: 'স্টক শেষ',
+  stockLimitReachedMsg: 'সর্বোচ্চ স্টক সীমা পূর্ণ',
+  productNotFoundMsg: 'কোনো পণ্য পাওয়া যায়নি',
+  switchCameraLabel: 'ক্যামেরা বদলান',
+  close: 'বন্ধ করুন',
 };
 
 export const enStrings: WebStrings = {
@@ -337,6 +391,33 @@ export const enStrings: WebStrings = {
   lockNow: 'Lock Now',
   cameraScan: 'Camera Scan',
   stopCamera: 'Stop Camera',
+  notificationsTitle: 'Notifications & Alerts',
+  inventoryWarningTitle: 'Inventory Threshold Warning',
+  inventoryCriticalTitle: 'Critical Stock Alert',
+  inventoryWarningSummary: 'Products below have dropped to or below their minimum stock threshold',
+  configureThreshold: 'Set Threshold',
+  thresholdSettingsTitle: 'Minimum Stock Threshold',
+  defaultMinThresholdLabel: 'Minimum Stock Threshold',
+  thresholdRuleHint: 'Warn on Dashboard when stock is at or below this quantity.',
+  useGlobalThresholdLabel: 'Override per-product limits with this threshold',
+  applyThresholdToAllLabel: 'Also update existing active products to this limit',
+  enableDashboardStockAlerts: 'Enable Dashboard & Low Stock Alerts',
+  restockAction: 'Restock',
+  inspectAllAlerts: 'Inspect All',
+  dismissWarning: 'Dismiss',
+  outOfStockBadge: 'Out of Stock',
+  lowStockBadge: 'Low Stock',
+  activeThresholdAlertsHeader: 'Active Threshold Warnings',
+  thresholdUpdatedMsg: 'Threshold settings saved',
+  continuousScanLabel: 'Continuous',
+  scanReadyHint: 'Point camera at a QR code or barcode',
+  doneAndViewCart: 'View Cart',
+  addedToCartPrefix: 'Added',
+  outOfStockMsg: 'Out of stock',
+  stockLimitReachedMsg: 'Max available stock reached',
+  productNotFoundMsg: 'Product not found',
+  switchCameraLabel: 'Switch Camera',
+  close: 'Close',
 };
 
 export function getStrings(lang: LanguageCode): WebStrings {

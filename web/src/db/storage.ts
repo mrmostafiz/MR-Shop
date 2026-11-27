@@ -43,6 +43,10 @@ export function createDefaultState(): ShopState {
       pinHash: '',
       operatorName: 'Admin',
       lastCloudSyncAt: 0,
+      defaultMinStockThreshold: 5,
+      useGlobalMinStockThreshold: false,
+      notifyLowStock: true,
+      dismissedLowStockSignature: '',
     },
   };
 }
