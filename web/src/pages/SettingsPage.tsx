@@ -56,6 +56,7 @@ export function SettingsPage({
   const [recoveryKey, setRecoveryKey] = useState('');
   const [newPin, setNewPin] = useState('');
   const [authError, setAuthError] = useState('');
+  const [authLoading, setAuthLoading] = useState(false);
   const [minThreshold, setMinThreshold] = useState(
     String(Math.max(1, state.settings.defaultMinStockThreshold || 5))
   );
@@ -87,10 +88,13 @@ export function SettingsPage({
 
   async function handleGoogleLogin() {
     setAuthError('');
+    setAuthLoading(true);
     try {
       await signInWithGoogleWeb();
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : 'Google Sign-In failed');
+    } finally {
+      setAuthLoading(false);
     }
   }
 
@@ -192,10 +196,15 @@ export function SettingsPage({
               records between mobile and desktop.
             </p>
             <button
+              disabled={authLoading}
               onClick={handleGoogleLogin}
-              className="rounded-xl bg-[#1565C0] px-4 py-2.5 font-bold text-white hover:bg-[#0D2B5C]"
+              className="rounded-xl bg-[#1565C0] px-4 py-2.5 font-bold text-white hover:bg-[#0D2B5C] disabled:opacity-60"
             >
-              {t.googleSignIn}
+              {authLoading
+                ? state.settings.language === 'bn'
+                  ? 'ব্রাউজারে সাইন-ইন সম্পন্ন করুন...'
+                  : 'Complete sign-in in browser...'
+                : t.googleSignIn}
             </button>
             {authError && <p className="text-red-600">{authError}</p>}
           </div>

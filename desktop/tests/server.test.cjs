@@ -72,3 +72,65 @@ test('falls back to random port if preferred port is already in use', async (t) 
   assert.equal(res.status, 200);
   assert.equal(res.body, '<html>ok</html>');
 });
+
+test('handles desktop Google auth callback and cancel endpoints', async (t) => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mrshop-desktop-auth-'));
+  fs.writeFileSync(path.join(tmpDir, 'index.html'), '<html>ok</html>');
+
+  let received = null;
+  let cancelled = null;
+  const srv = await startOfflineServer(tmpDir, 0, {
+    onDesktopAuthCallback: async (body) => {
+      received = body;
+      return { ok: body.state === 'valid-state' };
+    },
+    onDesktopAuthCancel: async (body) => {
+      cancelled = body;
+    },
+  });
+  t.after(async () => {
+    await srv.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  const postJson = (pathname, data) =>
+    new Promise((resolve, reject) => {
+      const payload = JSON.stringify(data);
+      const req = http.request(
+        `${srv.url}${pathname}`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Content-Length': Buffer.byteLength(payload),
+          },
+        },
+        (res) => {
+          const chunks = [];
+          res.on('data', (c) => chunks.push(c));
+          res.on('end', () =>
+            resolve({ status: res.statusCode, body: JSON.parse(Buffer.concat(chunks).toString('utf8')) })
+          );
+        }
+      );
+      req.on('error', reject);
+      req.write(payload);
+      req.end();
+    });
+
+  const okRes = await postJson('/__desktop_auth_callback', {
+    state: 'valid-state',
+    idToken: 'tok-123',
+  });
+  assert.equal(okRes.status, 200);
+  assert.equal(okRes.body.ok, true);
+  assert.equal(received.idToken, 'tok-123');
+
+  const badRes = await postJson('/__desktop_auth_callback', { state: 'wrong' });
+  assert.equal(badRes.status, 400);
+
+  const cancelRes = await postJson('/__desktop_auth_cancel', { state: 'valid-state' });
+  assert.equal(cancelRes.status, 200);
+  assert.equal(cancelled.state, 'valid-state');
+});
+

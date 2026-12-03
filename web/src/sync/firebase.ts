@@ -2,7 +2,10 @@ import { initializeApp, getApps } from 'firebase/app';
 import {
   getAuth,
   GoogleAuthProvider,
+  getRedirectResult,
+  signInWithCredential,
   signInWithPopup,
+  signInWithRedirect,
   signOut as fbSignOut,
   onAuthStateChanged,
   type User,
@@ -28,6 +31,19 @@ import {
 import type { ShopState, SyncQueueEvent } from '../types';
 import { sha256Hex } from '../utils/backup';
 
+declare global {
+  interface Window {
+    mrShopDesktop?: {
+      isDesktop?: boolean;
+      platform?: string;
+      startGoogleAuth?: () => Promise<{
+        idToken?: string | null;
+        accessToken?: string | null;
+      }>;
+    };
+  }
+}
+
 // Matches /firebase-applet-config.json and /app/src/main/res/values/firebase_applet_config.xml
 const FIREBASE_CONFIG = {
   apiKey: 'AIzaSyAcOolaM7F98YksCNW9HRVnucU4n5jB5_0',
@@ -52,13 +68,14 @@ export function getWebDeviceId(): string {
   try {
     const existing = localStorage.getItem(DEVICE_ID_STORAGE_KEY);
     if (existing && existing.trim()) return existing.trim();
+    const prefix = window.mrShopDesktop?.isDesktop ? 'Desktop_' : 'Web_';
     const id =
-      'Web_' +
+      prefix +
       (crypto.randomUUID ? crypto.randomUUID().replace(/-/g, '').slice(0, 12) : Date.now().toString(36));
     localStorage.setItem(DEVICE_ID_STORAGE_KEY, id);
     return id;
   } catch {
-    return 'Web_browser';
+    return window.mrShopDesktop?.isDesktop ? 'Desktop_pc' : 'Web_browser';
   }
 }
 
@@ -67,12 +84,60 @@ export function subscribeFirebaseAuth(cb: (user: User | null) => void): () => vo
 }
 
 export async function signInWithGoogleWeb(): Promise<User> {
+  if (window.mrShopDesktop?.isDesktop && typeof window.mrShopDesktop.startGoogleAuth === 'function') {
+    const tokens = await window.mrShopDesktop.startGoogleAuth();
+    if (!tokens || (!tokens.idToken && !tokens.accessToken)) {
+      throw new Error('Google Sign-In did not return a valid token');
+    }
+    const credential = GoogleAuthProvider.credential(
+      tokens.idToken ?? null,
+      tokens.accessToken ?? null
+    );
+    const cred = await signInWithCredential(firebaseAuth, credential);
+    knownRemoteDocIds.clear();
+    await updateSyncMetaWeb(cred.user.uid, 0, 0, 'CONNECTED').catch(() => undefined);
+    return cred.user;
+  }
+
   const provider = new GoogleAuthProvider();
   provider.setCustomParameters({ prompt: 'select_account' });
   const cred = await signInWithPopup(firebaseAuth, provider);
   knownRemoteDocIds.clear();
   await updateSyncMetaWeb(cred.user.uid, 0, 0, 'CONNECTED').catch(() => undefined);
   return cred.user;
+}
+
+export async function startGooglePopupForDesktopBridge(): Promise<{
+  idToken: string | null;
+  accessToken: string | null;
+}> {
+  const provider = new GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: 'select_account' });
+  const result = await signInWithPopup(firebaseAuth, provider);
+  const oauthCred = GoogleAuthProvider.credentialFromResult(result);
+  return {
+    idToken: oauthCred?.idToken ?? null,
+    accessToken: oauthCred?.accessToken ?? null,
+  };
+}
+
+export async function startGoogleRedirectForDesktopBridge(): Promise<void> {
+  const provider = new GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: 'select_account' });
+  await signInWithRedirect(firebaseAuth, provider);
+}
+
+export async function consumeGoogleRedirectForDesktopBridge(): Promise<{
+  idToken: string | null;
+  accessToken: string | null;
+} | null> {
+  const result = await getRedirectResult(firebaseAuth);
+  if (!result) return null;
+  const oauthCred = GoogleAuthProvider.credentialFromResult(result);
+  return {
+    idToken: oauthCred?.idToken ?? null,
+    accessToken: oauthCred?.accessToken ?? null,
+  };
 }
 
 export async function signOutFirebaseWeb(): Promise<void> {
@@ -103,6 +168,7 @@ export async function updateSyncMetaWeb(
   lastSyncStatus: string
 ): Promise<void> {
   const ref = doc(firestoreDb, 'users', uid, 'sync_meta', 'primary');
+  const appVersion = window.mrShopDesktop?.isDesktop ? '1.3.1-desktop' : '1.3.1-web';
   const snap = await getDoc(ref);
   if (snap.exists()) {
     await updateDoc(ref, {
@@ -110,7 +176,7 @@ export async function updateSyncMetaWeb(
       pendingCount,
       failedCount,
       lastSyncStatus: lastSyncStatus.slice(0, 180),
-      appVersion: '1.2-web',
+      appVersion,
       updatedAt: serverTimestamp(),
     });
   } else {
@@ -120,7 +186,7 @@ export async function updateSyncMetaWeb(
       pendingCount,
       failedCount,
       lastSyncStatus: lastSyncStatus.slice(0, 180),
-      appVersion: '1.2-web',
+      appVersion,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });

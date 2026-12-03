@@ -35,23 +35,78 @@ function listenOnPort(server, port, host) {
   });
 }
 
+function readJsonBody(req, maxBytes = 65536) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let total = 0;
+    req.on('data', (chunk) => {
+      total += chunk.length;
+      if (total > maxBytes) {
+        const err = new Error('Payload too large');
+        err.statusCode = 413;
+        reject(err);
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      try {
+        const text = Buffer.concat(chunks).toString('utf8');
+        resolve(text ? JSON.parse(text) : {});
+      } catch {
+        const err = new Error('Invalid JSON');
+        err.statusCode = 400;
+        reject(err);
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
 /**
  * Serves the bundled offline web app over http://localhost:<port> so
- * IndexedDB, localStorage, camera barcode scanning, and optional online
- * Firebase Google Sign-In work reliably without needing internet access.
+ * IndexedDB, localStorage, camera barcode scanning, and system-browser
+ * Google Sign-In callback bridge work reliably on Windows desktop.
  */
-async function startOfflineServer(rootDir, preferredPort = 45820) {
+async function startOfflineServer(rootDir, preferredPort = 45820, options = {}) {
   const resolvedRoot = path.resolve(rootDir);
+  const { onDesktopAuthCallback, onDesktopAuthCancel } = options;
 
   const server = http.createServer(async (req, res) => {
-    if (req.method !== 'GET' && req.method !== 'HEAD') {
-      res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8' });
-      res.end('Method Not Allowed');
-      return;
-    }
-
     try {
       const reqUrl = new URL(req.url || '/', 'http://localhost');
+
+      // Loopback Google Sign-In completion endpoint used by DesktopAuthBridge in system browser
+      if (req.method === 'POST' && reqUrl.pathname === '/__desktop_auth_callback') {
+        if (typeof onDesktopAuthCallback !== 'function') {
+          res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: false, error: 'Auth bridge unavailable' }));
+          return;
+        }
+        const body = await readJsonBody(req);
+        const result = await onDesktopAuthCallback(body);
+        res.writeHead(result?.ok ? 200 : 400, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify(result || { ok: false }));
+        return;
+      }
+
+      if (req.method === 'POST' && reqUrl.pathname === '/__desktop_auth_cancel') {
+        if (typeof onDesktopAuthCancel === 'function') {
+          const body = await readJsonBody(req).catch(() => ({}));
+          await onDesktopAuthCancel(body);
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: true }));
+        return;
+      }
+
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Method Not Allowed');
+        return;
+      }
+
       let relPath = decodeURIComponent(reqUrl.pathname || '/');
       if (relPath === '/') relPath = '/index.html';
 
@@ -81,7 +136,6 @@ async function startOfflineServer(rootDir, preferredPort = 45820) {
       }
 
       if (!fileExists) {
-        // SPA fallback for client routes; return 404 only for missing explicit asset files
         const ext = path.extname(relPath);
         if (ext && ext !== '.html') {
           res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
@@ -97,18 +151,20 @@ async function startOfflineServer(rootDir, preferredPort = 45820) {
 
       res.writeHead(200, {
         'Content-Type': mime,
-        'Cache-Control': targetFile.endsWith('index.html') || targetFile.endsWith('sw.js')
-          ? 'no-cache'
-          : 'public, max-age=31536000, immutable',
+        'Cache-Control':
+          targetFile.endsWith('index.html') || targetFile.endsWith('sw.js')
+            ? 'no-cache'
+            : 'public, max-age=31536000, immutable',
       });
       if (req.method === 'HEAD') {
         res.end();
       } else {
         res.end(data);
       }
-    } catch {
-      res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
-      res.end('Internal Server Error');
+    } catch (err) {
+      const status = err && err.statusCode ? err.statusCode : 500;
+      res.writeHead(status, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end(status === 500 ? 'Internal Server Error' : err.message);
     }
   });
 
