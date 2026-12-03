@@ -93,7 +93,7 @@ test('handles desktop Google auth callback and cancel endpoints', async (t) => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  const postJson = (pathname, data) =>
+  const postJson = (pathname, data, extraHeaders = {}) =>
     new Promise((resolve, reject) => {
       const payload = JSON.stringify(data);
       const req = http.request(
@@ -103,13 +103,18 @@ test('handles desktop Google auth callback and cancel endpoints', async (t) => {
           headers: {
             'Content-Type': 'application/json',
             'Content-Length': Buffer.byteLength(payload),
+            ...extraHeaders,
           },
         },
         (res) => {
           const chunks = [];
           res.on('data', (c) => chunks.push(c));
           res.on('end', () =>
-            resolve({ status: res.statusCode, body: JSON.parse(Buffer.concat(chunks).toString('utf8')) })
+            resolve({
+              status: res.statusCode,
+              headers: res.headers,
+              body: JSON.parse(Buffer.concat(chunks).toString('utf8')),
+            })
           );
         }
       );
@@ -118,13 +123,63 @@ test('handles desktop Google auth callback and cancel endpoints', async (t) => {
       req.end();
     });
 
-  const okRes = await postJson('/__desktop_auth_callback', {
-    state: 'valid-state',
-    idToken: 'tok-123',
+  const preflight = await new Promise((resolve, reject) => {
+    const req = http.request(
+      `${srv.url}/__desktop_auth_callback`,
+      {
+        method: 'OPTIONS',
+        headers: {
+          Origin: 'https://mr-shop-sigma.vercel.app',
+          'Access-Control-Request-Private-Network': 'true',
+        },
+      },
+      (res) => {
+        res.resume();
+        res.on('end', () => resolve({ status: res.statusCode, headers: res.headers }));
+      }
+    );
+    req.on('error', reject);
+    req.end();
   });
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.headers['access-control-allow-origin'], 'https://mr-shop-sigma.vercel.app');
+  assert.equal(preflight.headers['access-control-allow-private-network'], 'true');
+
+  const okRes = await postJson(
+    '/__desktop_auth_callback',
+    { state: 'valid-state', idToken: 'tok-123' },
+    { Origin: 'https://mr-shop-sigma.vercel.app' }
+  );
   assert.equal(okRes.status, 200);
   assert.equal(okRes.body.ok, true);
+  assert.equal(okRes.headers['access-control-allow-origin'], 'https://mr-shop-sigma.vercel.app');
   assert.equal(received.idToken, 'tok-123');
+
+  const formRes = await new Promise((resolve, reject) => {
+    const payload = 'state=valid-state&idToken=form-tok-456';
+    const req = http.request(
+      `${srv.url}/__desktop_auth_form`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          'Content-Length': Buffer.byteLength(payload),
+        },
+      },
+      (res) => {
+        const chunks = [];
+        res.on('data', (c) => chunks.push(c));
+        res.on('end', () =>
+          resolve({ status: res.statusCode, body: Buffer.concat(chunks).toString('utf8') })
+        );
+      }
+    );
+    req.on('error', reject);
+    req.write(payload);
+    req.end();
+  });
+  assert.equal(formRes.status, 200);
+  assert.equal(received.idToken, 'form-tok-456');
 
   const badRes = await postJson('/__desktop_auth_callback', { state: 'wrong' });
   assert.equal(badRes.status, 400);

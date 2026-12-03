@@ -65,7 +65,8 @@ ipcMain.handle('desktop-google-auth', async () => {
   }
 
   const state = crypto.randomBytes(24).toString('hex');
-  const authUrl = `${appOrigin}/?desktopAuthState=${encodeURIComponent(state)}`;
+  const authBridgeBase = 'https://mr-shop-sigma.vercel.app';
+  const authUrl = `${authBridgeBase}/?desktopAuthState=${encodeURIComponent(state)}&desktopPort=${encodeURIComponent(String(offlineServer.port))}`;
 
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {

@@ -6,37 +6,87 @@ import {
   startGoogleRedirectForDesktopBridge,
 } from '../sync/firebase';
 
+const BRIDGE_SESSION_KEY = 'mr_shop_desktop_bridge_ctx';
+
 interface Props {
   authState: string;
+  desktopPort?: string | null;
 }
 
-export function DesktopAuthBridge({ authState }: Props) {
+function resolveCallbackBase(rawPort?: string | null): string {
+  if (!rawPort) return '';
+  const portNum = Number(rawPort);
+  if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) {
+    return '';
+  }
+  return `http://localhost:${portNum}`;
+}
+
+export function DesktopAuthBridge({ authState, desktopPort }: Props) {
   const [status, setStatus] = useState<'ready' | 'working' | 'success' | 'error'>('ready');
   const [message, setMessage] = useState('');
 
-  async function sendTokensToDesktop(tokens: { idToken: string | null; accessToken: string | null }) {
-    const res = await fetch('/__desktop_auth_callback', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        state: authState,
-        idToken: tokens.idToken,
-        accessToken: tokens.accessToken,
-      }),
-    });
-    const payload = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
-    if (!res.ok || !payload.ok) {
-      throw new Error(payload.error || 'Could not hand off Google session to MR Shop Desktop');
+  const callbackBase = resolveCallbackBase(desktopPort);
+
+  function submitFormFallback(tokens: { idToken: string | null; accessToken: string | null }) {
+    const form = document.createElement('form');
+    form.method = 'POST';
+    form.action = `${callbackBase}/__desktop_auth_form`;
+
+    const fields: Array<[string, string]> = [
+      ['state', authState],
+      ['idToken', tokens.idToken ?? ''],
+      ['accessToken', tokens.accessToken ?? ''],
+    ];
+    for (const [name, value] of fields) {
+      const input = document.createElement('input');
+      input.type = 'hidden';
+      input.name = name;
+      input.value = value;
+      form.appendChild(input);
     }
-    setStatus('success');
-    setMessage('সংযুক্ত হয়েছে! এখন এই ট্যাবটি বন্ধ করে MR Shop ডেস্কটপ অ্যাপে ফিরে যান।');
-    setTimeout(() => {
-      try {
-        window.close();
-      } catch {
-        // Ignore if browser blocks self-close
+    document.body.appendChild(form);
+    form.submit();
+  }
+
+  async function sendTokensToDesktop(tokens: { idToken: string | null; accessToken: string | null }) {
+    sessionStorage.removeItem(BRIDGE_SESSION_KEY);
+
+    if (!tokens.idToken && !tokens.accessToken) {
+      throw new Error('Google Sign-In did not return an OAuth credential.');
+    }
+
+    try {
+      const res = await fetch(`${callbackBase}/__desktop_auth_callback`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          state: authState,
+          idToken: tokens.idToken,
+          accessToken: tokens.accessToken,
+        }),
+      });
+      const payload = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+      if (!res.ok || !payload.ok) {
+        throw new Error(payload.error || 'Could not hand off Google session to MR Shop Desktop');
       }
-    }, 1200);
+      setStatus('success');
+      setMessage('সংযুক্ত হয়েছে! এখন এই ট্যাবটি বন্ধ করে MR Shop ডেস্কটপ অ্যাপে ফিরে যান।');
+      setTimeout(() => {
+        try {
+          window.close();
+        } catch {
+          // Ignore if browser blocks self-close
+        }
+      }, 1200);
+    } catch (err) {
+      // If fetch() to localhost was blocked by a browser privacy extension, use direct form POST fallback
+      if (callbackBase && err instanceof TypeError) {
+        submitFormFallback(tokens);
+        return;
+      }
+      throw err;
+    }
   }
 
   useEffect(() => {
@@ -55,7 +105,7 @@ export function DesktopAuthBridge({ authState }: Props) {
     return () => {
       active = false;
     };
-  }, [authState]);
+  }, [authState, callbackBase]);
 
   async function handlePopupSignIn() {
     setStatus('working');
@@ -78,15 +128,21 @@ export function DesktopAuthBridge({ authState }: Props) {
     setStatus('working');
     setMessage('');
     try {
+      sessionStorage.setItem(
+        BRIDGE_SESSION_KEY,
+        JSON.stringify({ state: authState, port: desktopPort ?? '' })
+      );
       await startGoogleRedirectForDesktopBridge();
     } catch (err) {
+      sessionStorage.removeItem(BRIDGE_SESSION_KEY);
       setStatus('error');
       setMessage(err instanceof Error ? err.message : 'Redirect Sign-In failed');
     }
   }
 
   async function handleCancel() {
-    await fetch('/__desktop_auth_cancel', {
+    sessionStorage.removeItem(BRIDGE_SESSION_KEY);
+    await fetch(`${callbackBase}/__desktop_auth_cancel`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ state: authState }),

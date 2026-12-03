@@ -168,7 +168,7 @@ export async function updateSyncMetaWeb(
   lastSyncStatus: string
 ): Promise<void> {
   const ref = doc(firestoreDb, 'users', uid, 'sync_meta', 'primary');
-  const appVersion = window.mrShopDesktop?.isDesktop ? '1.3.1-desktop' : '1.3.1-web';
+  const appVersion = window.mrShopDesktop?.isDesktop ? '1.3.2-desktop' : '1.3.2-web';
   const snap = await getDoc(ref);
   if (snap.exists()) {
     await updateDoc(ref, {

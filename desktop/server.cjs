@@ -19,6 +19,28 @@ const MIME_TYPES = {
   '.ttf': 'font/ttf',
 };
 
+const ALLOWED_BRIDGE_ORIGINS = new Set([
+  'https://mr-shop-sigma.vercel.app',
+  'https://gen-lang-client-0156260113.web.app',
+  'https://gen-lang-client-0156260113.firebaseapp.com',
+]);
+
+function isAllowedOrigin(origin, selfOrigin) {
+  if (!origin) return false;
+  return origin === selfOrigin || ALLOWED_BRIDGE_ORIGINS.has(origin);
+}
+
+function applyCorsHeaders(req, res, selfOrigin) {
+  const origin = req.headers.origin;
+  if (isAllowedOrigin(origin, selfOrigin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+  }
+  res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  res.setHeader('Access-Control-Allow-Private-Network', 'true');
+}
+
 function listenOnPort(server, port, host) {
   return new Promise((resolve, reject) => {
     const onError = (err) => {
@@ -35,7 +57,7 @@ function listenOnPort(server, port, host) {
   });
 }
 
-function readJsonBody(req, maxBytes = 65536) {
+function readRawBody(req, maxBytes = 65536) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let total = 0;
@@ -50,18 +72,26 @@ function readJsonBody(req, maxBytes = 65536) {
       }
       chunks.push(chunk);
     });
-    req.on('end', () => {
-      try {
-        const text = Buffer.concat(chunks).toString('utf8');
-        resolve(text ? JSON.parse(text) : {});
-      } catch {
-        const err = new Error('Invalid JSON');
-        err.statusCode = 400;
-        reject(err);
-      }
-    });
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
     req.on('error', reject);
   });
+}
+
+async function readJsonBody(req, maxBytes = 65536) {
+  const text = await readRawBody(req, maxBytes);
+  try {
+    return text ? JSON.parse(text) : {};
+  } catch {
+    const err = new Error('Invalid JSON');
+    err.statusCode = 400;
+    throw err;
+  }
+}
+
+async function readFormBody(req, maxBytes = 65536) {
+  const text = await readRawBody(req, maxBytes);
+  const params = new URLSearchParams(text);
+  return Object.fromEntries(params.entries());
 }
 
 /**
@@ -72,13 +102,25 @@ function readJsonBody(req, maxBytes = 65536) {
 async function startOfflineServer(rootDir, preferredPort = 45820, options = {}) {
   const resolvedRoot = path.resolve(rootDir);
   const { onDesktopAuthCallback, onDesktopAuthCancel } = options;
+  let selfOrigin = '';
 
   const server = http.createServer(async (req, res) => {
     try {
       const reqUrl = new URL(req.url || '/', 'http://localhost');
 
+      if (
+        req.method === 'OPTIONS' &&
+        (reqUrl.pathname === '/__desktop_auth_callback' || reqUrl.pathname === '/__desktop_auth_cancel')
+      ) {
+        applyCorsHeaders(req, res, selfOrigin);
+        res.writeHead(204);
+        res.end();
+        return;
+      }
+
       // Loopback Google Sign-In completion endpoint used by DesktopAuthBridge in system browser
       if (req.method === 'POST' && reqUrl.pathname === '/__desktop_auth_callback') {
+        applyCorsHeaders(req, res, selfOrigin);
         if (typeof onDesktopAuthCallback !== 'function') {
           res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
           res.end(JSON.stringify({ ok: false, error: 'Auth bridge unavailable' }));
@@ -91,7 +133,26 @@ async function startOfflineServer(rootDir, preferredPort = 45820, options = {}) 
         return;
       }
 
+      // Form-POST fallback in case strict browser privacy extensions block https->localhost fetch()
+      if (req.method === 'POST' && reqUrl.pathname === '/__desktop_auth_form') {
+        if (typeof onDesktopAuthCallback !== 'function') {
+          res.writeHead(404, { 'Content-Type': 'text/html; charset=utf-8' });
+          res.end('<html><body>Auth bridge unavailable</body></html>');
+          return;
+        }
+        const body = await readFormBody(req);
+        const result = await onDesktopAuthCallback(body);
+        res.writeHead(result?.ok ? 200 : 400, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(
+          result?.ok
+            ? '<!doctype html><html><meta charset="utf-8"><body style="font-family:sans-serif;text-align:center;padding:48px;background:#F6F7FA"><h2>সফলভাবে সংযুক্ত হয়েছে!</h2><p>এখন এই ট্যাবটি বন্ধ করে MR Shop ডেস্কটপ অ্যাপে ফিরে যান।</p><script>setTimeout(()=>window.close(),1000)</script></body></html>'
+            : '<!doctype html><html><meta charset="utf-8"><body style="font-family:sans-serif;text-align:center;padding:48px"><h2>Auth session expired</h2><p>Please try again from MR Shop Desktop.</p></body></html>'
+        );
+        return;
+      }
+
       if (req.method === 'POST' && reqUrl.pathname === '/__desktop_auth_cancel') {
+        applyCorsHeaders(req, res, selfOrigin);
         if (typeof onDesktopAuthCancel === 'function') {
           const body = await readJsonBody(req).catch(() => ({}));
           await onDesktopAuthCancel(body);
@@ -181,10 +242,11 @@ async function startOfflineServer(rootDir, preferredPort = 45820, options = {}) 
 
   const addr = server.address();
   const actualPort = typeof addr === 'object' && addr ? addr.port : preferredPort;
+  selfOrigin = `http://localhost:${actualPort}`;
   return {
     server,
     port: actualPort,
-    url: `http://localhost:${actualPort}`,
+    url: selfOrigin,
     close: () =>
       new Promise((resolve) => {
         server.close(() => resolve());

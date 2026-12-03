@@ -4,7 +4,24 @@ import { App } from './App';
 import { DesktopAuthBridge } from './components/DesktopAuthBridge';
 import './index.css';
 
-const desktopAuthState = new URLSearchParams(window.location.search).get('desktopAuthState');
+const params = new URLSearchParams(window.location.search);
+let desktopAuthState = params.get('desktopAuthState');
+let desktopPort = params.get('desktopPort');
+
+if (!desktopAuthState) {
+  try {
+    const saved = sessionStorage.getItem('mr_shop_desktop_bridge_ctx');
+    if (saved) {
+      const parsed = JSON.parse(saved) as { state?: string; port?: string };
+      if (parsed.state) {
+        desktopAuthState = parsed.state;
+        desktopPort = parsed.port ?? null;
+      }
+    }
+  } catch {
+    // Ignore malformed sessionStorage
+  }
+}
 
 if ('serviceWorker' in navigator && !desktopAuthState) {
   window.addEventListener('load', () => {
@@ -14,6 +31,10 @@ if ('serviceWorker' in navigator && !desktopAuthState) {
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    {desktopAuthState ? <DesktopAuthBridge authState={desktopAuthState} /> : <App />}
+    {desktopAuthState ? (
+      <DesktopAuthBridge authState={desktopAuthState} desktopPort={desktopPort} />
+    ) : (
+      <App />
+    )}
   </StrictMode>
 );
