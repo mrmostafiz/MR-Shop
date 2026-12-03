@@ -22,3 +22,7 @@ debug.keystore
 web/node_modules/
 web/dist/
 web/tsconfig.tsbuildinfo
+desktop/node_modules/
+desktop/app-dist/
+desktop/release/
+
