@@ -14,8 +14,14 @@ import {
 import {
   extractScanCandidates,
   findProductByScan,
+  findProductByScanCandidates,
   normalizeBarcodeInput,
 } from '../src/utils/barcodeMatch.ts';
+import {
+  localizeInvoiceCustomerName,
+  localizePaymentMethod,
+} from '../src/i18n/strings.ts';
+import { mergeCloudDocsIntoState } from '../src/sync/cloudMerge.ts';
 
 function sampleState(nowMs) {
   return {
@@ -200,6 +206,10 @@ function sampleState(nowMs) {
       shopName: 'MR Shop Electronics',
       shopPhone: '01700000000',
       shopAddress: 'Dhaka',
+      shopLogoData: '',
+      facebookPageUrl: '',
+      invoiceLanguage: 'bn',
+      settingsUpdatedAt: 0,
       language: 'bn',
       appsScriptUrl: '',
       spreadsheetId: '',
@@ -306,4 +316,83 @@ test('barcodeMatch normalizes control chars and matches UPC-A/EAN-13/SKU/JSON QR
   assert.equal(findProductByScan(products, '{"barcode":"012345678905"}')?.uuid, 'p1');
   assert.equal(findProductByScan(products, '9998887776661', true), undefined);
   assert.equal(findProductByScan(products, '9998887776661', false)?.uuid, 'p2');
+});
+
+test('v1.6.0 barcode candidate matching ignores promo QR URL when matching stored spaced/hyphenated EAN-13', () => {
+  const products = [
+    {
+      ...sampleState(Date.now()).products[0],
+      uuid: 'vaseline-1',
+      name: 'Vaseline Healthy Bright 100ml',
+      barcode: '8 941102 461868',
+      sku: 'VAS-100',
+      status: 'ACTIVE',
+    },
+  ];
+  const matched = findProductByScanCandidates(
+    products,
+    ['https://unilever.com/promo', '8941102461868'],
+    true
+  );
+  assert.equal(matched?.uuid, 'vaseline-1');
+  assert.equal(findProductByScan(products, '894-1102-461868', true)?.uuid, 'vaseline-1');
+});
+
+test('v1.6.0 cloud merge applies newer SETTINGS (logo, Facebook URL, invoiceLanguage) and respects timestamps', () => {
+  const nowMs = Date.now();
+  const base = sampleState(nowMs);
+  base.settings.settingsUpdatedAt = 5000;
+
+  const staleDoc = {
+    id: 'shop_profile_settings',
+    data: {
+      entityType: 'SETTINGS',
+      entityUuid: 'shop_profile_settings',
+      operation: 'UPSERT',
+      sourceDevice: 'Android_phone',
+      payloadSummary: JSON.stringify({
+        shopName: 'Old Name',
+        shopLogoData: 'data:image/png;base64,OLD',
+        facebookPageUrl: 'https://fb.com/old',
+        invoiceLanguage: 'en',
+        updatedAt: 3000,
+      }),
+    },
+  };
+  const resStale = mergeCloudDocsIntoState(base, [staleDoc], 'uid1');
+  assert.equal(resStale.appliedCount, 0);
+  assert.equal(resStale.merged.settings.shopName, 'MR Shop Electronics');
+
+  const newerDoc = {
+    id: 'shop_profile_settings',
+    data: {
+      entityType: 'SETTINGS',
+      entityUuid: 'shop_profile_settings',
+      operation: 'UPSERT',
+      sourceDevice: 'Android_phone',
+      payloadSummary: JSON.stringify({
+        shopName: 'MR Shop Official',
+        shopLogoData: 'data:image/png;base64,NEWLOGO',
+        facebookPageUrl: 'https://facebook.com/mrshopofficial',
+        invoiceLanguage: 'en',
+        updatedAt: 9000,
+      }),
+    },
+  };
+  const resNew = mergeCloudDocsIntoState(base, [newerDoc], 'uid1');
+  assert.equal(resNew.appliedCount, 1);
+  assert.equal(resNew.merged.settings.shopName, 'MR Shop Official');
+  assert.equal(resNew.merged.settings.shopLogoData, 'data:image/png;base64,NEWLOGO');
+  assert.equal(resNew.merged.settings.facebookPageUrl, 'https://facebook.com/mrshopofficial');
+  assert.equal(resNew.merged.settings.invoiceLanguage, 'en');
+});
+
+test('v1.6.0 invoice localization renders full Bangla or English customer & payment labels', () => {
+  assert.equal(localizeInvoiceCustomerName('সাধারণ ক্রেতা (Walk-in)', 'bn'), 'সাধারণ ক্রেতা');
+  assert.equal(localizeInvoiceCustomerName('সাধারণ ক্রেতা (Walk-in)', 'en'), 'Walk-in Customer');
+  assert.equal(localizeInvoiceCustomerName('Karim Electronics', 'en'), 'Karim Electronics');
+  assert.equal(localizePaymentMethod('CASH', '', 'bn'), 'নগদ');
+  assert.equal(localizePaymentMethod('CASH', '', 'en'), 'Cash');
+  assert.equal(localizePaymentMethod('BKASH', '', 'bn'), 'বিকাশ');
+  assert.equal(localizePaymentMethod('BKASH', '', 'en'), 'bKash');
 });

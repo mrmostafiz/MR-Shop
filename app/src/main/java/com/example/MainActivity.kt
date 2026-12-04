@@ -405,6 +405,7 @@ private fun MrShopRoot(
                                 canCreateSales = mainViewModel.hasPermission(AppPermission.CREATE_SALES),
                                 canViewProfit = mainViewModel.hasPermission(AppPermission.VIEW_PROFIT),
                                 onToggleLanguage = toggleLang,
+                                onSetInvoiceLanguage = { lang -> mainViewModel.setInvoiceLanguage(lang) },
                                 onSyncNow = { mainViewModel.triggerSyncNow() }
                             )
                         }

@@ -110,6 +110,28 @@ class PosViewModel(private val repository: ShopRepository) : ViewModel() {
         }
     }
 
+    fun setQuantity(productId: Long, quantity: Int, allowNegativeStock: Boolean = true) {
+        _uiState.update { state ->
+            var blocked = false
+            val updated = state.cart.map { item ->
+                if (item.product.id != productId) item
+                else {
+                    val safeMin = quantity.coerceAtLeast(1)
+                    if (!allowNegativeStock && safeMin > item.product.currentStock.coerceAtLeast(1)) {
+                        blocked = true
+                        item.copy(quantity = item.product.currentStock.coerceAtLeast(1))
+                    } else {
+                        item.copy(quantity = safeMin)
+                    }
+                }
+            }
+            state.copy(
+                cart = updated,
+                errorMessage = if (blocked) "NEGATIVE_STOCK_BLOCKED" else null
+            )
+        }
+    }
+
     fun removeItem(productId: Long) {
         _uiState.update { it.copy(cart = it.cart.filterNot { item -> item.product.id == productId }) }
     }

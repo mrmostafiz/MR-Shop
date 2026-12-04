@@ -233,6 +233,10 @@ export interface ShopSettings {
   shopName: string;
   shopPhone: string;
   shopAddress: string;
+  shopLogoData: string;
+  facebookPageUrl: string;
+  invoiceLanguage: LanguageCode;
+  settingsUpdatedAt: number;
   language: LanguageCode;
   appsScriptUrl: string;
   spreadsheetId: string;

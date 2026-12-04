@@ -311,18 +311,28 @@ class ShopRepository(
     suspend fun findProductByBarcode(barcode: String): ProductEntity? =
         db.productDao().findByBarcode(barcode.trim())
 
-    suspend fun findProductForPosScan(rawCode: String): ProductEntity? {
-        for (candidate in extractScanCodeCandidates(rawCode)) {
-            val found = db.productDao().findActiveByScanCode(candidate)
-            if (found != null) return found
+    suspend fun findProductForPosScan(rawCode: String): ProductEntity? =
+        findProductForPosScanCandidates(listOf(rawCode))
+
+    suspend fun findProductForPosScanCandidates(rawCodes: List<String>): ProductEntity? {
+        for (raw in rawCodes) {
+            for (candidate in extractScanCodeCandidates(raw)) {
+                val found = db.productDao().findActiveByScanCode(candidate)
+                if (found != null) return found
+            }
         }
         return null
     }
 
-    suspend fun findProductForProductScreenScan(rawCode: String): ProductEntity? {
-        for (candidate in extractScanCodeCandidates(rawCode)) {
-            val found = db.productDao().findAnyByScanCode(candidate)
-            if (found != null) return found
+    suspend fun findProductForProductScreenScan(rawCode: String): ProductEntity? =
+        findProductForProductScreenScanCandidates(listOf(rawCode))
+
+    suspend fun findProductForProductScreenScanCandidates(rawCodes: List<String>): ProductEntity? {
+        for (raw in rawCodes) {
+            for (candidate in extractScanCodeCandidates(raw)) {
+                val found = db.productDao().findAnyByScanCode(candidate)
+                if (found != null) return found
+            }
         }
         return null
     }
@@ -1210,7 +1220,7 @@ class ShopRepository(
             var lastError: String? = null
 
             if (firebaseSignedIn && settings.firebaseLastSyncTime == 0L) {
-                val backfill = firebaseSync.backfillLocalRecordsIfNeeded(db)
+                val backfill = firebaseSync.backfillLocalRecordsIfNeeded(db, prefs)
                 if (backfill.isSuccess) {
                     val count = backfill.getOrDefault(0)
                     totalSynced += count
@@ -1286,7 +1296,7 @@ class ShopRepository(
 
             var pulled = 0
             if (pullRemote && firebaseSignedIn && lastError == null) {
-                val pullRes = firebaseSync.pullAndMergeShopRecords(db, settings.firebaseLastSyncTime)
+                val pullRes = firebaseSync.pullAndMergeShopRecords(db, settings.firebaseLastSyncTime, prefs)
                 if (pullRes.isSuccess) {
                     pulled = pullRes.getOrDefault(0)
                 } else {
@@ -1769,6 +1779,54 @@ class ShopRepository(
             SyncPayloadMapper.tallyPersonToJson(updated),
             actorUuid
         )
+    }
+
+    suspend fun saveShopProfileAndEnqueueSync(
+        actor: UserEntity?,
+        shopName: String,
+        ownerName: String,
+        shopAddress: String,
+        shopPhone: String,
+        shopEmail: String,
+        shopLogoUri: String,
+        facebookPageUrl: String,
+        invoiceFooter: String
+    ) {
+        val updated = prefs.updateShopProfile(
+            shopName = shopName.trim(),
+            ownerName = ownerName.trim(),
+            shopAddress = shopAddress.trim(),
+            shopPhone = shopPhone.trim(),
+            shopEmail = shopEmail.trim(),
+            shopLogoUri = shopLogoUri.trim(),
+            invoiceFooter = invoiceFooter.trim(),
+            facebookPageUrl = facebookPageUrl.trim()
+        )
+        enqueueSync(
+            "SETTINGS",
+            "shop_profile_settings",
+            "UPSERT",
+            SyncPayloadMapper.shopSettingsToJson(updated),
+            actor?.uuid ?: "system"
+        )
+        syncManager.scheduleImmediateSync()
+    }
+
+    suspend fun setInvoiceLanguageAndSync(
+        language: com.example.utils.AppLanguage,
+        actor: UserEntity? = null
+    ) {
+        prefs.setInvoiceLanguage(language)
+        val snap = prefs.getSnapshot()
+        val now = System.currentTimeMillis()
+        enqueueSync(
+            "SETTINGS",
+            "shop_profile_settings",
+            "UPSERT",
+            SyncPayloadMapper.shopSettingsToJson(snap.copy(invoiceLanguage = language), now),
+            actor?.uuid ?: "system"
+        )
+        syncManager.scheduleImmediateSync()
     }
 
     suspend fun createAlertIfAbsent(

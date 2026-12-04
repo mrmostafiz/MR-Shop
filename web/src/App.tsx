@@ -193,7 +193,12 @@ export function App() {
             />
           )}
           {activeTab === 'pos' && (
-            <PosPage state={store.state} t={t} onCompleteSale={store.completeSale} />
+            <PosPage
+              state={store.state}
+              t={t}
+              onSetInvoiceLanguage={store.setInvoiceLanguage}
+              onCompleteSale={store.completeSale}
+            />
           )}
           {activeTab === 'products' && (
             <ProductsPage
@@ -255,6 +260,7 @@ export function App() {
               syncing={store.syncing}
               syncNotice={store.syncNotice}
               onUpdateSettings={store.updateSettings}
+              onSaveShopProfile={store.saveShopProfile}
               onUpdateThresholdSettings={store.updateInventoryThresholdSettings}
               onSyncAll={store.syncAllNow}
               onPullCloud={store.pullCloudOnly}

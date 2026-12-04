@@ -203,6 +203,24 @@ export interface WebStrings {
   aiModeFirebaseAi: string;
   aiConfigureLabel: string;
   aiShowAdvancedLabel: string;
+  shopLogoLabel: string;
+  chooseLogoLabel: string;
+  removeLogoLabel: string;
+  facebookPageUrlLabel: string;
+  facebookPageQrLabel: string;
+  invoiceLanguageLabel: string;
+  invoiceSubtotalLabel: string;
+  invoiceDiscountLabel: string;
+  invoiceGrandTotalLabel: string;
+  invoicePaidLabel: string;
+  invoiceDueLabel: string;
+  invoiceItemHeader: string;
+  invoiceQtyHeader: string;
+  invoicePriceHeader: string;
+  invoiceTotalHeader: string;
+  walkInCustomerLabel: string;
+  thankYouInvoiceMsg: string;
+  returnedLabel: string;
 }
 
 export const bnStrings: WebStrings = {
@@ -408,6 +426,24 @@ export const bnStrings: WebStrings = {
   aiModeFirebaseAi: 'Firebase AI',
   aiConfigureLabel: 'AI সেটআপ',
   aiShowAdvancedLabel: 'Firebase App Check অপশন',
+  shopLogoLabel: 'দোকানের লোগো',
+  chooseLogoLabel: 'লোগো আপলোড',
+  removeLogoLabel: 'লোগো মুছুন',
+  facebookPageUrlLabel: 'ফেসবুক পেজ লিংক / URL',
+  facebookPageQrLabel: 'ফেসবুক পেজ',
+  invoiceLanguageLabel: 'ইনভয়েসের ভাষা',
+  invoiceSubtotalLabel: 'সাবটোটাল',
+  invoiceDiscountLabel: 'ছাড়',
+  invoiceGrandTotalLabel: 'সর্বমোট',
+  invoicePaidLabel: 'পরিশোধ',
+  invoiceDueLabel: 'বাকি',
+  invoiceItemHeader: 'পণ্য',
+  invoiceQtyHeader: 'পরিমাণ',
+  invoicePriceHeader: 'দর',
+  invoiceTotalHeader: 'মোট',
+  walkInCustomerLabel: 'সাধারণ ক্রেতা',
+  thankYouInvoiceMsg: 'কেনাকাটার জন্য ধন্যবাদ!',
+  returnedLabel: 'ফেরত',
 };
 
 export const enStrings: WebStrings = {
@@ -613,6 +649,24 @@ export const enStrings: WebStrings = {
   aiModeFirebaseAi: 'Firebase AI',
   aiConfigureLabel: 'AI Setup',
   aiShowAdvancedLabel: 'Firebase App Check Options',
+  shopLogoLabel: 'Shop Logo',
+  chooseLogoLabel: 'Upload Logo',
+  removeLogoLabel: 'Remove Logo',
+  facebookPageUrlLabel: 'Facebook Page URL',
+  facebookPageQrLabel: 'Facebook Page',
+  invoiceLanguageLabel: 'Invoice Language',
+  invoiceSubtotalLabel: 'Subtotal',
+  invoiceDiscountLabel: 'Discount',
+  invoiceGrandTotalLabel: 'Grand Total',
+  invoicePaidLabel: 'Paid',
+  invoiceDueLabel: 'Due',
+  invoiceItemHeader: 'Item',
+  invoiceQtyHeader: 'Qty',
+  invoicePriceHeader: 'Price',
+  invoiceTotalHeader: 'Total',
+  walkInCustomerLabel: 'Walk-in Customer',
+  thankYouInvoiceMsg: 'Thank you for shopping with us!',
+  returnedLabel: 'Returned',
 };
 
 export function getStrings(lang: LanguageCode): WebStrings {
@@ -650,4 +704,73 @@ export function formatDateTime(ts: number, lang: LanguageCode): string {
     hour: '2-digit',
     minute: '2-digit',
   });
+}
+
+export function localizeInvoiceCustomerName(rawName: string, lang: LanguageCode): string {
+  const lower = (rawName ?? '').trim().toLowerCase();
+  const isWalkIn =
+    !lower ||
+    lower === 'walk-in' ||
+    lower === 'walk in' ||
+    lower === 'walk-in customer' ||
+    lower === 'general customer' ||
+    lower.includes('সাধারণ ক্রেতা') ||
+    lower.includes('general customer (');
+  if (isWalkIn) {
+    return lang === 'bn' ? 'সাধারণ ক্রেতা' : 'Walk-in Customer';
+  }
+  return rawName;
+}
+
+export function localizePaymentMethod(
+  method: string,
+  customMethod: string,
+  lang: LanguageCode
+): string {
+  const upper = (method ?? '').trim().toUpperCase();
+  if ((upper === 'CUSTOM' || upper === 'OTHER') && customMethod.trim()) {
+    return customMethod.trim();
+  }
+  if (lang === 'bn') {
+    switch (upper) {
+      case 'CASH':
+        return 'নগদ';
+      case 'BKASH':
+        return 'বিকাশ';
+      case 'NAGAD':
+        return 'নগদ মোবাইল';
+      case 'ROCKET':
+        return 'রকেট';
+      case 'BANK':
+      case 'BANK_TRANSFER':
+        return 'ব্যাংক';
+      case 'CARD':
+        return 'কার্ড';
+      case 'CUSTOM':
+      case 'OTHER':
+        return customMethod.trim() || 'অন্যান্য';
+      default:
+        return customMethod.trim() || method || 'নগদ';
+    }
+  }
+  switch (upper) {
+    case 'CASH':
+      return 'Cash';
+    case 'BKASH':
+      return 'bKash';
+    case 'NAGAD':
+      return 'Nagad';
+    case 'ROCKET':
+      return 'Rocket';
+    case 'BANK':
+    case 'BANK_TRANSFER':
+      return 'Bank';
+    case 'CARD':
+      return 'Card';
+    case 'CUSTOM':
+    case 'OTHER':
+      return customMethod.trim() || 'Custom';
+    default:
+      return customMethod.trim() || method || 'Cash';
+  }
 }

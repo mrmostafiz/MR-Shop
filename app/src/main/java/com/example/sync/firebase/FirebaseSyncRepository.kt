@@ -524,9 +524,13 @@ class FirebaseSyncRepository(
      * One-time fast backfill using a single collection listing + WriteBatch chunks
      * so existing local data reaches Firestore without N sequential roundtrips.
      */
-    suspend fun backfillLocalRecordsIfNeeded(db: MrShopDatabase): Result<Int> {
+    suspend fun backfillLocalRecordsIfNeeded(
+        db: MrShopDatabase,
+        prefsOverride: SecurePreferences? = null
+    ): Result<Int> {
         val uid = auth.currentUser?.uid ?: return Result.success(0)
         val sourceDevice = deviceSourceId()
+        val activePrefs = prefsOverride ?: prefs
         return try {
             val baseCol = firestore.collection("users").document(uid).collection("shop_records")
             val remoteSnap = baseCol.get(Source.SERVER).await()
@@ -534,6 +538,19 @@ class FirebaseSyncRepository(
             knownRemoteDocIds.addAll(remoteIds)
 
             val candidates = mutableListOf<Triple<String, String, String>>()
+            val snapSettings = activePrefs.getSnapshot()
+            if (snapSettings.shopProfileUpdatedAt > 0L ||
+                snapSettings.shopLogoUri.startsWith("data:image/") ||
+                snapSettings.facebookPageUrl.isNotBlank()
+            ) {
+                candidates.add(
+                    Triple(
+                        "SETTINGS",
+                        "shop_profile_settings",
+                        SyncPayloadMapper.shopSettingsToJson(snapSettings)
+                    )
+                )
+            }
             db.productDao().getAll().forEach { p ->
                 candidates.add(Triple("PRODUCTS", p.uuid, SyncPayloadMapper.productToJson(p)))
             }
@@ -647,7 +664,8 @@ class FirebaseSyncRepository(
      */
     suspend fun pullAndMergeShopRecords(
         db: MrShopDatabase,
-        sinceMs: Long = 0L
+        sinceMs: Long = 0L,
+        prefsOverride: SecurePreferences? = null
     ): Result<Int> {
         val uid = auth.currentUser?.uid ?: return Result.success(0)
         val path = "users/$uid/shop_records"
@@ -668,7 +686,7 @@ class FirebaseSyncRepository(
             val records = snap.documents.mapNotNull { d ->
                 d.toObject(ShopRecordCloud::class.java)
             }
-            val mergedCount = mergeCloudRecordsIntoDb(db, records, uid, deviceSourceId())
+            val mergedCount = mergeCloudRecordsIntoDb(db, records, uid, deviceSourceId(), prefsOverride)
             Result.success(mergedCount)
         } catch (e: CancellationException) {
             throw e
@@ -685,7 +703,8 @@ class FirebaseSyncRepository(
         db: MrShopDatabase,
         rawRecords: List<ShopRecordCloud>,
         uidFallback: String = auth.currentUser?.uid ?: "cloud",
-        selfDeviceId: String = ""
+        selfDeviceId: String = "",
+        prefsOverride: SecurePreferences? = null
     ): Int {
         if (rawRecords.isEmpty()) return 0
         val records = rawRecords
@@ -694,6 +713,7 @@ class FirebaseSyncRepository(
         if (records.isEmpty()) return 0
 
         var mergedCount = 0
+        var latestSettingsSync: Pair<JSONObject, Long>? = null
         val touchedTallyPersonUuids = mutableSetOf<String>()
         db.withTransaction {
             for (rec in records) {
@@ -710,6 +730,14 @@ class FirebaseSyncRepository(
                     .takeIf { it > 0L } ?: System.currentTimeMillis()
 
                 when (rec.entityType) {
+                    "SETTINGS" -> {
+                        if (op != "DELETE") {
+                            val prevBest = latestSettingsSync?.second ?: 0L
+                            if (cloudUpdatedAt > prevBest) {
+                                latestSettingsSync = obj to cloudUpdatedAt
+                            }
+                        }
+                    }
                     "PRODUCTS" -> {
                         val existing = db.productDao().findByUuid(entityUuid)
                         if (op == "DELETE") {
@@ -1105,6 +1133,26 @@ class FirebaseSyncRepository(
             for (personUuid in touchedTallyPersonUuids) {
                 recalculateTallyPersonInDb(db, personUuid)
             }
+        }
+        latestSettingsSync?.let { (obj, updatedAt) ->
+            val targetPrefs = prefsOverride ?: prefs
+            val applied = targetPrefs.applySyncedShopProfile(
+                shopName = if (obj.has("shopName")) obj.optString("shopName") else null,
+                ownerName = if (obj.has("ownerName")) obj.optString("ownerName") else null,
+                shopAddress = if (obj.has("shopAddress")) obj.optString("shopAddress") else null,
+                shopPhone = if (obj.has("shopPhone")) obj.optString("shopPhone") else null,
+                shopEmail = if (obj.has("shopEmail")) obj.optString("shopEmail") else null,
+                shopLogoData = when {
+                    obj.has("shopLogoData") -> obj.optString("shopLogoData")
+                    obj.has("shopLogoUri") -> obj.optString("shopLogoUri")
+                    else -> null
+                },
+                facebookPageUrl = if (obj.has("facebookPageUrl")) obj.optString("facebookPageUrl") else null,
+                invoiceFooter = if (obj.has("invoiceFooter")) obj.optString("invoiceFooter") else null,
+                invoiceLanguageCode = if (obj.has("invoiceLanguage")) obj.optString("invoiceLanguage") else null,
+                updatedAt = updatedAt
+            )
+            if (applied) mergedCount++
         }
         return mergedCount
     }

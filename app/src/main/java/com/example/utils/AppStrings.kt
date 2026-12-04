@@ -395,6 +395,21 @@ interface AppStrings {
     val aiPromptLowStock: String
     val aiPromptProfitExpense: String
     val aiOfflineWarning: String
+
+    // Shop Logo, Facebook QR & Full Invoice Localization
+    val facebookPageUrlLabel: String
+    val shopLogoLabel: String
+    val removeLogoLabel: String
+    val invoiceLanguageLabel: String
+    val facebookPageQrLabel: String
+    val thankYouInvoiceMsg: String
+    val returnedLabel: String
+    val walkInCustomerLabel: String
+    val invoiceItemHeader: String
+    val invoiceQtyHeader: String
+    val invoicePriceHeader: String
+    val invoiceTotalHeader: String
+    val invoicePaidLabel: String
 }
 
 object BanglaStrings : AppStrings {
@@ -774,6 +789,20 @@ object BanglaStrings : AppStrings {
     override val aiPromptLowStock = "কোন পণ্যগুলোর স্টক কম বা শেষ হয়ে যাচ্ছে?"
     override val aiPromptProfitExpense = "গত ৭ দিন ও এই মাসের বিক্রি, খরচ ও নিট লাভ বিশ্লেষণ করো"
     override val aiOfflineWarning = "AI বিশ্লেষণের জন্য ইন্টারনেট সংযোগ প্রয়োজন। অফলাইনে সকল লেনদেন স্বাভাবিকভাবে চলবে।"
+
+    override val facebookPageUrlLabel = "ফেসবুক পেজ লিংক (ইনভয়েস QR কোডের জন্য)"
+    override val shopLogoLabel = "দোকানের লোগো"
+    override val removeLogoLabel = "লোগো সরান"
+    override val invoiceLanguageLabel = "ইনভয়েসের ভাষা"
+    override val facebookPageQrLabel = "ফেসবুক পেজ"
+    override val thankYouInvoiceMsg = "কেনাকাটার জন্য ধন্যবাদ!"
+    override val returnedLabel = "ফেরত"
+    override val walkInCustomerLabel = "সাধারণ ক্রেতা"
+    override val invoiceItemHeader = "পণ্য"
+    override val invoiceQtyHeader = "পরিমাণ"
+    override val invoicePriceHeader = "দর"
+    override val invoiceTotalHeader = "মোট"
+    override val invoicePaidLabel = "পরিশোধিত"
 }
 
 object EnglishStrings : AppStrings {
@@ -1153,6 +1182,20 @@ object EnglishStrings : AppStrings {
     override val aiPromptLowStock = "Which products are low or out of stock?"
     override val aiPromptProfitExpense = "Compare sales, expenses and net profit this month"
     override val aiOfflineWarning = "Internet connection is required for AI analysis. Offline shop operations continue normally."
+
+    override val facebookPageUrlLabel = "Facebook Page URL (for Invoice QR)"
+    override val shopLogoLabel = "Shop Logo"
+    override val removeLogoLabel = "Remove Logo"
+    override val invoiceLanguageLabel = "Invoice Language"
+    override val facebookPageQrLabel = "Facebook Page"
+    override val thankYouInvoiceMsg = "Thank you for shopping with us!"
+    override val returnedLabel = "Returned"
+    override val walkInCustomerLabel = "Walk-in Customer"
+    override val invoiceItemHeader = "Item"
+    override val invoiceQtyHeader = "Qty"
+    override val invoicePriceHeader = "Price"
+    override val invoiceTotalHeader = "Total"
+    override val invoicePaidLabel = "Paid"
 }
 
 fun stringsFor(language: AppLanguage): AppStrings =

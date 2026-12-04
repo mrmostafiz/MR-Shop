@@ -15,6 +15,7 @@ import type {
   Customer,
   EntityType,
   Expense,
+  LanguageCode,
   Payment,
   Product,
   Sale,
@@ -947,6 +948,67 @@ export function useShopStore() {
     }));
   }, []);
 
+  const buildSettingsSyncPayload = (s: ShopSettings, updatedAt: number) => ({
+    uuid: 'shop_profile_settings',
+    shopName: s.shopName,
+    ownerName: s.operatorName,
+    shopAddress: s.shopAddress,
+    shopPhone: s.shopPhone,
+    shopEmail: '',
+    shopLogoData: s.shopLogoData,
+    facebookPageUrl: s.facebookPageUrl,
+    invoiceFooter: '',
+    invoiceLanguage: s.invoiceLanguage,
+    updatedAt,
+  });
+
+  const saveShopProfile = useCallback(
+    (patch: {
+      shopName?: string;
+      shopPhone?: string;
+      shopAddress?: string;
+      shopLogoData?: string;
+      facebookPageUrl?: string;
+      invoiceLanguage?: LanguageCode;
+    }) => {
+      setState((prev) => {
+        const now = Date.now();
+        const nextSettings: ShopSettings = {
+          ...prev.settings,
+          shopName: patch.shopName !== undefined ? patch.shopName.trim() || 'MR Shop' : prev.settings.shopName,
+          shopPhone: patch.shopPhone !== undefined ? patch.shopPhone.trim() : prev.settings.shopPhone,
+          shopAddress: patch.shopAddress !== undefined ? patch.shopAddress.trim() : prev.settings.shopAddress,
+          shopLogoData: patch.shopLogoData !== undefined ? patch.shopLogoData : prev.settings.shopLogoData,
+          facebookPageUrl:
+            patch.facebookPageUrl !== undefined ? patch.facebookPageUrl.trim() : prev.settings.facebookPageUrl,
+          invoiceLanguage: patch.invoiceLanguage ?? prev.settings.invoiceLanguage,
+          settingsUpdatedAt: now,
+        };
+        const queue = enqueueEvent(
+          prev.syncQueue,
+          'SETTINGS',
+          'shop_profile_settings',
+          'UPSERT',
+          buildSettingsSyncPayload(nextSettings, now),
+          prev.settings.operatorName
+        );
+        return {
+          ...prev,
+          settings: nextSettings,
+          syncQueue: queue,
+        };
+      });
+    },
+    []
+  );
+
+  const setInvoiceLanguage = useCallback(
+    (invoiceLanguage: LanguageCode) => {
+      saveShopProfile({ invoiceLanguage });
+    },
+    [saveShopProfile]
+  );
+
   const updateInventoryThresholdSettings = useCallback(
     (params: {
       defaultThreshold: number;
@@ -1005,6 +1067,21 @@ export function useShopStore() {
       cashBook: incoming.cashBook ?? prev.cashBook,
       tallyPersons: incoming.tallyPersons ?? prev.tallyPersons,
       tallyEntries: incoming.tallyEntries ?? prev.tallyEntries,
+      settings: incoming.settings
+        ? {
+            ...prev.settings,
+            shopName: incoming.settings.shopName || prev.settings.shopName,
+            shopPhone: incoming.settings.shopPhone ?? prev.settings.shopPhone,
+            shopAddress: incoming.settings.shopAddress ?? prev.settings.shopAddress,
+            shopLogoData: incoming.settings.shopLogoData ?? prev.settings.shopLogoData,
+            facebookPageUrl: incoming.settings.facebookPageUrl ?? prev.settings.facebookPageUrl,
+            invoiceLanguage: incoming.settings.invoiceLanguage ?? prev.settings.invoiceLanguage,
+            settingsUpdatedAt: Math.max(
+              prev.settings.settingsUpdatedAt,
+              incoming.settings.settingsUpdatedAt ?? 0
+            ),
+          }
+        : prev.settings,
     }));
   }, []);
 
@@ -1218,6 +1295,8 @@ export function useShopStore() {
     addTallyEntry,
     deleteTallyEntry,
     updateSettings,
+    saveShopProfile,
+    setInvoiceLanguage,
     updateInventoryThresholdSettings,
     restoreState,
     syncAllNow,

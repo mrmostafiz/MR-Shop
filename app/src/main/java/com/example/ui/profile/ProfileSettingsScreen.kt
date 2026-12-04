@@ -75,6 +75,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -287,7 +288,19 @@ fun ProfileSettingsScreen(
                             .fillMaxWidth()
                             .padding(16.dp)
                     ) {
-                        if (settings.shopLogoUri.isNotBlank()) {
+                        val shopLogoBitmap = remember(settings.shopLogoUri) {
+                            ImageCompressionHelper.loadBitmapFromUriOrDataUrl(context, settings.shopLogoUri)?.asImageBitmap()
+                        }
+                        if (shopLogoBitmap != null) {
+                            Image(
+                                bitmap = shopLogoBitmap,
+                                contentDescription = settings.shopName,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(56.dp)
+                                    .clip(CircleShape)
+                            )
+                        } else if (settings.shopLogoUri.isNotBlank()) {
                             AsyncImage(
                                 model = settings.shopLogoUri,
                                 contentDescription = settings.shopName,
@@ -704,25 +717,37 @@ fun ProfileSettingsScreen(
         var phone by remember { mutableStateOf(settings.shopPhone) }
         var email by remember { mutableStateOf(settings.shopEmail) }
         var logoUri by remember { mutableStateOf(settings.shopLogoUri) }
+        var facebookPageUrl by remember { mutableStateOf(settings.facebookPageUrl) }
         var footer by remember { mutableStateOf(settings.invoiceFooter) }
         var allowNegStock by remember { mutableStateOf(settings.allowNegativeStock) }
 
         val logoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
             if (uri != null) {
                 scope.launch {
-                    ImageCompressionHelper.compressAndStoreImage(
+                    ImageCompressionHelper.compressUriToLogoDataUrl(
                         context = context,
-                        sourceUri = uri,
-                        subDir = "shop_media",
-                        maxDimensionPx = 512,
-                        jpegQuality = 80
-                    ).onSuccess { compressedUri ->
-                        logoUri = compressedUri
+                        sourceUri = uri
+                    ).onSuccess { dataUrl ->
+                        logoUri = dataUrl
                     }.onFailure {
-                        logoUri = uri.toString()
+                        ImageCompressionHelper.compressAndStoreImage(
+                            context = context,
+                            sourceUri = uri,
+                            subDir = "shop_media",
+                            maxDimensionPx = 512,
+                            jpegQuality = 80
+                        ).onSuccess { compressedUri ->
+                            logoUri = compressedUri
+                        }.onFailure {
+                            logoUri = uri.toString()
+                        }
                     }
                 }
             }
+        }
+
+        val dialogLogoBitmap = remember(logoUri) {
+            ImageCompressionHelper.loadBitmapFromUriOrDataUrl(context, logoUri)?.asImageBitmap()
         }
 
         AlertDialog(
@@ -731,16 +756,61 @@ fun ProfileSettingsScreen(
             text = {
                 Column(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.height(420.dp).verticalScroll(rememberScrollState())
+                    modifier = Modifier.height(450.dp).verticalScroll(rememberScrollState())
                 ) {
-                    OutlinedButton(onClick = { logoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) {
-                        Text(strings.pickImage)
+                    Text(strings.shopLogoLabel, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        if (dialogLogoBitmap != null) {
+                            Image(
+                                bitmap = dialogLogoBitmap,
+                                contentDescription = strings.shopLogoLabel,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .size(56.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                            )
+                        } else {
+                            Image(
+                                painter = painterResource(id = R.drawable.img_mr_shop_logo),
+                                contentDescription = strings.shopLogoLabel,
+                                modifier = Modifier
+                                    .size(56.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = { logoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                            modifier = Modifier.weight(1f).testTag("pick_shop_logo_button")
+                        ) {
+                            Text(strings.pickImage, maxLines = 1)
+                        }
+                        if (logoUri.isNotBlank()) {
+                            IconButton(
+                                onClick = { logoUri = "" },
+                                modifier = Modifier.testTag("remove_shop_logo_button")
+                            ) {
+                                Icon(Icons.Default.Delete, contentDescription = strings.removeLogoLabel, tint = ExpenseCoral)
+                            }
+                        }
                     }
                     OutlinedTextField(value = shopName, onValueChange = { shopName = it }, label = { Text(strings.shopName) }, singleLine = true)
                     OutlinedTextField(value = ownerName, onValueChange = { ownerName = it }, label = { Text(strings.ownerName) }, singleLine = true)
                     OutlinedTextField(value = address, onValueChange = { address = it }, label = { Text(strings.shopAddress) }, singleLine = true)
                     OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text(strings.phoneNumber) }, singleLine = true)
                     OutlinedTextField(value = email, onValueChange = { email = it }, label = { Text(strings.email) }, singleLine = true)
+                    OutlinedTextField(
+                        value = facebookPageUrl,
+                        onValueChange = { facebookPageUrl = it },
+                        label = { Text(strings.facebookPageUrlLabel) },
+                        placeholder = { Text("https://facebook.com/yourshop") },
+                        singleLine = true,
+                        modifier = Modifier.testTag("shop_facebook_url_input")
+                    )
                     OutlinedTextField(value = footer, onValueChange = { footer = it }, label = { Text(strings.invoiceFooter) })
                     if (UserRole.fromName(user.role) == UserRole.ADMINISTRATOR) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
@@ -753,7 +823,17 @@ fun ProfileSettingsScreen(
             confirmButton = {
                 Button(onClick = {
                     scope.launch {
-                        repository.prefs.updateShopProfile(shopName, ownerName, address, phone, email, logoUri, footer)
+                        repository.saveShopProfileAndEnqueueSync(
+                            actor = user,
+                            shopName = shopName,
+                            ownerName = ownerName,
+                            shopAddress = address,
+                            shopPhone = phone,
+                            shopEmail = email,
+                            shopLogoUri = logoUri,
+                            facebookPageUrl = facebookPageUrl,
+                            invoiceFooter = footer
+                        )
                         if (UserRole.fromName(user.role) == UserRole.ADMINISTRATOR) {
                             repository.prefs.setAllowNegativeStock(allowNegStock)
                         }

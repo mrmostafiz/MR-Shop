@@ -36,6 +36,9 @@ data class ShopSettingsState(
     val shopPhone: String = "+880 1700-000000",
     val shopEmail: String = "",
     val shopLogoUri: String = "",
+    val facebookPageUrl: String = "",
+    val invoiceLanguage: AppLanguage = AppLanguage.BANGLA,
+    val shopProfileUpdatedAt: Long = 0L,
     val invoiceFooter: String = "ধন্যবাদ! আবার আসবেন। / Thank you for shopping with us!",
     val allowNegativeStock: Boolean = false,
     val openingCashBalance: Double = 0.0,
@@ -88,6 +91,9 @@ class SecurePreferences(private val context: Context) {
         val SHOP_PHONE = stringPreferencesKey("shop_phone")
         val SHOP_EMAIL = stringPreferencesKey("shop_email")
         val SHOP_LOGO_URI = stringPreferencesKey("shop_logo_uri")
+        val FACEBOOK_PAGE_URL = stringPreferencesKey("facebook_page_url")
+        val INVOICE_LANGUAGE = stringPreferencesKey("invoice_language")
+        val SHOP_PROFILE_UPDATED_AT = longPreferencesKey("shop_profile_updated_at")
         val INVOICE_FOOTER = stringPreferencesKey("invoice_footer")
         val ALLOW_NEGATIVE_STOCK = booleanPreferencesKey("allow_negative_stock")
         val OPENING_CASH_BALANCE = doublePreferencesKey("opening_cash_balance")
@@ -147,6 +153,9 @@ class SecurePreferences(private val context: Context) {
             shopPhone = prefs[Keys.SHOP_PHONE] ?: "+880 1700-000000",
             shopEmail = prefs[Keys.SHOP_EMAIL] ?: "",
             shopLogoUri = prefs[Keys.SHOP_LOGO_URI] ?: "",
+            facebookPageUrl = prefs[Keys.FACEBOOK_PAGE_URL] ?: "",
+            invoiceLanguage = AppLanguage.fromCode(prefs[Keys.INVOICE_LANGUAGE] ?: prefs[Keys.LANGUAGE]),
+            shopProfileUpdatedAt = prefs[Keys.SHOP_PROFILE_UPDATED_AT] ?: 0L,
             invoiceFooter = prefs[Keys.INVOICE_FOOTER]
                 ?: "ধন্যবাদ! আবার আসবেন। / Thank you for shopping with us!",
             allowNegativeStock = prefs[Keys.ALLOW_NEGATIVE_STOCK] ?: false,
@@ -192,6 +201,10 @@ class SecurePreferences(private val context: Context) {
         context.dataStore.edit { it[Keys.LANGUAGE] = language.code }
     }
 
+    suspend fun setInvoiceLanguage(language: AppLanguage) {
+        context.dataStore.edit { it[Keys.INVOICE_LANGUAGE] = language.code }
+    }
+
     suspend fun setThemeMode(mode: ThemeMode) {
         context.dataStore.edit { it[Keys.THEME_MODE] = mode.name }
     }
@@ -215,8 +228,10 @@ class SecurePreferences(private val context: Context) {
         shopPhone: String,
         shopEmail: String,
         shopLogoUri: String,
-        invoiceFooter: String
-    ) {
+        invoiceFooter: String,
+        facebookPageUrl: String = ""
+    ): ShopSettingsState {
+        val now = System.currentTimeMillis()
         context.dataStore.edit {
             it[Keys.SHOP_NAME] = shopName
             it[Keys.OWNER_NAME] = ownerName
@@ -224,8 +239,45 @@ class SecurePreferences(private val context: Context) {
             it[Keys.SHOP_PHONE] = shopPhone
             it[Keys.SHOP_EMAIL] = shopEmail
             it[Keys.SHOP_LOGO_URI] = shopLogoUri
+            it[Keys.FACEBOOK_PAGE_URL] = facebookPageUrl
             it[Keys.INVOICE_FOOTER] = invoiceFooter
+            it[Keys.SHOP_PROFILE_UPDATED_AT] = now
         }
+        return getSnapshot()
+    }
+
+    suspend fun applySyncedShopProfile(
+        shopName: String?,
+        ownerName: String?,
+        shopAddress: String?,
+        shopPhone: String?,
+        shopEmail: String?,
+        shopLogoData: String?,
+        facebookPageUrl: String?,
+        invoiceFooter: String?,
+        invoiceLanguageCode: String?,
+        updatedAt: Long
+    ): Boolean {
+        var applied = false
+        context.dataStore.edit { prefs ->
+            val currentUpdated = prefs[Keys.SHOP_PROFILE_UPDATED_AT] ?: 0L
+            if (updatedAt > currentUpdated) {
+                if (!shopName.isNullOrBlank()) prefs[Keys.SHOP_NAME] = shopName
+                if (ownerName != null) prefs[Keys.OWNER_NAME] = ownerName
+                if (shopAddress != null) prefs[Keys.SHOP_ADDRESS] = shopAddress
+                if (shopPhone != null) prefs[Keys.SHOP_PHONE] = shopPhone
+                if (shopEmail != null) prefs[Keys.SHOP_EMAIL] = shopEmail
+                if (shopLogoData != null) prefs[Keys.SHOP_LOGO_URI] = shopLogoData
+                if (facebookPageUrl != null) prefs[Keys.FACEBOOK_PAGE_URL] = facebookPageUrl
+                if (invoiceFooter != null) prefs[Keys.INVOICE_FOOTER] = invoiceFooter
+                if (!invoiceLanguageCode.isNullOrBlank()) {
+                    prefs[Keys.INVOICE_LANGUAGE] = AppLanguage.fromCode(invoiceLanguageCode).code
+                }
+                prefs[Keys.SHOP_PROFILE_UPDATED_AT] = updatedAt
+                applied = true
+            }
+        }
+        return applied
     }
 
     suspend fun setAllowNegativeStock(allowed: Boolean) {

@@ -34,6 +34,22 @@ object PdfAndExportHelper {
         }.getOrDefault(Typeface.DEFAULT)
     }
 
+    fun localizeInvoiceCustomerName(rawName: String, language: AppLanguage): String {
+        val lower = rawName.trim().lowercase()
+        val isWalkIn = lower.isEmpty() ||
+            lower == "walk-in" ||
+            lower == "walk in" ||
+            lower == "walk-in customer" ||
+            lower == "general customer" ||
+            lower.contains("সাধারণ ক্রেতা") ||
+            lower.contains("general customer (")
+        return if (isWalkIn) {
+            if (language == AppLanguage.BANGLA) "সাধারণ ক্রেতা" else "Walk-in Customer"
+        } else {
+            rawName
+        }
+    }
+
     /**
      * Generates a professional customer-facing PDF invoice.
      * IMPORTANT: Purchase price and gross profit are strictly excluded.
@@ -46,7 +62,7 @@ object PdfAndExportHelper {
         language: AppLanguage
     ): File {
         val dir = File(context.filesDir, "invoices").apply { mkdirs() }
-        val file = File(dir, "${sale.invoiceNumber}.pdf")
+        val file = File(dir, "${sale.invoiceNumber}_${language.code}.pdf")
 
         val doc = PdfDocument()
         val pageWidth = 595 // A4 width in points
@@ -62,7 +78,7 @@ object PdfAndExportHelper {
         val navyPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#0D2B5C")
             typeface = Typeface.create(tf, Typeface.BOLD)
-            textSize = 20f
+            textSize = 18f
         }
         val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#111827")
@@ -82,7 +98,7 @@ object PdfAndExportHelper {
         val mutedPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#6B7280")
             typeface = tf
-            textSize = 10f
+            textSize = 9.5f
         }
         val linePaint = Paint().apply {
             color = Color.parseColor("#D1D5DB")
@@ -90,22 +106,96 @@ object PdfAndExportHelper {
         }
         val tableHeaderBg = Paint().apply { color = Color.parseColor("#EFF6FF") }
 
-        // Header banner
-        canvas.drawRect(0f, 0f, pageWidth.toFloat(), 96f, headerBg)
-        canvas.drawText(settings.shopName, 32f, 38f, navyPaint)
-        canvas.drawText(settings.shopAddress, 32f, 58f, bodyPaint)
-        canvas.drawText("${strings.phoneNumber}: ${settings.shopPhone}", 32f, 76f, bodyPaint)
+        val logoBitmap = rememberLogoBitmapOrNull(context, settings.shopLogoUri)
+        val qrBitmap = ImageCompressionHelper.generateQrBitmap(settings.facebookPageUrl, 240)
+
+        // Centered Shop Logo Watermark behind body
+        if (logoBitmap != null && !logoBitmap.isRecycled) {
+            val wmMax = 240f
+            val ratio = minOf(wmMax / logoBitmap.width.toFloat(), wmMax / logoBitmap.height.toFloat())
+            val wmW = logoBitmap.width * ratio
+            val wmH = logoBitmap.height * ratio
+            val cx = (pageWidth - wmW) / 2f
+            val cy = (pageHeight * 0.54f) - (wmH / 2f)
+            val wmPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                alpha = 22
+            }
+            canvas.drawBitmap(
+                logoBitmap,
+                null,
+                android.graphics.RectF(cx, cy, cx + wmW, cy + wmH),
+                wmPaint
+            )
+        }
+
+        // 3-Column Header: Left = Shop Logo, Center = Shop Info, Right = Facebook Page QR
+        val headerHeight = 108f
+        canvas.drawRect(0f, 0f, pageWidth.toFloat(), headerHeight, headerBg)
+
+        if (logoBitmap != null && !logoBitmap.isRecycled) {
+            val boxMax = 66f
+            val ratio = minOf(boxMax / logoBitmap.width.toFloat(), boxMax / logoBitmap.height.toFloat())
+            val drawW = logoBitmap.width * ratio
+            val drawH = logoBitmap.height * ratio
+            val leftX = 24f + (boxMax - drawW) / 2f
+            val topY = 18f + (boxMax - drawH) / 2f
+            val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            canvas.drawBitmap(
+                logoBitmap,
+                null,
+                android.graphics.RectF(leftX, topY, leftX + drawW, topY + drawH),
+                bmpPaint
+            )
+        }
+
+        val centerShopPaint = TextPaint(navyPaint).apply { textAlign = Paint.Align.CENTER }
+        val centerInfoPaint = TextPaint(bodyPaint).apply {
+            textAlign = Paint.Align.CENTER
+            color = Color.parseColor("#0D2B5C")
+            textSize = 10.5f
+        }
+        val centerX = pageWidth / 2f
+        canvas.drawText(settings.shopName, centerX, 36f, centerShopPaint)
+        canvas.drawText(settings.shopAddress, centerX, 56f, centerInfoPaint)
+        canvas.drawText("${strings.phoneNumber}: ${settings.shopPhone}", centerX, 74f, centerInfoPaint)
+
+        if (qrBitmap != null && !qrBitmap.isRecycled) {
+            val qrSize = 62f
+            val qrX = pageWidth - 24f - qrSize
+            val qrY = 12f
+            val cardPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+            canvas.drawRoundRect(
+                android.graphics.RectF(qrX - 3f, qrY - 3f, qrX + qrSize + 3f, qrY + qrSize + 3f),
+                6f,
+                6f,
+                cardPaint
+            )
+            canvas.drawBitmap(
+                qrBitmap,
+                null,
+                android.graphics.RectF(qrX, qrY, qrX + qrSize, qrY + qrSize),
+                Paint(Paint.FILTER_BITMAP_FLAG)
+            )
+            val qrCaptionPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#0D2B5C")
+                typeface = Typeface.create(tf, Typeface.BOLD)
+                textSize = 8.5f
+                textAlign = Paint.Align.CENTER
+            }
+            canvas.drawText(strings.facebookPageQrLabel, qrX + qrSize / 2f, qrY + qrSize + 13f, qrCaptionPaint)
+        }
 
         // Invoice metadata
-        var y = 124f
+        var y = 136f
         canvas.drawText(strings.invoiceTitle, 32f, y, titlePaint)
         val metaRight = "${strings.invoiceNo}: ${sale.invoiceNumber}"
-        canvas.drawText(metaRight, 340f, y, boldBodyPaint)
+        canvas.drawText(metaRight, 336f, y, boldBodyPaint)
         y += 20f
-        canvas.drawText("${strings.customerName}: ${sale.customerName}", 32f, y, bodyPaint)
+        val localizedCustomer = localizeInvoiceCustomerName(sale.customerName, language)
+        canvas.drawText("${strings.customerName}: $localizedCustomer", 32f, y, bodyPaint)
         canvas.drawText(
             "${strings.dateAndTime}: ${DateTimeUtils.formatDateTime(sale.saleDate, language)}",
-            340f,
+            336f,
             y,
             mutedPaint
         )
@@ -118,7 +208,7 @@ object PdfAndExportHelper {
         } else {
             PaymentMethodType.fromName(sale.paymentMethod).label(language)
         }
-        canvas.drawText("${strings.paymentMethod}: $methodLabel", 340f, y, bodyPaint)
+        canvas.drawText("${strings.paymentMethod}: $methodLabel", 336f, y, bodyPaint)
 
         y += 22f
         canvas.drawLine(32f, y, pageWidth - 32f, y, linePaint)
@@ -126,11 +216,11 @@ object PdfAndExportHelper {
 
         // Table Header
         canvas.drawRect(32f, y, pageWidth - 32f, y + 26f, tableHeaderBg)
-        canvas.drawText(strings.productName, 40f, y + 17f, boldBodyPaint)
-        canvas.drawText(strings.quantity, 285f, y + 17f, boldBodyPaint)
-        canvas.drawText(strings.unitPrice, 345f, y + 17f, boldBodyPaint)
-        canvas.drawText(strings.discount, 425f, y + 17f, boldBodyPaint)
-        canvas.drawText(strings.lineTotal, 495f, y + 17f, boldBodyPaint)
+        canvas.drawText(strings.invoiceItemHeader, 40f, y + 17f, boldBodyPaint)
+        canvas.drawText(strings.invoiceQtyHeader, 285f, y + 17f, boldBodyPaint)
+        canvas.drawText(strings.invoicePriceHeader, 345f, y + 17f, boldBodyPaint)
+        canvas.drawText(strings.discount, 420f, y + 17f, boldBodyPaint)
+        canvas.drawText(strings.invoiceTotalHeader, 495f, y + 17f, boldBodyPaint)
         y += 34f
 
         // Table Rows (No purchase price or profit!)
@@ -145,11 +235,15 @@ object PdfAndExportHelper {
             canvas.drawText(clipped, 40f, y, bodyPaint)
             canvas.drawText("${item.quantity}", 295f, y, bodyPaint)
             canvas.drawText(CurrencyFormatter.formatBdt(item.unitPrice), 345f, y, bodyPaint)
-            canvas.drawText(CurrencyFormatter.formatBdt(item.discount), 425f, y, bodyPaint)
+            canvas.drawText(CurrencyFormatter.formatBdt(item.discount), 420f, y, bodyPaint)
             canvas.drawText(CurrencyFormatter.formatBdt(item.lineTotal), 495f, y, boldBodyPaint)
             y += 18f
             if (item.warrantyPeriod.isNotBlank()) {
                 canvas.drawText("${strings.warrantyPeriod}: ${item.warrantyPeriod}", 48f, y - 3f, mutedPaint)
+                y += 12f
+            }
+            if (item.returnedQuantity > 0) {
+                canvas.drawText("${strings.returnedLabel}: ${item.returnedQuantity}", 48f, y - 3f, mutedPaint)
                 y += 12f
             }
             canvas.drawLine(32f, y - 4f, pageWidth - 32f, y - 4f, linePaint)
@@ -168,7 +262,7 @@ object PdfAndExportHelper {
         canvas.drawText("${strings.grandTotal}:", 360f, y + 4f, titlePaint)
         canvas.drawText(CurrencyFormatter.formatBdt(sale.grandTotal), 485f, y + 4f, titlePaint)
         y += 22f
-        canvas.drawText("${strings.paidAmount}:", 360f, y, boldBodyPaint)
+        canvas.drawText("${strings.invoicePaidLabel} ($methodLabel):", 360f, y, boldBodyPaint)
         canvas.drawText(CurrencyFormatter.formatBdt(sale.paidAmount), 485f, y, boldBodyPaint)
         y += 18f
         canvas.drawText("${strings.dueAmount}:", 360f, y, boldBodyPaint)
@@ -176,13 +270,25 @@ object PdfAndExportHelper {
 
         // Footer
         canvas.drawLine(32f, pageHeight - 64f, pageWidth - 32f, pageHeight - 64f, linePaint)
-        canvas.drawText(settings.invoiceFooter, 32f, pageHeight - 42f, mutedPaint)
+        val rawFooter = settings.invoiceFooter.trim()
+        val footerText = if (
+            rawFooter.isBlank() ||
+            rawFooter.contains("ধন্যবাদ! আবার আসবেন। / Thank you", ignoreCase = true)
+        ) {
+            strings.thankYouInvoiceMsg
+        } else {
+            rawFooter
+        }
+        canvas.drawText(footerText, 32f, pageHeight - 42f, mutedPaint)
 
         doc.finishPage(page)
         FileOutputStream(file).use { out -> doc.writeTo(out) }
         doc.close()
         return file
     }
+
+    private fun rememberLogoBitmapOrNull(context: Context, logoUri: String): android.graphics.Bitmap? =
+        ImageCompressionHelper.loadBitmapFromUriOrDataUrl(context, logoUri)
 
     fun generateReportPdf(
         context: Context,

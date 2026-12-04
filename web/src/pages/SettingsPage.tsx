@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { User } from 'firebase/auth';
-import { Cloud, DatabaseBackup, FileSpreadsheet, Lock, ShieldCheck, SlidersHorizontal, Sparkles, Store } from 'lucide-react';
+import { Cloud, DatabaseBackup, FileSpreadsheet, ImagePlus, Lock, ShieldCheck, SlidersHorizontal, Sparkles, Store, Trash2 } from 'lucide-react';
 import { signInWithGoogleWeb, signOutFirebaseWeb } from '../sync/firebase';
 import { clearWebAiConfig, getWebAiConfig, saveWebAiConfig } from '../ai/businessAi';
 import { pingAppsScript } from '../sync/appsScript';
@@ -11,7 +11,51 @@ import {
   parsePlainBackupJson,
 } from '../utils/backup';
 import { formatDateTime, type WebStrings } from '../i18n/strings';
-import type { ShopSettings, ShopState } from '../types';
+import type { LanguageCode, ShopSettings, ShopState } from '../types';
+
+const LOGO_MAX_CHARS = 22000;
+
+async function compressShopLogoFile(file: File): Promise<string> {
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Failed to load logo image'));
+      el.src = objectUrl;
+    });
+    const w = Math.max(1, img.naturalWidth || img.width);
+    const h = Math.max(1, img.naturalHeight || img.height);
+    const dims = [280, 220, 160];
+    let lastUrl = '';
+
+    for (const maxDim of dims) {
+      const ratio = Math.min(1, maxDim / Math.max(w, h));
+      const dw = Math.max(1, Math.round(w * ratio));
+      const dh = Math.max(1, Math.round(h * ratio));
+      const canvas = document.createElement('canvas');
+      canvas.width = dw;
+      canvas.height = dh;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) break;
+      ctx.clearRect(0, 0, dw, dh);
+      ctx.drawImage(img, 0, 0, dw, dh);
+      const pngUrl = canvas.toDataURL('image/png');
+      if (pngUrl.length <= LOGO_MAX_CHARS) return pngUrl;
+
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(0, 0, dw, dh);
+      ctx.drawImage(img, 0, 0, dw, dh);
+      for (const q of [0.8, 0.65, 0.48, 0.34]) {
+        lastUrl = canvas.toDataURL('image/jpeg', q);
+        if (lastUrl.length <= LOGO_MAX_CHARS) return lastUrl;
+      }
+    }
+    return lastUrl;
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
 
 interface Props {
   state: ShopState;
@@ -21,6 +65,14 @@ interface Props {
   syncing: boolean;
   syncNotice: string;
   onUpdateSettings: (patch: Partial<ShopSettings>) => void;
+  onSaveShopProfile: (patch: {
+    shopName?: string;
+    shopPhone?: string;
+    shopAddress?: string;
+    shopLogoData?: string;
+    facebookPageUrl?: string;
+    invoiceLanguage?: LanguageCode;
+  }) => void;
   onUpdateThresholdSettings: (params: {
     defaultThreshold: number;
     useGlobalThreshold: boolean;
@@ -41,6 +93,7 @@ export function SettingsPage({
   syncing,
   syncNotice,
   onUpdateSettings,
+  onSaveShopProfile,
   onUpdateThresholdSettings,
   onSyncAll,
   onPullCloud,
@@ -50,6 +103,9 @@ export function SettingsPage({
   const [shopName, setShopName] = useState(state.settings.shopName);
   const [shopPhone, setShopPhone] = useState(state.settings.shopPhone);
   const [shopAddress, setShopAddress] = useState(state.settings.shopAddress);
+  const [shopLogoData, setShopLogoData] = useState(state.settings.shopLogoData);
+  const [facebookPageUrl, setFacebookPageUrl] = useState(state.settings.facebookPageUrl);
+  const [profileSavedMsg, setProfileSavedMsg] = useState('');
   const [appsScriptUrl, setAppsScriptUrl] = useState(state.settings.appsScriptUrl);
   const [spreadsheetId, setSpreadsheetId] = useState(state.settings.spreadsheetId);
   const [pingMessage, setPingMessage] = useState('');
@@ -75,6 +131,8 @@ export function SettingsPage({
     setShopName(state.settings.shopName);
     setShopPhone(state.settings.shopPhone);
     setShopAddress(state.settings.shopAddress);
+    setShopLogoData(state.settings.shopLogoData);
+    setFacebookPageUrl(state.settings.facebookPageUrl);
     setAppsScriptUrl(state.settings.appsScriptUrl);
     setSpreadsheetId(state.settings.spreadsheetId);
     setMinThreshold(String(Math.max(1, state.settings.defaultMinStockThreshold || 5)));
@@ -84,6 +142,8 @@ export function SettingsPage({
     state.settings.shopName,
     state.settings.shopPhone,
     state.settings.shopAddress,
+    state.settings.shopLogoData,
+    state.settings.facebookPageUrl,
     state.settings.appsScriptUrl,
     state.settings.spreadsheetId,
     state.settings.defaultMinStockThreshold,
@@ -307,7 +367,63 @@ export function SettingsPage({
           <h2 className="text-sm font-extrabold text-[#0D2B5C]">{t.shopSettings}</h2>
         </div>
 
-        <div className="space-y-2.5">
+        <div className="space-y-3">
+          {/* Shop Logo Upload */}
+          <div className="flex flex-wrap items-center gap-3 rounded-xl border border-dashed border-gray-200 bg-gray-50/60 p-3">
+            <div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-gray-200 bg-white">
+              {shopLogoData ? (
+                <img
+                  src={shopLogoData}
+                  alt={t.shopLogoLabel}
+                  className="h-full w-full object-contain"
+                />
+              ) : (
+                <Store className="h-6 w-6 text-gray-300" />
+              )}
+            </div>
+            <div className="min-w-0 flex-1 space-y-1.5">
+              <p className="font-bold text-[#0D2B5C]">{t.shopLogoLabel}</p>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#DCE8FF] px-3 py-1.5 font-bold text-[#1565C0] hover:bg-[#1565C0] hover:text-white">
+                  <ImagePlus className="h-3.5 w-3.5" />
+                  <span>{t.chooseLogoLabel}</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={async (e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = '';
+                      if (!file) return;
+                      try {
+                        const dataUrl = await compressShopLogoFile(file);
+                        if (dataUrl) {
+                          setShopLogoData(dataUrl);
+                          setProfileSavedMsg('');
+                        }
+                      } catch {
+                        // ignore invalid image
+                      }
+                    }}
+                  />
+                </label>
+                {shopLogoData && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShopLogoData('');
+                      setProfileSavedMsg('');
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg bg-red-50 px-2.5 py-1.5 font-bold text-red-700 hover:bg-red-100"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>{t.removeLogoLabel}</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+
           <input
             placeholder={t.shopName}
             value={shopName}
@@ -326,18 +442,37 @@ export function SettingsPage({
             onChange={(e) => setShopAddress(e.target.value)}
             className="w-full rounded-xl border border-gray-300 px-3 py-2"
           />
-          <button
-            onClick={() =>
-              onUpdateSettings({
-                shopName: shopName.trim() || 'MR Shop',
-                shopPhone: shopPhone.trim(),
-                shopAddress: shopAddress.trim(),
-              })
-            }
-            className="rounded-xl bg-[#1565C0] px-4 py-2 font-bold text-white"
-          >
-            {t.save}
-          </button>
+          <input
+            placeholder={`${t.facebookPageUrlLabel} (https://facebook.com/...)`}
+            value={facebookPageUrl}
+            onChange={(e) => setFacebookPageUrl(e.target.value)}
+            className="w-full rounded-xl border border-gray-300 px-3 py-2"
+          />
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                onSaveShopProfile({
+                  shopName: shopName.trim() || 'MR Shop',
+                  shopPhone: shopPhone.trim(),
+                  shopAddress: shopAddress.trim(),
+                  shopLogoData,
+                  facebookPageUrl: facebookPageUrl.trim(),
+                });
+                setProfileSavedMsg(
+                  state.settings.language === 'bn'
+                    ? 'দোকানের তথ্য ও লোগো সংরক্ষিত হয়েছে।'
+                    : 'Shop info & logo saved.'
+                );
+              }}
+              className="rounded-xl bg-[#1565C0] px-4 py-2 font-bold text-white hover:bg-[#0D2B5C]"
+            >
+              {t.save}
+            </button>
+            {profileSavedMsg && (
+              <span className="text-[11px] font-semibold text-emerald-700">{profileSavedMsg}</span>
+            )}
+          </div>
         </div>
 
         <form onSubmit={handleSetPin} className="border-t border-gray-100 pt-3 space-y-2">

@@ -383,6 +383,22 @@ fun ProductsScreen(
                     }
                 }
             },
+            onBarcodesDetected = { codes ->
+                showScanner = false
+                scope.launch {
+                    val found = repository.findProductForProductScreenScanCandidates(codes)
+                    val preferredRaw = codes.firstOrNull { !it.startsWith("http", ignoreCase = true) } ?: codes.firstOrNull().orEmpty()
+                    val normalizedCode = repository.normalizeScannedBarcode(preferredRaw)
+                    if (found != null) {
+                        detailProduct = found
+                    } else if (canManageProducts) {
+                        editingProduct = ProductEntity(name = "", barcode = normalizedCode, minStockAlert = settings.defaultMinStockThreshold)
+                        showFormDialog = true
+                    } else {
+                        Toast.makeText(context, "${strings.barcode}: $normalizedCode — ${strings.noDataYet}", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            },
             onDismiss = { showScanner = false }
         )
     }
@@ -903,8 +919,12 @@ private fun ProductFormDialog(
     if (showInnerScanner) {
         BarcodeScannerDialog(
             onBarcodeScanned = { code ->
-                val clean = code.replace(Regex("[\\u0000-\\u001F\\u007F]"), "").trim()
-                barcode = clean
+                barcode = repository.normalizeScannedBarcode(code)
+                showInnerScanner = false
+            },
+            onBarcodesDetected = { codes ->
+                val preferred = codes.firstOrNull { !it.startsWith("http", ignoreCase = true) } ?: codes.firstOrNull().orEmpty()
+                barcode = repository.normalizeScannedBarcode(preferred)
                 showInnerScanner = false
             },
             onDismiss = { showInnerScanner = false }

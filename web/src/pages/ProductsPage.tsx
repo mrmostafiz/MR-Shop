@@ -4,7 +4,10 @@ import { BarcodeScannerModal } from '../components/BarcodeScannerModal';
 import { downloadCsv } from '../db/storage';
 import { formatBdt, type WebStrings } from '../i18n/strings';
 import type { Product, ShopState } from '../types';
-import { findProductByScan, normalizeBarcodeInput } from '../utils/barcodeMatch';
+import {
+  findProductByScanCandidates,
+  normalizeBarcodeInput,
+} from '../utils/barcodeMatch';
 import { isProductBelowThreshold } from '../utils/inventoryAlerts';
 
 interface Props {
@@ -94,14 +97,14 @@ export function ProductsPage({ state, t, onSaveProduct, onDeleteProduct }: Props
     setModalOpen(true);
   }
 
-  function handleBarcodeScanned(rawCode: string) {
-    const clean = normalizeBarcodeInput(rawCode);
+  function handleBarcodeCandidatesScanned(rawCodes: string[]) {
+    const clean = normalizeBarcodeInput(rawCodes[0] ?? '');
     if (scannerMode === 'field') {
-      setForm((prev) => ({ ...prev, barcode: clean }));
+      if (clean) setForm((prev) => ({ ...prev, barcode: clean }));
       setScannerMode(null);
       return;
     }
-    const existing = findProductByScan(state.products, rawCode, false);
+    const existing = findProductByScanCandidates(state.products, rawCodes, false);
     setScannerMode(null);
     if (existing) {
       openEdit(existing);
@@ -453,7 +456,8 @@ export function ProductsPage({ state, t, onSaveProduct, onDeleteProduct }: Props
           title={t.cameraScan}
           t={t}
           continuousDefault={false}
-          onDetected={(code) => handleBarcodeScanned(code)}
+          onDetected={(code) => handleBarcodeCandidatesScanned([code])}
+          onCandidatesDetected={(codes) => handleBarcodeCandidatesScanned(codes)}
           onClose={() => setScannerMode(null)}
         />
       )}

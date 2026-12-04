@@ -8,6 +8,10 @@ export function normalizeBarcodeInput(rawCode: string): string {
   return candidates.find((c) => !c.startsWith('{')) ?? sanitized;
 }
 
+function cleanMatchKey(value: string | undefined): string {
+  return (value ?? '').replace(/[\s-]+/g, '').trim().toLowerCase();
+}
+
 export function extractScanCandidates(rawCode: string): string[] {
   const sanitized = rawCode
     .replace(/[\u0000-\u0009\u000B\u000C\u000E-\u001C\u001E-\u001F\u007F]/g, '')
@@ -22,11 +26,13 @@ export function extractScanCandidates(rawCode: string): string[] {
     set.add(clean);
     const noSpaces = clean.replace(/\s+/g, '');
     if (noSpaces) set.add(noSpaces);
+    const noHyphensOrSpaces = clean.replace(/[\s-]+/g, '');
+    if (noHyphensOrSpaces) set.add(noHyphensOrSpaces);
     // UPC-A (12 digits) <-> EAN-13 leading-zero equivalence
-    if (/^\d{12}$/.test(noSpaces)) {
-      set.add(`0${noSpaces}`);
-    } else if (/^0\d{12}$/.test(noSpaces)) {
-      set.add(noSpaces.slice(1));
+    if (/^\d{12}$/.test(noHyphensOrSpaces)) {
+      set.add(`0${noHyphensOrSpaces}`);
+    } else if (/^0\d{12}$/.test(noHyphensOrSpaces)) {
+      set.add(noHyphensOrSpaces.slice(1));
     }
     // Extract trailing code from product QR URLs
     if (/^https?:\/\//i.test(clean)) {
@@ -71,16 +77,37 @@ export function findProductByScan(
   rawCode: string,
   activeOnly = true
 ): Product | undefined {
-  const candidates = extractScanCandidates(rawCode).map((c) => c.toLowerCase());
+  return findProductByScanCandidates(products, [rawCode], activeOnly);
+}
+
+export function findProductByScanCandidates(
+  products: Product[],
+  rawCodes: string[],
+  activeOnly = true
+): Product | undefined {
   const pool = activeOnly ? products.filter((p) => p.status === 'ACTIVE') : products;
-  for (const candidate of candidates) {
-    const match = pool.find(
-      (p) =>
-        (p.barcode && p.barcode.trim().toLowerCase() === candidate) ||
-        (p.sku && p.sku.trim().toLowerCase() === candidate) ||
-        (p.serialOrImei && p.serialOrImei.trim().toLowerCase() === candidate)
+  for (const rawCode of rawCodes) {
+    if (!rawCode || !rawCode.trim()) continue;
+    const rawCandidates = extractScanCandidates(rawCode);
+    const normalizedCandidates = Array.from(
+      new Set([
+        ...rawCandidates.map((c) => c.trim().toLowerCase()),
+        ...rawCandidates.map((c) => cleanMatchKey(c)).filter(Boolean),
+      ])
     );
-    if (match) return match;
+    for (const candidate of normalizedCandidates) {
+      const match = pool.find((p) => {
+        const b = p.barcode?.trim().toLowerCase() ?? '';
+        const s = p.sku?.trim().toLowerCase() ?? '';
+        const i = p.serialOrImei?.trim().toLowerCase() ?? '';
+        return (
+          (b && (b === candidate || cleanMatchKey(p.barcode) === candidate)) ||
+          (s && (s === candidate || cleanMatchKey(p.sku) === candidate)) ||
+          (i && (i === candidate || cleanMatchKey(p.serialOrImei) === candidate))
+        );
+      });
+      if (match) return match;
+    }
   }
   return undefined;
 }

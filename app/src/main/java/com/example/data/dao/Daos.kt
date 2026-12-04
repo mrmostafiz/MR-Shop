@@ -67,9 +67,9 @@ interface ProductDao {
         SELECT * FROM products
         WHERE status = 'ACTIVE'
           AND (
-            (barcode != '' AND LOWER(barcode) = LOWER(:code))
-            OR (sku != '' AND LOWER(sku) = LOWER(:code))
-            OR (serialOrImei != '' AND LOWER(serialOrImei) = LOWER(:code))
+            (barcode != '' AND (LOWER(TRIM(barcode)) = LOWER(:code) OR LOWER(REPLACE(REPLACE(TRIM(barcode), ' ', ''), '-', '')) = LOWER(REPLACE(REPLACE(TRIM(:code), ' ', ''), '-', ''))))
+            OR (sku != '' AND (LOWER(TRIM(sku)) = LOWER(:code) OR LOWER(REPLACE(REPLACE(TRIM(sku), ' ', ''), '-', '')) = LOWER(REPLACE(REPLACE(TRIM(:code), ' ', ''), '-', ''))))
+            OR (serialOrImei != '' AND (LOWER(TRIM(serialOrImei)) = LOWER(:code) OR LOWER(REPLACE(REPLACE(TRIM(serialOrImei), ' ', ''), '-', '')) = LOWER(REPLACE(REPLACE(TRIM(:code), ' ', ''), '-', ''))))
           )
         LIMIT 1
         """
@@ -79,9 +79,9 @@ interface ProductDao {
     @Query(
         """
         SELECT * FROM products
-        WHERE (barcode != '' AND LOWER(barcode) = LOWER(:code))
-           OR (sku != '' AND LOWER(sku) = LOWER(:code))
-           OR (serialOrImei != '' AND LOWER(serialOrImei) = LOWER(:code))
+        WHERE (barcode != '' AND (LOWER(TRIM(barcode)) = LOWER(:code) OR LOWER(REPLACE(REPLACE(TRIM(barcode), ' ', ''), '-', '')) = LOWER(REPLACE(REPLACE(TRIM(:code), ' ', ''), '-', ''))))
+           OR (sku != '' AND (LOWER(TRIM(sku)) = LOWER(:code) OR LOWER(REPLACE(REPLACE(TRIM(sku), ' ', ''), '-', '')) = LOWER(REPLACE(REPLACE(TRIM(:code), ' ', ''), '-', ''))))
+           OR (serialOrImei != '' AND (LOWER(TRIM(serialOrImei)) = LOWER(:code) OR LOWER(REPLACE(REPLACE(TRIM(serialOrImei), ' ', ''), '-', '')) = LOWER(REPLACE(REPLACE(TRIM(:code), ' ', ''), '-', ''))))
         ORDER BY CASE WHEN status = 'ACTIVE' THEN 0 ELSE 1 END
         LIMIT 1
         """

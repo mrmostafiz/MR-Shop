@@ -1,6 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { BrowserMultiFormatReader, type IScannerControls } from '@zxing/browser';
-import { BarcodeFormat, DecodeHintType } from '@zxing/library';
+import {
+  BarcodeFormat,
+  BinaryBitmap,
+  DecodeHintType,
+  GlobalHistogramBinarizer,
+  HybridBinarizer,
+  MultiFormatReader,
+  RGBLuminanceSource,
+} from '@zxing/library';
 import {
   AlertCircle,
   Camera,
@@ -15,6 +23,7 @@ import type { WebStrings } from '../i18n/strings';
 
 interface Props {
   onDetected: (code: string, keepOpen: boolean) => void;
+  onCandidatesDetected?: (codes: string[], keepOpen: boolean) => void;
   onClose: () => void;
   title: string;
   t: WebStrings;
@@ -24,10 +33,16 @@ interface Props {
   lastFeedback?: { ok: boolean; text: string } | null;
 }
 
+interface DetectedBarcodeItem {
+  rawValue?: string;
+  format?: string;
+  boundingBox?: { x: number; y: number; width: number; height: number };
+}
+
 declare global {
   interface Window {
     BarcodeDetector?: new (opts?: { formats?: string[] }) => {
-      detect: (source: HTMLVideoElement) => Promise<Array<{ rawValue?: string }>>;
+      detect: (source: HTMLVideoElement | HTMLCanvasElement) => Promise<DetectedBarcodeItem[]>;
     };
   }
 }
@@ -44,8 +59,129 @@ function cleanBarcodeValue(raw: string): string {
     .trim();
 }
 
+const RETAIL_1D_FORMATS = new Set([
+  'ean_13',
+  'ean_8',
+  'upc_a',
+  'upc_e',
+  'code_128',
+  'code_39',
+  'code_93',
+  'itf',
+  'codabar',
+]);
+
+function sortBarcodeDetectorResults(
+  results: DetectedBarcodeItem[],
+  frameWidth: number,
+  frameHeight: number
+): string[] {
+  const cx = frameWidth / 2;
+  const cy = frameHeight / 2;
+  const scored = results
+    .map((r) => {
+      const value = cleanBarcodeValue(r.rawValue ?? '');
+      if (!value) return null;
+      const isUrl = /^https?:\/\//i.test(value);
+      const is1D = r.format ? RETAIL_1D_FORMATS.has(r.format.toLowerCase()) : !isUrl;
+      const box = r.boundingBox;
+      const dx = box ? box.x + box.width / 2 - cx : 0;
+      const dy = box ? box.y + box.height / 2 - cy : 0;
+      const distSq = dx * dx + dy * dy;
+      const priority = (isUrl ? 4 : 0) + (is1D ? 0 : 1);
+      return { value, priority, distSq };
+    })
+    .filter((item): item is { value: string; priority: number; distSq: number } => item !== null)
+    .sort((a, b) => a.priority - b.priority || a.distSq - b.distSq);
+
+  return Array.from(new Set(scored.map((s) => s.value)));
+}
+
+function createZxingReader(): MultiFormatReader {
+  const hints = new Map<DecodeHintType, unknown>();
+  hints.set(DecodeHintType.TRY_HARDER, true);
+  hints.set(DecodeHintType.POSSIBLE_FORMATS, [
+    BarcodeFormat.EAN_13,
+    BarcodeFormat.EAN_8,
+    BarcodeFormat.UPC_A,
+    BarcodeFormat.UPC_E,
+    BarcodeFormat.CODE_128,
+    BarcodeFormat.CODE_39,
+    BarcodeFormat.CODE_93,
+    BarcodeFormat.ITF,
+    BarcodeFormat.CODABAR,
+    BarcodeFormat.QR_CODE,
+    BarcodeFormat.DATA_MATRIX,
+  ]);
+  const reader = new MultiFormatReader();
+  reader.setHints(hints);
+  return reader;
+}
+
+function decodeCenterCropWithZxing(
+  video: HTMLVideoElement,
+  canvas: HTMLCanvasElement,
+  reader: MultiFormatReader
+): string | null {
+  const vw = video.videoWidth;
+  const vh = video.videoHeight;
+  if (!vw || !vh) return null;
+
+  const cropW = Math.max(160, Math.floor(vw * 0.84));
+  const cropH = Math.max(120, Math.floor(vh * 0.58));
+  const sx = Math.max(0, Math.floor((vw - cropW) / 2));
+  const sy = Math.max(0, Math.floor((vh - cropH) / 2));
+  const targetW = Math.min(cropW, 960);
+  const targetH = Math.max(100, Math.round((cropH / cropW) * targetW));
+
+  canvas.width = targetW;
+  canvas.height = targetH;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return null;
+  ctx.drawImage(video, sx, sy, cropW, cropH, 0, 0, targetW, targetH);
+
+  const imgData = ctx.getImageData(0, 0, targetW, targetH);
+  const pixels = imgData.data;
+  const luminances = new Int32Array(targetW * targetH);
+  for (let i = 0, p = 0; i < luminances.length; i++, p += 4) {
+    luminances[i] = (pixels[p] << 16) | (pixels[p + 1] << 8) | pixels[p + 2];
+  }
+
+  try {
+    const source = new RGBLuminanceSource(luminances, targetW, targetH);
+    try {
+      const res = reader.decodeWithState(new BinaryBitmap(new HybridBinarizer(source)));
+      const text = cleanBarcodeValue(res.getText());
+      if (text) return text;
+    } catch {
+      // Fallback to GlobalHistogramBinarizer for low-contrast / curved labels
+    }
+    try {
+      const res = reader.decodeWithState(new BinaryBitmap(new GlobalHistogramBinarizer(source)));
+      const text = cleanBarcodeValue(res.getText());
+      if (text) return text;
+    } catch {
+      // ignore if rotated needed
+    }
+    if (source.isRotateSupported()) {
+      try {
+        const rotated = source.rotateCounterClockwise();
+        const res = reader.decodeWithState(new BinaryBitmap(new HybridBinarizer(rotated)));
+        const text = cleanBarcodeValue(res.getText());
+        if (text) return text;
+      } catch {
+        // ignore miss
+      }
+    }
+  } finally {
+    reader.reset();
+  }
+  return null;
+}
+
 export function BarcodeScannerModal({
   onDetected,
+  onCandidatesDetected,
   onClose,
   title,
   t,
@@ -58,6 +194,8 @@ export function BarcodeScannerModal({
   const videoTrackRef = useRef<MediaStreamTrack | null>(null);
   const onDetectedRef = useRef(onDetected);
   onDetectedRef.current = onDetected;
+  const onCandidatesRef = useRef(onCandidatesDetected);
+  onCandidatesRef.current = onCandidatesDetected;
 
   const [continuousMode, setContinuousMode] = useState(continuousDefault);
   const continuousModeRef = useRef(continuousMode);
@@ -73,38 +211,61 @@ export function BarcodeScannerModal({
   const [zoomRange, setZoomRange] = useState<{ min: number; max: number } | null>(null);
   const [zoomedIn, setZoomedIn] = useState(false);
 
-  const lastDetectionRef = useRef<{ code: string; at: number }>({ code: '', at: 0 });
+  const recentDetectionsRef = useRef<Map<string, number>>(new Map());
 
   useEffect(() => {
     let stream: MediaStream | null = null;
     let rafId = 0;
+    let fallbackTimerId = 0;
     let zxingControls: IScannerControls | null = null;
     let active = true;
+    const cropCanvas = document.createElement('canvas');
+    const zxingReader = createZxingReader();
+    let lastZxingCropAt = 0;
 
-    function handleRawDetection(raw: string) {
-      const code = cleanBarcodeValue(raw);
-      if (!code || !active) return;
+    function dispatchCandidates(rawList: string[]) {
+      const cleaned = Array.from(
+        new Set(rawList.map(cleanBarcodeValue).filter((c) => c.length > 0))
+      );
+      if (cleaned.length === 0 || !active) return;
 
       const now = Date.now();
-      const prev = lastDetectionRef.current;
       if (continuousModeRef.current) {
-        if (prev.code === code && now - prev.at < 1400) {
-          return;
+        const fresh = cleaned.filter((code) => {
+          const prevAt = recentDetectionsRef.current.get(code) ?? 0;
+          return now - prevAt >= 1400;
+        });
+        if (fresh.length === 0) return;
+
+        for (const c of fresh) {
+          recentDetectionsRef.current.set(c, now);
         }
-        lastDetectionRef.current = { code, at: now };
+        if (recentDetectionsRef.current.size > 40) {
+          for (const [k, ts] of recentDetectionsRef.current.entries()) {
+            if (now - ts > 5000) recentDetectionsRef.current.delete(k);
+          }
+        }
         setScanFlash(true);
         window.setTimeout(() => setScanFlash(false), 380);
         if (typeof navigator !== 'undefined' && navigator.vibrate) {
           navigator.vibrate(45);
         }
-        onDetectedRef.current(code, true);
+        if (onCandidatesRef.current) {
+          onCandidatesRef.current(fresh, true);
+        } else {
+          onDetectedRef.current(fresh[0], true);
+        }
       } else {
         active = false;
         setScanFlash(true);
         if (typeof navigator !== 'undefined' && navigator.vibrate) {
           navigator.vibrate(45);
         }
-        onDetectedRef.current(code, false);
+        if (onCandidatesRef.current) {
+          onCandidatesRef.current(cleaned, false);
+        } else {
+          onDetectedRef.current(cleaned[0], false);
+        }
       }
     }
 
@@ -114,6 +275,7 @@ export function BarcodeScannerModal({
       setTorchOn(false);
       setZoomRange(null);
       setZoomedIn(false);
+      recentDetectionsRef.current.clear();
 
       try {
         if (!navigator.mediaDevices?.getUserMedia) {
@@ -121,19 +283,27 @@ export function BarcodeScannerModal({
           return;
         }
 
-        const hdVideo: MediaTrackConstraints = selectedDeviceId
+        const fullHdVideo: MediaTrackConstraints = selectedDeviceId
           ? {
               deviceId: { exact: selectedDeviceId },
-              width: { ideal: 1280 },
-              height: { ideal: 720 },
+              width: { ideal: 1920 },
+              height: { ideal: 1080 },
             }
           : {
               facingMode: { ideal: 'environment' },
-              width: { ideal: 1280 },
-              height: { ideal: 720 },
+              width: { ideal: 1920 },
+              height: { ideal: 1080 },
             };
 
-        stream = await navigator.mediaDevices.getUserMedia({ video: hdVideo });
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({ video: fullHdVideo });
+        } catch {
+          const hdFallback: MediaTrackConstraints = selectedDeviceId
+            ? { deviceId: { exact: selectedDeviceId }, width: { ideal: 1280 }, height: { ideal: 720 } }
+            : { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } };
+          stream = await navigator.mediaDevices.getUserMedia({ video: hdFallback });
+        }
+
         if (!active || !videoRef.current) {
           stream.getTracks().forEach((tr) => tr.stop());
           return;
@@ -176,29 +346,40 @@ export function BarcodeScannerModal({
         if (window.BarcodeDetector) {
           const detector = new window.BarcodeDetector({
             formats: [
-              'qr_code',
               'ean_13',
               'ean_8',
+              'upc_a',
+              'upc_e',
               'code_128',
               'code_39',
               'code_93',
               'itf',
               'codabar',
+              'qr_code',
               'data_matrix',
-              'upc_a',
-              'upc_e',
             ],
           });
 
           const scanFrame = async () => {
             if (!active || !videoRef.current) return;
             try {
-              if (videoRef.current.readyState >= 2) {
-                const results = await detector.detect(videoRef.current);
-                const first = results.find((r) => r.rawValue && r.rawValue.trim().length > 0);
-                if (first?.rawValue) {
-                  handleRawDetection(first.rawValue);
+              const v = videoRef.current;
+              if (v.readyState >= 2 && v.videoWidth > 0) {
+                const results = await detector.detect(v);
+                const ordered = sortBarcodeDetectorResults(results, v.videoWidth, v.videoHeight);
+                if (ordered.length > 0) {
+                  dispatchCandidates(ordered);
                   if (!active) return;
+                } else {
+                  const now = Date.now();
+                  if (now - lastZxingCropAt >= 240) {
+                    lastZxingCropAt = now;
+                    const zxingHit = decodeCenterCropWithZxing(v, cropCanvas, zxingReader);
+                    if (zxingHit) {
+                      dispatchCandidates([zxingHit]);
+                      if (!active) return;
+                    }
+                  }
                 }
               }
             } catch {
@@ -211,17 +392,17 @@ export function BarcodeScannerModal({
           const hints = new Map<DecodeHintType, unknown>();
           hints.set(DecodeHintType.TRY_HARDER, true);
           hints.set(DecodeHintType.POSSIBLE_FORMATS, [
-            BarcodeFormat.QR_CODE,
             BarcodeFormat.EAN_13,
             BarcodeFormat.EAN_8,
+            BarcodeFormat.UPC_A,
+            BarcodeFormat.UPC_E,
             BarcodeFormat.CODE_128,
             BarcodeFormat.CODE_39,
             BarcodeFormat.CODE_93,
             BarcodeFormat.ITF,
             BarcodeFormat.CODABAR,
+            BarcodeFormat.QR_CODE,
             BarcodeFormat.DATA_MATRIX,
-            BarcodeFormat.UPC_A,
-            BarcodeFormat.UPC_E,
           ]);
           const reader = new BrowserMultiFormatReader(hints, {
             delayBetweenScanAttempts: 120,
@@ -230,10 +411,17 @@ export function BarcodeScannerModal({
             if (result && active) {
               const text = result.getText();
               if (text && text.trim().length > 0) {
-                handleRawDetection(text);
+                dispatchCandidates([text]);
               }
             }
           });
+          fallbackTimerId = window.setInterval(() => {
+            if (!active || !videoRef.current || videoRef.current.readyState < 2) return;
+            const zxingHit = decodeCenterCropWithZxing(videoRef.current, cropCanvas, zxingReader);
+            if (zxingHit) {
+              dispatchCandidates([zxingHit]);
+            }
+          }, 260);
         }
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Camera permission denied');
@@ -244,6 +432,7 @@ export function BarcodeScannerModal({
     return () => {
       active = false;
       cancelAnimationFrame(rafId);
+      if (fallbackTimerId) window.clearInterval(fallbackTimerId);
       try {
         zxingControls?.stop();
       } catch {

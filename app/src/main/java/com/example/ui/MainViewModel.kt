@@ -261,7 +261,8 @@ class MainViewModel(val repository: ShopRepository) : ViewModel() {
                         db = repository.db,
                         rawRecords = deltaRecords,
                         uidFallback = uid,
-                        selfDeviceId = deviceId
+                        selfDeviceId = deviceId,
+                        prefsOverride = repository.prefs
                     )
                     if (merged > 0) {
                         repository.reconcileLowStockAlerts()
@@ -483,6 +484,12 @@ class MainViewModel(val repository: ShopRepository) : ViewModel() {
     fun setLanguage(language: AppLanguage) {
         viewModelScope.launch {
             repository.prefs.setLanguage(language)
+        }
+    }
+
+    fun setInvoiceLanguage(language: AppLanguage) {
+        viewModelScope.launch {
+            repository.setInvoiceLanguageAndSync(language, currentUser.value)
         }
     }
 

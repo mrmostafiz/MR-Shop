@@ -58,6 +58,32 @@ export function parsePlainBackupJson(rawText: string): Partial<ShopState> {
     tallyEntries: Array.isArray(root.tallyEntries)
       ? (root.tallyEntries as ShopState['tallyEntries'])
       : undefined,
+    settings:
+      root.settings && typeof root.settings === 'object'
+        ? (() => {
+            const s = root.settings as Record<string, unknown>;
+            return {
+              shopName: typeof s.shopName === 'string' ? s.shopName : 'MR Shop Electronics',
+              shopPhone: typeof s.shopPhone === 'string' ? s.shopPhone : '',
+              shopAddress: typeof s.shopAddress === 'string' ? s.shopAddress : '',
+              shopLogoData: typeof s.shopLogoData === 'string' ? s.shopLogoData : '',
+              facebookPageUrl: typeof s.facebookPageUrl === 'string' ? s.facebookPageUrl : '',
+              invoiceLanguage: s.invoiceLanguage === 'en' ? 'en' : 'bn',
+              settingsUpdatedAt: Number(s.settingsUpdatedAt ?? 0),
+              language: s.language === 'en' ? 'en' : 'bn',
+              appsScriptUrl: '',
+              spreadsheetId: '',
+              pinEnabled: false,
+              pinHash: '',
+              operatorName: 'Admin',
+              lastCloudSyncAt: 0,
+              defaultMinStockThreshold: Number(s.defaultMinStockThreshold ?? 5),
+              useGlobalMinStockThreshold: Boolean(s.useGlobalMinStockThreshold),
+              notifyLowStock: s.notifyLowStock !== false,
+              dismissedLowStockSignature: '',
+            };
+          })()
+        : undefined,
   };
 }
 

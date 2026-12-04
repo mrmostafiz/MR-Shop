@@ -20,9 +20,12 @@ import com.example.sync.SyncManager
 import com.example.sync.firebase.FirebaseSyncRepository
 import com.example.sync.firebase.ShopRecordCloud
 import com.example.sync.queue.SyncPayloadMapper
+import com.example.ui.sales.PosViewModel
 import com.example.utils.AppLanguage
 import com.example.utils.BackupHelper
 import com.example.utils.DateTimeUtils
+import com.example.utils.ImageCompressionHelper
+import com.example.utils.PdfAndExportHelper
 import com.example.utils.SecurePreferences
 import com.example.utils.ShopSettingsState
 import kotlinx.coroutines.test.runTest
@@ -406,5 +409,95 @@ class TallyKhataAndAiTest {
 
         // Normalize helper strips GS1/control characters cleanly
         assertEquals("8801234567890", repo.normalizeScannedBarcode("\u00028801234567890\u0003\n"))
+    }
+
+    @Test
+    fun `v1_6_0 barcode candidates prioritize real product EAN-13 over promo QR and match spaced product codes`() = runTest {
+        repo.ensureSeeded()
+        val admin = (repo.login("admin", "ChangeMe123!") as AuthResult.Success).user
+        val vaseline = repo.saveProduct(
+            admin,
+            ProductEntity(
+                uuid = "prod-vaseline",
+                name = "Vaseline Healthy Bright",
+                sku = "VAS-100",
+                barcode = "8 941102 461868",
+                purchasePrice = 180.0,
+                sellingPrice = 240.0,
+                currentStock = 12,
+                status = "ACTIVE"
+            )
+        ).getOrThrow()
+
+        val matched = repo.findProductForPosScanCandidates(
+            listOf("https://www.unileverbd.com/promo", "8941102461868")
+        )
+        assertEquals(vaseline.uuid, matched?.uuid)
+        assertEquals(
+            vaseline.uuid,
+            repo.findProductForProductScreenScanCandidates(listOf("https://promo.example", "894-1102-461868"))?.uuid
+        )
+    }
+
+    @Test
+    fun `v1_6_0 shop settings sync merge, QR generation, invoice localization, and manual cart quantity work properly`() = runTest {
+        val qr = ImageCompressionHelper.generateQrBitmap("https://facebook.com/mrshop", 180)
+        assertTrue(qr != null && qr.width == 180 && qr.height == 180)
+
+        assertEquals("সাধারণ ক্রেতা", PdfAndExportHelper.localizeInvoiceCustomerName("Walk-in", AppLanguage.BANGLA))
+        assertEquals("Walk-in Customer", PdfAndExportHelper.localizeInvoiceCustomerName("সাধারণ ক্রেতা (Walk-in)", AppLanguage.ENGLISH))
+        assertEquals("Karim Telecom", PdfAndExportHelper.localizeInvoiceCustomerName("Karim Telecom", AppLanguage.ENGLISH))
+
+        val settingsJson = SyncPayloadMapper.shopSettingsToJson(
+            ShopSettingsState(
+                shopName = "MR Shop Pro",
+                shopAddress = "Gaibandha",
+                shopPhone = "01775566311",
+                shopLogoUri = "data:image/png;base64,ABC123",
+                facebookPageUrl = "https://facebook.com/mrshoppro",
+                invoiceLanguage = AppLanguage.ENGLISH,
+                shopProfileUpdatedAt = 9000L
+            ),
+            updatedAt = 9000L
+        )
+        val cloudSettings = ShopRecordCloud(
+            id = "shop_profile_settings",
+            entityType = "SETTINGS",
+            entityUuid = "shop_profile_settings",
+            operation = "UPSERT",
+            payloadSummary = settingsJson,
+            sourceDevice = "Web_browser",
+            updatedAt = Date(9000L)
+        )
+        val merged = firebaseRepo.mergeCloudRecordsIntoDb(
+            db = db,
+            rawRecords = listOf(cloudSettings),
+            uidFallback = "uid1",
+            selfDeviceId = "Android_self",
+            prefsOverride = prefs
+        )
+        assertEquals(1, merged)
+        val syncedPrefs = prefs.getSnapshot()
+        assertEquals("MR Shop Pro", syncedPrefs.shopName)
+        assertEquals("https://facebook.com/mrshoppro", syncedPrefs.facebookPageUrl)
+        assertEquals(AppLanguage.ENGLISH, syncedPrefs.invoiceLanguage)
+        assertEquals("data:image/png;base64,ABC123", syncedPrefs.shopLogoUri)
+
+        val posVm = PosViewModel(repo)
+        val sampleProd = ProductEntity(
+            id = 42L,
+            uuid = "qty-prod",
+            name = "Test Charger",
+            sku = "TC-1",
+            sellingPrice = 500.0,
+            currentStock = 5
+        )
+        posVm.addProductToCart(sampleProd, allowNegativeStock = false)
+        posVm.setQuantity(42L, 99, allowNegativeStock = false)
+        assertEquals(5, posVm.uiState.value.cart.single().quantity)
+        posVm.setQuantity(42L, 3, allowNegativeStock = false)
+        assertEquals(3, posVm.uiState.value.cart.single().quantity)
+        posVm.setQuantity(42L, 9, allowNegativeStock = true)
+        assertEquals(9, posVm.uiState.value.cart.single().quantity)
     }
 }

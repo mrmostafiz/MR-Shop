@@ -207,4 +207,21 @@ object SyncPayloadMapper {
         put("createdAt", e.createdAt)
         put("updatedAt", e.updatedAt)
     }.toString()
+
+    fun shopSettingsToJson(
+        settings: com.example.utils.ShopSettingsState,
+        updatedAt: Long = settings.shopProfileUpdatedAt.takeIf { it > 0L } ?: System.currentTimeMillis()
+    ): String = JSONObject().apply {
+        put("uuid", "shop_profile_settings")
+        put("shopName", settings.shopName)
+        put("ownerName", settings.ownerName)
+        put("shopAddress", settings.shopAddress)
+        put("shopPhone", settings.shopPhone)
+        put("shopEmail", settings.shopEmail)
+        put("shopLogoData", settings.shopLogoUri.takeIf { it.startsWith("data:image/") } ?: "")
+        put("facebookPageUrl", settings.facebookPageUrl)
+        put("invoiceFooter", settings.invoiceFooter)
+        put("invoiceLanguage", settings.invoiceLanguage.code)
+        put("updatedAt", updatedAt)
+    }.toString()
 }

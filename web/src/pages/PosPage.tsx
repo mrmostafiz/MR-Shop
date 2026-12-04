@@ -1,16 +1,27 @@
 import { useMemo, useState } from 'react';
-import { Camera, Minus, Plus, Printer, Search, ShoppingCart, Trash2 } from 'lucide-react';
+import { Languages, Camera, Minus, Plus, Printer, Search, ShoppingCart, Trash2 } from 'lucide-react';
 import { BarcodeScannerModal } from '../components/BarcodeScannerModal';
 import { InvoiceModal } from '../components/InvoiceModal';
-import { formatBdt, formatDateTime, type WebStrings } from '../i18n/strings';
-import type { Product, Sale, ShopState } from '../types';
+import {
+  formatBdt,
+  formatDateTime,
+  localizeInvoiceCustomerName,
+  localizePaymentMethod,
+  type WebStrings,
+} from '../i18n/strings';
+import type { LanguageCode, Product, Sale, ShopState } from '../types';
 import { isProductBelowThreshold } from '../utils/inventoryAlerts';
 
-import { findProductByScan, normalizeBarcodeInput } from '../utils/barcodeMatch';
+import {
+  findProductByScan,
+  findProductByScanCandidates,
+  normalizeBarcodeInput,
+} from '../utils/barcodeMatch';
 
 interface Props {
   state: ShopState;
   t: WebStrings;
+  onSetInvoiceLanguage: (lang: LanguageCode) => void;
   onCompleteSale: (params: {
     cart: Array<{ product: Product; quantity: number; unitPrice: number }>;
     customerUuid: string;
@@ -22,10 +33,11 @@ interface Props {
   }) => Sale | null;
 }
 
-export function PosPage({ state, t, onCompleteSale }: Props) {
+export function PosPage({ state, t, onSetInvoiceLanguage, onCompleteSale }: Props) {
   const [search, setSearch] = useState('');
   const [wholesaleMode, setWholesaleMode] = useState(false);
   const [cart, setCart] = useState<Array<{ product: Product; quantity: number; unitPrice: number }>>([]);
+  const [qtyDrafts, setQtyDrafts] = useState<Record<string, string>>({});
   const [customerUuid, setCustomerUuid] = useState(state.customers[0]?.uuid ?? '');
   const [discountInput, setDiscountInput] = useState('0');
   const [paidInput, setPaidInput] = useState('');
@@ -83,6 +95,11 @@ export function PosPage({ state, t, onCompleteSale }: Props) {
       }
       return [...prev, { product: prod, quantity: 1, unitPrice: price }];
     });
+    setQtyDrafts((prev) => {
+      const next = { ...prev };
+      delete next[prod.uuid];
+      return next;
+    });
     return { ok: true, text: `${t.addedToCartPrefix}: ${prod.name} (×${nextQty})` };
   }
 
@@ -90,14 +107,21 @@ export function PosPage({ state, t, onCompleteSale }: Props) {
     addToCartChecked(prod);
   }
 
-  function handleBarcodeMatch(code: string, keepOpen = false) {
-    const match = findProductByScan(state.products, code, true);
+  function setCartQuantity(productUuid: string, targetQty: number, maxStock: number) {
+    const clamped = Math.max(1, Math.min(Math.max(1, maxStock), Math.trunc(targetQty)));
+    setCart((prev) =>
+      prev.map((i) => (i.product.uuid === productUuid ? { ...i, quantity: clamped } : i))
+    );
+  }
+
+  function handleBarcodeMatchCandidates(codes: string[], keepOpen = false) {
+    const match = findProductByScanCandidates(state.products, codes, true);
     if (match) {
       const feedback = addToCartChecked(match);
       setScanFeedback(feedback);
       setSearch('');
     } else {
-      const cleanCode = normalizeBarcodeInput(code);
+      const cleanCode = normalizeBarcodeInput(codes[0] ?? '');
       setScanFeedback({ ok: false, text: `${t.productNotFoundMsg}: ${cleanCode}` });
       if (!keepOpen) {
         setSearch(cleanCode);
@@ -121,6 +145,7 @@ export function PosPage({ state, t, onCompleteSale }: Props) {
     });
     if (sale) {
       setCart([]);
+      setQtyDrafts({});
       setDiscountInput('0');
       setPaidInput('');
       setNotes('');
@@ -178,7 +203,7 @@ export function PosPage({ state, t, onCompleteSale }: Props) {
             </button>
           </div>
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
             {activeProducts.map((p) => {
               const displayPrice =
                 wholesaleMode && p.wholesalePrice > 0 ? p.wholesalePrice : p.sellingPrice;
@@ -188,17 +213,17 @@ export function PosPage({ state, t, onCompleteSale }: Props) {
                   key={p.uuid}
                   disabled={outOfStock}
                   onClick={() => addToCart(p)}
-                  className={`flex flex-col justify-between rounded-2xl border p-3.5 text-left transition shadow-sm ${
+                  className={`flex flex-col justify-between rounded-xl border px-3 py-2 text-left transition shadow-xs ${
                     outOfStock
                       ? 'cursor-not-allowed border-gray-200 bg-gray-100 opacity-60'
-                      : 'border-gray-200 bg-white hover:border-[#1565C0] hover:shadow-md'
+                      : 'border-gray-200 bg-white hover:border-[#1565C0] hover:shadow-sm'
                   }`}
                 >
                   <div>
-                    <div className="flex items-start justify-between gap-2">
-                      <p className="font-bold text-sm text-[#0D2B5C] line-clamp-2">{p.name}</p>
+                    <div className="flex items-center justify-between gap-1.5">
+                      <p className="truncate font-bold text-xs text-[#0D2B5C]">{p.name}</p>
                       <span
-                        className={`shrink-0 rounded-lg px-2 py-0.5 font-mono-num text-[11px] font-bold ${
+                        className={`shrink-0 rounded-md px-1.5 py-0.5 font-mono-num text-[10px] font-bold ${
                           outOfStock
                             ? 'bg-red-100 text-red-700'
                             : isProductBelowThreshold(p, state.settings)
@@ -209,16 +234,18 @@ export function PosPage({ state, t, onCompleteSale }: Props) {
                         {p.currentStock}
                       </span>
                     </div>
-                    <p className="mt-1 text-[11px] text-gray-500">
-                      {[p.brand, p.modelNumber, p.sku].filter(Boolean).join(' • ') || p.category}
-                    </p>
+                    {(p.brand || p.sku || p.category) && (
+                      <p className="mt-0.5 truncate text-[10px] text-gray-500">
+                        {[p.brand, p.sku].filter(Boolean).join(' • ') || p.category}
+                      </p>
+                    )}
                   </div>
-                  <div className="mt-3 flex items-center justify-between">
-                    <span className="font-mono-num text-base font-extrabold text-[#1565C0]">
+                  <div className="mt-1.5 flex items-center justify-between gap-1">
+                    <span className="font-mono-num text-sm font-extrabold text-[#1565C0]">
                       {formatBdt(displayPrice)}
                     </span>
                     {p.warrantyPeriod && (
-                      <span className="rounded bg-gray-100 px-1.5 py-0.5 text-[10px] text-gray-600">
+                      <span className="truncate rounded bg-gray-100 px-1 py-0.5 text-[9px] text-gray-600">
                         {p.warrantyPeriod}
                       </span>
                     )}
@@ -265,7 +292,13 @@ export function PosPage({ state, t, onCompleteSale }: Props) {
                   </div>
                   <div className="flex items-center gap-1">
                     <button
-                      onClick={() =>
+                      type="button"
+                      onClick={() => {
+                        setQtyDrafts((prev) => {
+                          const next = { ...prev };
+                          delete next[line.product.uuid];
+                          return next;
+                        });
                         setCart((prev) =>
                           prev
                             .map((i) =>
@@ -274,17 +307,51 @@ export function PosPage({ state, t, onCompleteSale }: Props) {
                                 : i
                             )
                             .filter((i) => i.quantity > 0)
-                        )
-                      }
+                        );
+                      }}
                       className="rounded-lg border border-gray-200 bg-white p-1.5 text-gray-700 hover:bg-gray-100"
                     >
                       <Minus className="h-3.5 w-3.5" />
                     </button>
-                    <span className="w-6 text-center font-mono-num text-xs font-bold">
-                      {line.quantity}
-                    </span>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      aria-label={`${line.product.name} quantity`}
+                      value={qtyDrafts[line.product.uuid] ?? String(line.quantity)}
+                      onChange={(e) => {
+                        const raw = e.target.value.replace(/[^0-9]/g, '');
+                        setQtyDrafts((prev) => ({ ...prev, [line.product.uuid]: raw }));
+                        if (raw !== '') {
+                          const parsed = parseInt(raw, 10);
+                          if (Number.isFinite(parsed) && parsed >= 1) {
+                            setCartQuantity(line.product.uuid, parsed, line.product.currentStock);
+                          }
+                        }
+                      }}
+                      onBlur={() => {
+                        const raw = qtyDrafts[line.product.uuid];
+                        if (raw !== undefined) {
+                          const parsed = parseInt(raw, 10);
+                          if (Number.isFinite(parsed) && parsed >= 1) {
+                            setCartQuantity(line.product.uuid, parsed, line.product.currentStock);
+                          }
+                          setQtyDrafts((prev) => {
+                            const next = { ...prev };
+                            delete next[line.product.uuid];
+                            return next;
+                          });
+                        }
+                      }}
+                      className="w-12 rounded-lg border border-gray-300 bg-white py-1 text-center font-mono-num text-xs font-bold text-[#0D2B5C] focus:border-[#1565C0] focus:outline-none"
+                    />
                     <button
-                      onClick={() =>
+                      type="button"
+                      onClick={() => {
+                        setQtyDrafts((prev) => {
+                          const next = { ...prev };
+                          delete next[line.product.uuid];
+                          return next;
+                        });
                         setCart((prev) =>
                           prev.map((i) =>
                             i.product.uuid === line.product.uuid &&
@@ -292,16 +359,22 @@ export function PosPage({ state, t, onCompleteSale }: Props) {
                               ? { ...i, quantity: i.quantity + 1 }
                               : i
                           )
-                        )
-                      }
+                        );
+                      }}
                       className="rounded-lg border border-gray-200 bg-white p-1.5 text-gray-700 hover:bg-gray-100"
                     >
                       <Plus className="h-3.5 w-3.5" />
                     </button>
                     <button
-                      onClick={() =>
-                        setCart((prev) => prev.filter((i) => i.product.uuid !== line.product.uuid))
-                      }
+                      type="button"
+                      onClick={() => {
+                        setQtyDrafts((prev) => {
+                          const next = { ...prev };
+                          delete next[line.product.uuid];
+                          return next;
+                        });
+                        setCart((prev) => prev.filter((i) => i.product.uuid !== line.product.uuid));
+                      }}
                       className="ml-1 rounded-lg p-1.5 text-red-500 hover:bg-red-50"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
@@ -360,13 +433,13 @@ export function PosPage({ state, t, onCompleteSale }: Props) {
                   onChange={(e) => setPaymentMethod(e.target.value)}
                   className="w-full rounded-xl border border-gray-300 px-3 py-2 text-xs focus:border-[#1565C0] focus:outline-none"
                 >
-                  <option value="CASH">Cash</option>
-                  <option value="BKASH">bKash</option>
-                  <option value="NAGAD">Nagad</option>
-                  <option value="ROCKET">Rocket</option>
-                  <option value="BANK">Bank</option>
-                  <option value="CARD">Card</option>
-                  <option value="CUSTOM">Custom</option>
+                  <option value="CASH">{localizePaymentMethod('CASH', '', state.settings.language)}</option>
+                  <option value="BKASH">{localizePaymentMethod('BKASH', '', state.settings.language)}</option>
+                  <option value="NAGAD">{localizePaymentMethod('NAGAD', '', state.settings.language)}</option>
+                  <option value="ROCKET">{localizePaymentMethod('ROCKET', '', state.settings.language)}</option>
+                  <option value="BANK">{localizePaymentMethod('BANK', '', state.settings.language)}</option>
+                  <option value="CARD">{localizePaymentMethod('CARD', '', state.settings.language)}</option>
+                  <option value="CUSTOM">{localizePaymentMethod('CUSTOM', '', state.settings.language)}</option>
                 </select>
               </div>
               <div>
@@ -390,9 +463,41 @@ export function PosPage({ state, t, onCompleteSale }: Props) {
               />
             )}
 
+            {/* Invoice Language Switcher above Grand Total */}
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-gray-200 bg-white px-3 py-2">
+              <span className="flex items-center gap-1.5 font-semibold text-gray-700">
+                <Languages className="h-3.5 w-3.5 text-[#1565C0]" />
+                {t.invoiceLanguageLabel}
+              </span>
+              <div className="inline-flex rounded-lg bg-gray-100 p-0.5 text-[11px] font-bold">
+                <button
+                  type="button"
+                  onClick={() => onSetInvoiceLanguage('bn')}
+                  className={`rounded-md px-2.5 py-1 transition ${
+                    state.settings.invoiceLanguage === 'bn'
+                      ? 'bg-[#1565C0] text-white shadow-xs'
+                      : 'text-gray-600 hover:text-gray-900'
+                  }`}
+                >
+                  বাংলা
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onSetInvoiceLanguage('en')}
+                  className={`rounded-md px-2.5 py-1 transition ${
+                    state.settings.invoiceLanguage === 'en'
+                      ? 'bg-[#1565C0] text-white shadow-xs'
+                      : 'text-gray-600 hover:text-gray-900'
+                  }`}
+                >
+                  English
+                </button>
+              </div>
+            </div>
+
             <div className="rounded-xl bg-[#F6F7FA] p-3 space-y-1">
               <div className="flex justify-between font-bold text-sm text-[#0D2B5C]">
-                <span>Grand Total</span>
+                <span>{t.invoiceGrandTotalLabel}</span>
                 <span className="font-mono-num">{formatBdt(grandTotal)}</span>
               </div>
               {dueAmount > 0 && (
@@ -427,7 +532,9 @@ export function PosPage({ state, t, onCompleteSale }: Props) {
                 <div>
                   <span className="font-mono-num font-bold text-[#0D2B5C]">{s.invoiceNumber}</span>
                   <span className="mx-2 text-gray-300">|</span>
-                  <span className="font-medium text-gray-800">{s.customerName}</span>
+                  <span className="font-medium text-gray-800">
+                    {localizeInvoiceCustomerName(s.customerName, state.settings.language)}
+                  </span>
                   <span className="ml-2 text-gray-400">
                     {formatDateTime(s.saleDate, state.settings.language)}
                   </span>
@@ -458,7 +565,8 @@ export function PosPage({ state, t, onCompleteSale }: Props) {
           cartCount={cart.reduce((sum, item) => sum + item.quantity, 0)}
           cartTotalFormatted={formatBdt(grandTotal)}
           lastFeedback={scanFeedback}
-          onDetected={handleBarcodeMatch}
+          onDetected={(code, keepOpen) => handleBarcodeMatchCandidates([code], keepOpen)}
+          onCandidatesDetected={handleBarcodeMatchCandidates}
           onClose={() => {
             setScannerOpen(false);
             setScanFeedback(null);
@@ -471,6 +579,7 @@ export function PosPage({ state, t, onCompleteSale }: Props) {
           sale={activeInvoice}
           settings={state.settings}
           lang={state.settings.language}
+          onChangeInvoiceLanguage={onSetInvoiceLanguage}
           onClose={() => setActiveInvoice(null)}
         />
       )}

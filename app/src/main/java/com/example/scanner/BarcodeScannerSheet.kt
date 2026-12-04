@@ -2,10 +2,14 @@ package com.example.scanner
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.hardware.camera2.CaptureRequest
+import android.media.Image
 import android.util.Size
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
+import androidx.camera.camera2.interop.Camera2Interop
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ExperimentalGetImage
@@ -92,18 +96,148 @@ import com.example.ui.theme.NavyInk
 import com.example.ui.theme.PrimaryBlue
 import com.example.ui.theme.ProfitEmerald
 import com.example.utils.LocalAppStrings
+import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.vision.barcode.BarcodeScannerOptions
 import com.google.mlkit.vision.barcode.BarcodeScanning
+import com.google.mlkit.vision.barcode.ZoomSuggestionOptions
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.common.InputImage
+import com.google.zxing.BarcodeFormat as ZxingFormat
+import com.google.zxing.BinaryBitmap
+import com.google.zxing.DecodeHintType
+import com.google.zxing.MultiFormatReader
+import com.google.zxing.PlanarYUVLuminanceSource
+import com.google.zxing.common.GlobalHistogramBinarizer
+import com.google.zxing.common.HybridBinarizer
 import kotlinx.coroutines.delay
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.roundToInt
 
-@OptIn(ExperimentalGetImage::class)
+private fun isOneDimRetailFormat(format: Int): Boolean = when (format) {
+    Barcode.FORMAT_EAN_13,
+    Barcode.FORMAT_EAN_8,
+    Barcode.FORMAT_UPC_A,
+    Barcode.FORMAT_UPC_E,
+    Barcode.FORMAT_CODE_128,
+    Barcode.FORMAT_CODE_39,
+    Barcode.FORMAT_CODE_93,
+    Barcode.FORMAT_ITF,
+    Barcode.FORMAT_CODABAR -> true
+    else -> false
+}
+
+private fun cleanRawBarcodeValue(raw: String): String {
+    return raw.replace(Regex("[\\u0000-\\u0009\\u000B\\u000C\\u000E-\\u001C\\u001E-\\u001F\\u007F]"), "")
+        .trim()
+}
+
+private fun sortAndExtractBarcodeCandidates(
+    barcodes: List<Barcode>,
+    imageWidth: Int,
+    imageHeight: Int
+): List<String> {
+    if (barcodes.isEmpty()) return emptyList()
+    val cx = imageWidth / 2f
+    val cy = imageHeight / 2f
+    return barcodes
+        .mapNotNull { b ->
+            val value = b.rawValue?.let(::cleanRawBarcodeValue)?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+            val isUrl = value.startsWith("http://", ignoreCase = true) ||
+                value.startsWith("https://", ignoreCase = true)
+            val is1d = isOneDimRetailFormat(b.format)
+            val box = b.boundingBox
+            val distSq = if (box != null) {
+                val dx = box.centerX() - cx
+                val dy = box.centerY() - cy
+                dx * dx + dy * dy
+            } else {
+                Float.MAX_VALUE / 2f
+            }
+            Triple(value, Pair(if (isUrl) 1 else 0, if (is1d) 0 else 1), distSq)
+        }
+        .sortedWith(
+            compareBy<Triple<String, Pair<Int, Int>, Float>>(
+                { it.second.first }, // Non-URL first
+                { it.second.second }, // 1D retail barcodes before QR promos
+                { it.third } // Closer to center reticle
+            )
+        )
+        .map { it.first }
+        .distinct()
+}
+
+private fun decodeWithZxingFallback(
+    mediaImage: Image,
+    reader: MultiFormatReader,
+    tryRotated: Boolean
+): String? {
+    val yPlane = mediaImage.planes.firstOrNull() ?: return null
+    val width = mediaImage.width
+    val height = mediaImage.height
+    if (width < 64 || height < 64) return null
+
+    // Crop central 76% x 58% matching visual reticle so curved/low-contrast labels decode faster
+    val cropW = ((width * 0.76f).roundToInt()).coerceIn(64, width)
+    val cropH = ((height * 0.58f).roundToInt()).coerceIn(64, height)
+    val left = ((width - cropW) / 2).coerceAtLeast(0)
+    val top = ((height - cropH) / 2).coerceAtLeast(0)
+
+    val rowStride = yPlane.rowStride
+    val pixelStride = yPlane.pixelStride
+    val buffer = yPlane.buffer.duplicate()
+    buffer.rewind()
+
+    val yCrop = ByteArray(cropW * cropH)
+    if (pixelStride == 1) {
+        for (row in 0 until cropH) {
+            buffer.position((top + row) * rowStride + left)
+            buffer.get(yCrop, row * cropW, cropW)
+        }
+    } else {
+        for (row in 0 until cropH) {
+            val rowBase = (top + row) * rowStride + left * pixelStride
+            val outBase = row * cropW
+            for (col in 0 until cropW) {
+                yCrop[outBase + col] = buffer.get(rowBase + col * pixelStride)
+            }
+        }
+    }
+
+    fun tryDecode(yuv: ByteArray, w: Int, h: Int): String? {
+        val source = PlanarYUVLuminanceSource(yuv, w, h, 0, 0, w, h, false)
+        val hybrid = runCatching {
+            reader.reset()
+            reader.decodeWithState(BinaryBitmap(HybridBinarizer(source)))?.text
+        }.getOrNull()?.let(::cleanRawBarcodeValue)?.takeIf { it.isNotEmpty() }
+        if (hybrid != null) return hybrid
+
+        return runCatching {
+            reader.reset()
+            reader.decodeWithState(BinaryBitmap(GlobalHistogramBinarizer(source)))?.text
+        }.getOrNull()?.let(::cleanRawBarcodeValue)?.takeIf { it.isNotEmpty() }
+    }
+
+    tryDecode(yCrop, cropW, cropH)?.let { return it }
+
+    if (tryRotated) {
+        val rotated = ByteArray(cropW * cropH)
+        for (y in 0 until cropH) {
+            val rowStart = y * cropW
+            val targetCol = cropH - 1 - y
+            for (x in 0 until cropW) {
+                rotated[x * cropH + targetCol] = yCrop[rowStart + x]
+            }
+        }
+        return tryDecode(rotated, cropH, cropW)
+    }
+    return null
+}
+
+@OptIn(ExperimentalGetImage::class, ExperimentalCamera2Interop::class)
 @Composable
 fun BarcodeScannerDialog(
     onBarcodeScanned: (String) -> Unit,
@@ -113,7 +247,8 @@ fun BarcodeScannerDialog(
     cartItemCount: Int = 0,
     cartTotalFormatted: String? = null,
     lastScanFeedback: Pair<Boolean, String>? = null,
-    onContinuousModeChanged: (Boolean) -> Unit = {}
+    onContinuousModeChanged: (Boolean) -> Unit = {},
+    onBarcodesDetected: ((List<String>) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val strings = LocalAppStrings.current
@@ -139,9 +274,11 @@ fun BarcodeScannerDialog(
     var focusTapOffset by remember { mutableStateOf<Offset?>(null) }
 
     val scannedSingleFlag = remember { AtomicBoolean(false) }
-    val lastDetectedRef = remember { AtomicReference("" to 0L) }
+    val emptyFrameCount = remember { AtomicInteger(0) }
+    val recentCodeDispatches = remember { ConcurrentHashMap<String, Long>() }
     val currentContinuousMode by rememberUpdatedState(continuousMode)
     val currentOnBarcodeScanned by rememberUpdatedState(onBarcodeScanned)
+    val currentOnBarcodesDetected by rememberUpdatedState(onBarcodesDetected)
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -170,25 +307,23 @@ fun BarcodeScannerDialog(
         }
     }
 
-    // Continuous center autofocus pulse so close-up 1D barcodes stay razor-sharp
+    // One initial center AF lock ~450ms after bind; Camera2 CONTINUOUS_PICTURE keeps it razor sharp without hunting
     LaunchedEffect(boundCamera, previewViewRef) {
         val cam = boundCamera ?: return@LaunchedEffect
         val pv = previewViewRef ?: return@LaunchedEffect
         cam.cameraControl.setLinearZoom(linearZoom)
-        while (true) {
-            runCatching {
-                val width = pv.width.takeIf { it > 0 }?.toFloat() ?: 100f
-                val height = pv.height.takeIf { it > 0 }?.toFloat() ?: 100f
-                val centerPoint = pv.meteringPointFactory.createPoint(width * 0.5f, height * 0.5f)
-                val action = FocusMeteringAction.Builder(
-                    centerPoint,
-                    FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE
-                )
-                    .setAutoCancelDuration(2, TimeUnit.SECONDS)
-                    .build()
-                cam.cameraControl.startFocusAndMetering(action)
-            }
-            delay(2500L)
+        delay(450L)
+        runCatching {
+            val width = pv.width.takeIf { it > 0 }?.toFloat() ?: 100f
+            val height = pv.height.takeIf { it > 0 }?.toFloat() ?: 100f
+            val centerPoint = pv.meteringPointFactory.createPoint(width * 0.5f, height * 0.5f)
+            val action = FocusMeteringAction.Builder(
+                centerPoint,
+                FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE
+            )
+                .setAutoCancelDuration(4, TimeUnit.SECONDS)
+                .build()
+            cam.cameraControl.startFocusAndMetering(action)
         }
     }
 
@@ -202,7 +337,7 @@ fun BarcodeScannerDialog(
                 pt,
                 FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE
             )
-                .setAutoCancelDuration(3, TimeUnit.SECONDS)
+                .setAutoCancelDuration(4, TimeUnit.SECONDS)
                 .build()
             cam.cameraControl.startFocusAndMetering(action)
         }
@@ -214,9 +349,40 @@ fun BarcodeScannerDialog(
         runCatching { boundCamera?.cameraControl?.setLinearZoom(clamped) }
     }
 
-    fun cleanRawBarcode(raw: String): String {
-        return raw.replace(Regex("[\\u0000-\\u0009\\u000B\\u000C\\u000E-\\u001C\\u001E-\\u001F\\u007F]"), "")
-            .trim()
+    fun cleanRawBarcode(raw: String): String = cleanRawBarcodeValue(raw)
+
+    fun dispatchDetectedCandidates(candidates: List<String>, previewView: PreviewView) {
+        val cleanList = candidates.map(::cleanRawBarcodeValue).filter { it.isNotEmpty() }.distinct()
+        if (cleanList.isEmpty()) return
+
+        fun invokeCallbacks() {
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            reticleFlashActive = true
+            val multi = currentOnBarcodesDetected
+            if (multi != null) {
+                multi(cleanList)
+            } else {
+                currentOnBarcodeScanned(cleanList.first())
+            }
+        }
+
+        if (currentContinuousMode) {
+            val now = System.currentTimeMillis()
+            recentCodeDispatches.entries.removeIf { (_, ts) -> now - ts > 3200L }
+            val hasFreshCandidate = cleanList.any { code ->
+                val prevTs = recentCodeDispatches[code] ?: 0L
+                now - prevTs >= 1400L
+            }
+            if (hasFreshCandidate) {
+                cleanList.forEach { recentCodeDispatches[it] = now }
+                previewView.post { invokeCallbacks() }
+            }
+        } else if (scannedSingleFlag.compareAndSet(false, true)) {
+            previewView.post { invokeCallbacks() }
+            previewView.postDelayed({
+                scannedSingleFlag.set(false)
+            }, 1500L)
+        }
     }
 
     fun submitManualCode() {
@@ -224,7 +390,12 @@ fun BarcodeScannerDialog(
         if (trimmed.isNotEmpty()) {
             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
             reticleFlashActive = true
-            currentOnBarcodeScanned(trimmed)
+            val multi = currentOnBarcodesDetected
+            if (multi != null) {
+                multi(listOf(trimmed))
+            } else {
+                currentOnBarcodeScanned(trimmed)
+            }
             manualCode = ""
         }
     }
@@ -274,6 +445,7 @@ fun BarcodeScannerDialog(
                                     val next = !continuousMode
                                     continuousMode = next
                                     scannedSingleFlag.set(false)
+                                    recentCodeDispatches.clear()
                                     onContinuousModeChanged(next)
                                 },
                                 label = {
@@ -345,7 +517,44 @@ fun BarcodeScannerDialog(
                 ) {
                     if (hasCameraPermission) {
                         val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
+                        val zxingReader = remember {
+                            MultiFormatReader().apply {
+                                setHints(
+                                    mapOf(
+                                        DecodeHintType.TRY_HARDER to true,
+                                        DecodeHintType.POSSIBLE_FORMATS to listOf(
+                                            ZxingFormat.EAN_13,
+                                            ZxingFormat.EAN_8,
+                                            ZxingFormat.UPC_A,
+                                            ZxingFormat.UPC_E,
+                                            ZxingFormat.CODE_128,
+                                            ZxingFormat.CODE_39,
+                                            ZxingFormat.CODE_93,
+                                            ZxingFormat.ITF,
+                                            ZxingFormat.CODABAR,
+                                            ZxingFormat.QR_CODE,
+                                            ZxingFormat.DATA_MATRIX
+                                        )
+                                    )
+                                )
+                            }
+                        }
                         val barcodeScanner = remember {
+                            val zoomOptions = ZoomSuggestionOptions.Builder { suggestedRatio ->
+                                val cam = boundCamera
+                                val pv = previewViewRef
+                                if (cam != null && pv != null && linearZoom < 0.05f && suggestedRatio > 1.15f) {
+                                    val maxR = cam.cameraInfo.zoomState.value?.maxZoomRatio ?: 3.0f
+                                    val target = suggestedRatio.coerceIn(1.0f, minOf(3.0f, maxR))
+                                    pv.post {
+                                        runCatching { cam.cameraControl.setZoomRatio(target) }
+                                    }
+                                    true
+                                } else {
+                                    false
+                                }
+                            }.setMaxSupportedZoomRatio(3.0f).build()
+
                             val options = BarcodeScannerOptions.Builder()
                                 .setBarcodeFormats(
                                     Barcode.FORMAT_EAN_13,
@@ -362,6 +571,7 @@ fun BarcodeScannerDialog(
                                     Barcode.FORMAT_PDF417,
                                     Barcode.FORMAT_AZTEC
                                 )
+                                .setZoomSuggestionOptions(zoomOptions)
                                 .build()
                             BarcodeScanning.getClient(options)
                         }
@@ -387,72 +597,83 @@ fun BarcodeScannerDialog(
                                         val cameraProvider = cameraProviderFuture.get()
                                         cameraProviderRef = cameraProvider
 
-                                        val hdResolutionSelector = ResolutionSelector.Builder()
-                                            .setAspectRatioStrategy(AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY)
+                                        val fhdResolutionSelector = ResolutionSelector.Builder()
+                                            .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
                                             .setResolutionStrategy(
                                                 ResolutionStrategy(
-                                                    Size(1280, 720),
-                                                    ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
+                                                    Size(1920, 1080),
+                                                    ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER
                                                 )
                                             )
                                             .build()
 
-                                        val preview = Preview.Builder()
-                                            .setResolutionSelector(hdResolutionSelector)
-                                            .build()
-                                            .also {
-                                                it.surfaceProvider = previewView.surfaceProvider
-                                            }
-                                        val analyzer = ImageAnalysis.Builder()
-                                            .setResolutionSelector(hdResolutionSelector)
+                                        val previewBuilder = Preview.Builder()
+                                            .setResolutionSelector(fhdResolutionSelector)
+                                        Camera2Interop.Extender(previewBuilder)
+                                            .setCaptureRequestOption(
+                                                CaptureRequest.CONTROL_AF_MODE,
+                                                CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE
+                                            )
+                                            .setCaptureRequestOption(
+                                                CaptureRequest.CONTROL_AE_MODE,
+                                                CaptureRequest.CONTROL_AE_MODE_ON
+                                            )
+                                        val preview = previewBuilder.build().also {
+                                            it.surfaceProvider = previewView.surfaceProvider
+                                        }
+
+                                        val analyzerBuilder = ImageAnalysis.Builder()
+                                            .setResolutionSelector(fhdResolutionSelector)
                                             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                                            .build()
+                                        Camera2Interop.Extender(analyzerBuilder)
+                                            .setCaptureRequestOption(
+                                                CaptureRequest.CONTROL_AF_MODE,
+                                                CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE
+                                            )
+                                            .setCaptureRequestOption(
+                                                CaptureRequest.CONTROL_AE_MODE,
+                                                CaptureRequest.CONTROL_AE_MODE_ON
+                                            )
+                                        val analyzer = analyzerBuilder.build()
+
                                         analyzer.setAnalyzer(analysisExecutor) { imageProxy ->
-                                            val mediaImage = imageProxy.image
-                                            if (mediaImage != null && (currentContinuousMode || !scannedSingleFlag.get())) {
-                                                val inputImage = InputImage.fromMediaImage(
-                                                    mediaImage,
-                                                    imageProxy.imageInfo.rotationDegrees
-                                                )
-                                                barcodeScanner.process(inputImage)
-                                                    .addOnSuccessListener { barcodes ->
-                                                        val value = barcodes
-                                                            .asSequence()
-                                                            .mapNotNull { it.rawValue }
-                                                            .map { cleanRawBarcode(it) }
-                                                            .firstOrNull { it.isNotEmpty() }
-                                                        if (!value.isNullOrBlank()) {
-                                                            if (currentContinuousMode) {
-                                                                val now = System.currentTimeMillis()
-                                                                val (prevCode, prevAt) = lastDetectedRef.get()
-                                                                val sameWithinCooldown =
-                                                                    prevCode == value && (now - prevAt) < 1400L
-                                                                if (!sameWithinCooldown &&
-                                                                    lastDetectedRef.compareAndSet(prevCode to prevAt, value to now)
-                                                                ) {
-                                                                    previewView.post {
-                                                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                                        reticleFlashActive = true
-                                                                        currentOnBarcodeScanned(value)
-                                                                    }
-                                                                }
-                                                            } else if (scannedSingleFlag.compareAndSet(false, true)) {
-                                                                previewView.post {
-                                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                                    reticleFlashActive = true
-                                                                    currentOnBarcodeScanned(value)
-                                                                }
-                                                                // Allow retry if dialog stays open (e.g. validation warning)
-                                                                previewView.postDelayed({
-                                                                    scannedSingleFlag.set(false)
-                                                                }, 1500L)
+                                            try {
+                                                val mediaImage = imageProxy.image
+                                                if (mediaImage != null && (currentContinuousMode || !scannedSingleFlag.get())) {
+                                                    val inputImage = InputImage.fromMediaImage(
+                                                        mediaImage,
+                                                        imageProxy.imageInfo.rotationDegrees
+                                                    )
+                                                    val mlBarcodes = runCatching {
+                                                        Tasks.await(
+                                                            barcodeScanner.process(inputImage),
+                                                            1200,
+                                                            TimeUnit.MILLISECONDS
+                                                        )
+                                                    }.getOrNull().orEmpty()
+
+                                                    val mlCandidates = sortAndExtractBarcodeCandidates(
+                                                        mlBarcodes,
+                                                        mediaImage.width,
+                                                        mediaImage.height
+                                                    )
+                                                    if (mlCandidates.isNotEmpty()) {
+                                                        dispatchDetectedCandidates(mlCandidates, previewView)
+                                                    } else {
+                                                        val n = emptyFrameCount.incrementAndGet()
+                                                        if (n % 2 == 0) {
+                                                            val zxingCode = decodeWithZxingFallback(
+                                                                mediaImage = mediaImage,
+                                                                reader = zxingReader,
+                                                                tryRotated = (n % 4 == 0)
+                                                            )
+                                                            if (!zxingCode.isNullOrBlank()) {
+                                                                dispatchDetectedCandidates(listOf(zxingCode), previewView)
                                                             }
                                                         }
                                                     }
-                                                    .addOnCompleteListener {
-                                                        imageProxy.close()
-                                                    }
-                                            } else {
+                                                }
+                                            } finally {
                                                 imageProxy.close()
                                             }
                                         }
