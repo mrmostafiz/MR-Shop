@@ -16,10 +16,17 @@ import {
   AiSetupRequiredError,
   extractGeminiTextFromPayload,
   isAppCheckOrAuthError,
+  isModelFallbackEligibleError,
   parseGeminiSseLine,
 } from './aiHelpers';
 
-export { AiSetupRequiredError, extractGeminiTextFromPayload, isAppCheckOrAuthError, parseGeminiSseLine };
+export {
+  AiSetupRequiredError,
+  extractGeminiTextFromPayload,
+  isAppCheckOrAuthError,
+  isModelFallbackEligibleError,
+  parseGeminiSseLine,
+};
 
 export interface AiChatMessage {
   id: string;
@@ -41,8 +48,7 @@ const FIREBASE_PRIMARY_MODEL = 'gemini-4-hydrogen';
 const FIREBASE_FALLBACK_MODEL = 'gemini-3.5-flash-lite';
 
 // Direct Gemini Developer API models (used when user supplies their own local Gemini API key)
-const GEMINI_API_PRIMARY_MODEL = 'gemini-2.5-flash';
-const GEMINI_API_FALLBACK_MODEL = 'gemini-2.5-flash-lite';
+const GEMINI_API_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.8-flash', 'gemini-4-hydrogen'];
 
 const PRIMARY_TIMEOUT_MS = 25_000;
 const FALLBACK_TIMEOUT_MS = 35_000;
@@ -171,27 +177,6 @@ function getFirebaseModel(isFallback: boolean, cfg: WebAiConfig): GenerativeMode
     primaryModelCache = model;
   }
   return model;
-}
-
-function isTransientAiError(err: unknown): boolean {
-  const msg = (err instanceof Error ? err.message : String(err ?? '')).toLowerCase();
-  if (!msg) return false;
-  if (msg.includes('app check') || /\b(400|401|403)\b/.test(msg)) {
-    return false;
-  }
-  return (
-    msg.includes('timeout') ||
-    msg.includes('deadline') ||
-    msg.includes('abort') ||
-    msg.includes('unavailable') ||
-    msg.includes('overloaded') ||
-    msg.includes('high demand') ||
-    msg.includes('resource_exhausted') ||
-    msg.includes('resource exhausted') ||
-    msg.includes('quota') ||
-    msg.includes('rate limit') ||
-    /\b(429|503|504)\b/.test(msg)
-  );
 }
 
 async function streamFromFirebaseModel(
@@ -356,28 +341,33 @@ export async function askBusinessAiStreaming(params: {
   const cfg = getWebAiConfig();
 
   if (cfg.geminiApiKey) {
-    try {
-      return await streamFromDirectGeminiKey({
-        apiKey: cfg.geminiApiKey,
-        modelName: GEMINI_API_PRIMARY_MODEL,
-        chatHistory,
-        userTurnPrompt,
-        timeoutMs: PRIMARY_TIMEOUT_MS,
-        onPartialText: params.onPartialText,
-      });
-    } catch (err) {
-      if (!isTransientAiError(err)) {
-        throw err;
+    let lastErr: unknown = null;
+    for (let i = 0; i < GEMINI_API_MODELS.length; i++) {
+      const modelName = GEMINI_API_MODELS[i];
+      try {
+        return await streamFromDirectGeminiKey({
+          apiKey: cfg.geminiApiKey,
+          modelName,
+          chatHistory,
+          userTurnPrompt,
+          timeoutMs: i === 0 ? PRIMARY_TIMEOUT_MS : FALLBACK_TIMEOUT_MS,
+          onPartialText: params.onPartialText,
+        });
+      } catch (err) {
+        lastErr = err;
+        if (isAppCheckOrAuthError(err)) {
+          const msg =
+            params.language === 'bn'
+              ? 'আপনার Gemini API Key সঠিক নয় বা নিষ্ক্রিয়। অনুগ্রহ করে সঠিক Key দিন।'
+              : 'Your Gemini API Key appears invalid or unauthorized. Please check and save a valid key.';
+          throw new AiSetupRequiredError(msg);
+        }
+        if (!isModelFallbackEligibleError(err) || i === GEMINI_API_MODELS.length - 1) {
+          throw err;
+        }
       }
-      return await streamFromDirectGeminiKey({
-        apiKey: cfg.geminiApiKey,
-        modelName: GEMINI_API_FALLBACK_MODEL,
-        chatHistory,
-        userTurnPrompt,
-        timeoutMs: FALLBACK_TIMEOUT_MS,
-        onPartialText: params.onPartialText,
-      });
     }
+    throw lastErr;
   }
 
   try {
@@ -396,7 +386,7 @@ export async function askBusinessAiStreaming(params: {
           : 'Firebase Web App Check is not configured yet. Add your Gemini API Key or Web App Check Debug Token to activate AI.';
       throw new AiSetupRequiredError(msg);
     }
-    if (!isTransientAiError(err)) {
+    if (!isModelFallbackEligibleError(err)) {
       throw err;
     }
     try {

@@ -12,7 +12,36 @@ export function isAppCheckOrAuthError(err: unknown): boolean {
     msg.includes('app check') ||
     msg.includes('appcheck') ||
     msg.includes('unauthenticated') ||
+    msg.includes('api key not valid') ||
     /\b401\b/.test(msg)
+  );
+}
+
+export function isModelFallbackEligibleError(err: unknown): boolean {
+  const msg = (err instanceof Error ? err.message : String(err ?? '')).toLowerCase();
+  if (!msg) return false;
+  if (
+    msg.includes('app check') ||
+    msg.includes('api key not valid') ||
+    /\b(400|401|403)\b/.test(msg)
+  ) {
+    return false;
+  }
+  return (
+    /\b404\b/.test(msg) ||
+    msg.includes('no longer available') ||
+    msg.includes('not found') ||
+    msg.includes('timeout') ||
+    msg.includes('deadline') ||
+    msg.includes('abort') ||
+    msg.includes('unavailable') ||
+    msg.includes('overloaded') ||
+    msg.includes('high demand') ||
+    msg.includes('resource_exhausted') ||
+    msg.includes('resource exhausted') ||
+    msg.includes('quota') ||
+    msg.includes('rate limit') ||
+    /\b(429|503|504)\b/.test(msg)
   );
 }
 

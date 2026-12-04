@@ -8,6 +8,7 @@ import { parsePlainBackupJson } from '../src/utils/backup.ts';
 import {
   AiSetupRequiredError,
   isAppCheckOrAuthError,
+  isModelFallbackEligibleError,
   parseGeminiSseLine,
 } from '../src/ai/aiHelpers.ts';
 
@@ -258,4 +259,12 @@ test('parseGeminiSseLine extracts Bengali streaming text and detects App Check e
     true
   );
   assert.equal(isAppCheckOrAuthError(new AiSetupRequiredError('setup needed')), true);
+  assert.equal(
+    isModelFallbackEligibleError(
+      new Error('[404] This model models/gemini-2.5-flash is no longer available to new users.')
+    ),
+    true
+  );
+  assert.equal(isModelFallbackEligibleError(new Error('[429] Resource exhausted')), true);
+  assert.equal(isModelFallbackEligibleError(new Error('[400] API key not valid')), false);
 });
