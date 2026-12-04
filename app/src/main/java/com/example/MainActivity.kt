@@ -520,8 +520,8 @@ private fun MrShopRoot(
                                         mainViewModel.hasPermission(AppPermission.MANAGE_PAYMENTS),
                                     onToggleLanguage = toggleLang,
                                     onSyncNow = { mainViewModel.triggerSyncNow() },
-                                    onSavePerson = { uuid, name, phone, notes, cb ->
-                                        mainViewModel.saveTallyPerson(uuid, name, phone, notes, cb)
+                                    onSavePerson = { uuid, name, phone, address, photoData, notes, cb ->
+                                        mainViewModel.saveTallyPerson(uuid, name, phone, address, photoData, notes, cb)
                                     },
                                     onDeletePerson = { uuid, cb ->
                                         mainViewModel.deleteTallyPerson(uuid, cb)

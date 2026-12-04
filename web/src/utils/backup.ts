@@ -47,7 +47,13 @@ export function parsePlainBackupJson(rawText: string): Partial<ShopState> {
       : undefined,
     cashBook: Array.isArray(root.cashBook) ? (root.cashBook as ShopState['cashBook']) : undefined,
     tallyPersons: Array.isArray(root.tallyPersons)
-      ? (root.tallyPersons as ShopState['tallyPersons'])
+      ? (root.tallyPersons as ShopState['tallyPersons']).map((p) => ({
+          ...p,
+          phone: p.phone ?? '',
+          address: p.address ?? '',
+          photoData: p.photoData ?? '',
+          notes: p.notes ?? '',
+        }))
       : undefined,
     tallyEntries: Array.isArray(root.tallyEntries)
       ? (root.tallyEntries as ShopState['tallyEntries'])

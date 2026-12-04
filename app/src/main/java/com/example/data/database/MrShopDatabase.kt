@@ -57,7 +57,7 @@ import com.example.data.entities.UserEntity
         TallyPersonEntity::class,
         TallyEntryEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class MrShopDatabase : RoomDatabase() {
@@ -165,6 +165,13 @@ abstract class MrShopDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `tally_persons` ADD COLUMN `address` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `tally_persons` ADD COLUMN `photoData` TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         @Volatile
         private var INSTANCE: MrShopDatabase? = null
 
@@ -175,7 +182,7 @@ abstract class MrShopDatabase : RoomDatabase() {
                     MrShopDatabase::class.java,
                     "mr_shop_offline.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .build()
                     .also { INSTANCE = it }
             }

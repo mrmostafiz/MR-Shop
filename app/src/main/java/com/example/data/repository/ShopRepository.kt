@@ -319,27 +319,67 @@ class ShopRepository(
         return null
     }
 
-    private fun extractScanCodeCandidates(rawCode: String): List<String> {
-        val trimmed = rawCode.trim()
-        if (trimmed.isEmpty()) return emptyList()
-        val candidates = linkedSetOf(trimmed)
-        if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+    suspend fun findProductForProductScreenScan(rawCode: String): ProductEntity? {
+        for (candidate in extractScanCodeCandidates(rawCode)) {
+            val found = db.productDao().findAnyByScanCode(candidate)
+            if (found != null) return found
+        }
+        return null
+    }
+
+    fun normalizeScannedBarcode(rawCode: String): String {
+        val cleaned = rawCode
+            .replace(Regex("[\\u0000-\\u001F\\u007F]"), "")
+            .trim()
+        val candidates = extractScanCodeCandidates(cleaned)
+        return candidates.firstOrNull { !it.startsWith("{") } ?: cleaned
+    }
+
+    internal fun extractScanCodeCandidates(rawCode: String): List<String> {
+        val sanitized = rawCode
+            .replace(Regex("[\\u0000-\\u0009\\u000B\\u000C\\u000E-\\u001C\\u001E-\\u001F\\u007F]"), "")
+            .replace('\u001D', ';')
+            .trim()
+        if (sanitized.isEmpty()) return emptyList()
+
+        val candidates = linkedSetOf<String>()
+        fun addWithVariants(code: String) {
+            val c = code.replace(Regex("[\\u0000-\\u001F\\u007F]"), "").trim()
+            if (c.isEmpty()) return
+            candidates.add(c)
+            val noSpaces = c.replace(Regex("\\s+"), "")
+            if (noSpaces.isNotEmpty()) candidates.add(noSpaces)
+            // UPC-A (12 digits) <-> EAN-13 with leading zero (13 digits)
+            if (noSpaces.length == 12 && noSpaces.all { it.isDigit() }) {
+                candidates.add("0$noSpaces")
+            } else if (noSpaces.length == 13 && noSpaces.startsWith("0") && noSpaces.all { it.isDigit() }) {
+                candidates.add(noSpaces.substring(1))
+            }
+            // Trim leading URL path if barcode came from a QR URL (only alphanumeric/dash tail)
+            if ((c.startsWith("http://", ignoreCase = true) || c.startsWith("https://", ignoreCase = true))) {
+                val tail = c.substringBefore('?').substringBefore('#').trimEnd('/').substringAfterLast('/').trim()
+                if (tail.length in 4..48) candidates.add(tail)
+            }
+        }
+
+        addWithVariants(sanitized)
+        if (sanitized.startsWith("{") && sanitized.endsWith("}")) {
             runCatching {
-                val obj = JSONObject(trimmed)
+                val obj = JSONObject(sanitized)
                 listOf("barcode", "sku", "code", "serial", "serialOrImei", "imei").forEach { key ->
                     val v = obj.optString(key, "").trim()
-                    if (v.isNotEmpty()) candidates.add(v)
+                    if (v.isNotEmpty()) addWithVariants(v)
                 }
             }
         }
-        trimmed.split('\n', ';', '|', ',').forEach { part ->
+        sanitized.split('\n', ';', '|', ',').forEach { part ->
             val cleanPart = part.trim()
             val eqIdx = cleanPart.indexOf('=')
             val colonIdx = cleanPart.indexOf(':')
             val sepIdx = listOf(eqIdx, colonIdx).filter { it > 0 }.minOrNull()
-            if (sepIdx != null) {
+            if (sepIdx != null && !cleanPart.startsWith("http", ignoreCase = true)) {
                 val value = cleanPart.substring(sepIdx + 1).trim()
-                if (value.isNotEmpty()) candidates.add(value)
+                if (value.isNotEmpty()) addWithVariants(value)
             }
         }
         return candidates.toList()
@@ -1523,7 +1563,9 @@ class ShopRepository(
         existingUuid: String?,
         name: String,
         phone: String,
-        notes: String
+        address: String = "",
+        photoData: String = "",
+        notes: String = ""
     ): Result<TallyPersonEntity> {
         if (!hasPermission(actor, AppPermission.MANAGE_CUSTOMERS) &&
             !hasPermission(actor, AppPermission.MANAGE_PAYMENTS)
@@ -1544,6 +1586,8 @@ class ShopRepository(
                     uuid = existing?.uuid ?: UUID.randomUUID().toString(),
                     name = cleanName,
                     phone = phone.trim(),
+                    address = address.trim(),
+                    photoData = photoData.trim(),
                     notes = notes.trim(),
                     totalGiven = existing?.totalGiven ?: 0.0,
                     totalReceived = existing?.totalReceived ?: 0.0,

@@ -586,7 +586,11 @@ fun SalesPosScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    items(pagedSales, key = { it.id }) { sale ->
+                    items(
+                        items = pagedSales,
+                        key = { it.id },
+                        contentType = { "sale_invoice_card" }
+                    ) { sale ->
                         Card(
                             shape = RoundedCornerShape(16.dp),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -663,7 +667,8 @@ fun SalesPosScreen(
                     if (found != null) {
                         handleCartAddFeedback(found, fromScanner = true)
                     } else {
-                        val notFoundMsg = "${strings.barcode}: $code — ${strings.noDataYet}"
+                        val normalized = repository.normalizeScannedBarcode(code)
+                        val notFoundMsg = "${strings.barcode}: $normalized — ${strings.noDataYet}"
                         scannerFeedback = false to notFoundMsg
                         if (!scannerContinuousMode) {
                             Toast.makeText(context, notFoundMsg, Toast.LENGTH_SHORT).show()

@@ -152,9 +152,9 @@ function sanitizePayload(payloadJson: string): string {
     delete obj.passwordHash;
     delete obj.pinHash;
     delete obj.password;
-    return JSON.stringify(obj).slice(0, 8000);
+    return JSON.stringify(obj).slice(0, 28000);
   } catch {
-    return payloadJson.replace(/passwordHash/g, 'redacted').slice(0, 8000);
+    return payloadJson.replace(/passwordHash/g, 'redacted').slice(0, 28000);
   }
 }
 
@@ -169,7 +169,7 @@ export async function updateSyncMetaWeb(
   lastSyncStatus: string
 ): Promise<void> {
   const ref = doc(firestoreDb, 'users', uid, 'sync_meta', 'primary');
-  const appVersion = window.mrShopDesktop?.isDesktop ? '1.4.1-desktop' : '1.4.1-web';
+  const appVersion = window.mrShopDesktop?.isDesktop ? '1.5.0-desktop' : '1.5.0-web';
   const snap = await getDoc(ref);
   if (snap.exists()) {
     await updateDoc(ref, {
@@ -653,6 +653,8 @@ export function mergeCloudDocsIntoState(
             uuid: entityUuid,
             name: String(payload.name ?? existing?.name ?? 'Person'),
             phone: String(payload.phone ?? existing?.phone ?? ''),
+            address: String(payload.address ?? existing?.address ?? ''),
+            photoData: String(payload.photoData ?? existing?.photoData ?? ''),
             notes: String(payload.notes ?? existing?.notes ?? ''),
             totalGiven: Number(payload.totalGiven ?? existing?.totalGiven ?? 0),
             totalReceived: Number(payload.totalReceived ?? existing?.totalReceived ?? 0),
@@ -683,6 +685,8 @@ export function mergeCloudDocsIntoState(
                 uuid: personUuid,
                 name: personName,
                 phone: '',
+                address: '',
+                photoData: '',
                 notes: '',
                 totalGiven: 0,
                 totalReceived: 0,

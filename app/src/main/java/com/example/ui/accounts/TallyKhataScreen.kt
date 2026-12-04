@@ -1,9 +1,16 @@
 package com.example.ui.accounts
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,8 +26,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.Add
@@ -28,16 +38,20 @@ import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Book
 import androidx.compose.material.icons.filled.CalendarToday
+import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Phone
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.FloatingActionButton
@@ -56,26 +70,28 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import com.example.data.entities.TallyEntryEntity
 import com.example.data.entities.TallyPersonEntity
 import com.example.domain.models.SyncSummary
 import com.example.ui.components.MrShopYellowHeader
 import com.example.ui.components.OfflineStatusBanner
 import com.example.ui.components.StatusPill
-import com.example.ui.theme.DueAmber
-import com.example.ui.theme.DueAmberSoft
 import com.example.ui.theme.ExpenseCoral
 import com.example.ui.theme.ExpenseCoralSoft
 import com.example.ui.theme.PrimaryBlue
@@ -84,8 +100,10 @@ import com.example.ui.theme.ProfitEmerald
 import com.example.ui.theme.ProfitEmeraldSoft
 import com.example.utils.CurrencyFormatter
 import com.example.utils.DateTimeUtils
+import com.example.utils.ImageCompressionHelper
 import com.example.utils.LocalAppLanguage
 import com.example.utils.LocalAppStrings
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 @Composable
@@ -97,7 +115,7 @@ fun TallyKhataScreen(
     canEdit: Boolean,
     onToggleLanguage: () -> Unit,
     onSyncNow: () -> Unit,
-    onSavePerson: (existingUuid: String?, name: String, phone: String, notes: String, onDone: (Result<TallyPersonEntity>) -> Unit) -> Unit,
+    onSavePerson: (existingUuid: String?, name: String, phone: String, address: String, photoData: String, notes: String, onDone: (Result<TallyPersonEntity>) -> Unit) -> Unit,
     onDeletePerson: (personUuid: String, onDone: (Result<Unit>) -> Unit) -> Unit,
     onAddEntry: (personUuid: String, entryType: String, amount: Double, purpose: String, notes: String, entryDate: Long, onDone: (Result<TallyEntryEntity>) -> Unit) -> Unit,
     onDeleteEntry: (entry: TallyEntryEntity, onDone: (Result<Unit>) -> Unit) -> Unit,
@@ -137,7 +155,9 @@ fun TallyKhataScreen(
         val q = searchQuery.trim().lowercase()
         if (q.isBlank()) persons
         else persons.filter {
-            it.name.lowercase().contains(q) || it.phone.lowercase().contains(q)
+            it.name.lowercase().contains(q) ||
+                it.phone.lowercase().contains(q) ||
+                it.address.lowercase().contains(q)
         }
     }
 
@@ -186,13 +206,14 @@ fun TallyKhataScreen(
                 .padding(bottom = innerPadding.calculateBottomPadding())
                 .background(MaterialTheme.colorScheme.background)
         ) {
+            val selectedSubtitle = selectedPerson?.let { p ->
+                listOfNotNull(p.phone.takeIf { it.isNotBlank() }, p.address.takeIf { it.isNotBlank() })
+                    .joinToString(" • ")
+                    .ifBlank { strings.tallyKhataSubtitle }
+            }
             MrShopYellowHeader(
                 title = selectedPerson?.name ?: strings.tallyKhataTitle,
-                subtitle = if (selectedPerson != null) {
-                    selectedPerson.phone.ifBlank { strings.tallyKhataSubtitle }
-                } else {
-                    strings.tallyKhataSubtitle
-                },
+                subtitle = selectedSubtitle ?: strings.tallyKhataSubtitle,
                 isOnline = isOnline,
                 syncSummary = syncSummary,
                 onBack = {
@@ -219,7 +240,7 @@ fun TallyKhataScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    item {
+                    item(contentType = "summary") {
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier.fillMaxWidth()
@@ -241,7 +262,7 @@ fun TallyKhataScreen(
                         }
                     }
 
-                    item {
+                    item(contentType = "search") {
                         OutlinedTextField(
                             value = searchQuery,
                             onValueChange = { searchQuery = it },
@@ -256,7 +277,7 @@ fun TallyKhataScreen(
                     }
 
                     if (filteredPersons.isEmpty()) {
-                        item {
+                        item(contentType = "empty") {
                             Card(
                                 shape = RoundedCornerShape(16.dp),
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -284,7 +305,11 @@ fun TallyKhataScreen(
                             }
                         }
                     } else {
-                        items(filteredPersons, key = { it.uuid }) { person ->
+                        items(
+                            items = filteredPersons,
+                            key = { it.uuid },
+                            contentType = { "tally_person_card" }
+                        ) { person ->
                             val isReceivable = person.netBalance > 0.0
                             val isAdvance = person.netBalance < 0.0
                             val badgeColor = when {
@@ -314,10 +339,16 @@ fun TallyKhataScreen(
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(14.dp)
                                 ) {
+                                    TallyPersonAvatar(
+                                        name = person.name,
+                                        photoData = person.photoData,
+                                        size = 48.dp
+                                    )
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             text = person.name,
@@ -340,7 +371,29 @@ fun TallyKhataScreen(
                                                 Text(
                                                     text = person.phone,
                                                     style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                        if (person.address.isNotBlank()) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.LocationOn,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(13.dp),
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                                Text(
+                                                    text = person.address,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
                                                 )
                                             }
                                         }
@@ -372,7 +425,7 @@ fun TallyKhataScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    item {
+                    item(contentType = "person_header") {
                         Card(
                             shape = RoundedCornerShape(18.dp),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -382,15 +435,45 @@ fun TallyKhataScreen(
                             Column(modifier = Modifier.padding(16.dp)) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
+                                    TallyPersonAvatar(
+                                        name = selectedPerson.name,
+                                        photoData = selectedPerson.photoData,
+                                        size = 58.dp
+                                    )
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             text = selectedPerson.name,
                                             style = MaterialTheme.typography.titleLarge,
                                             fontWeight = FontWeight.Bold
                                         )
+                                        if (selectedPerson.phone.isNotBlank()) {
+                                            Text(
+                                                text = selectedPerson.phone,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        if (selectedPerson.address.isNotBlank()) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.LocationOn,
+                                                    contentDescription = null,
+                                                    tint = PrimaryBlue,
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                                Text(
+                                                    text = selectedPerson.address,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
                                         if (selectedPerson.notes.isNotBlank()) {
                                             Text(
                                                 text = selectedPerson.notes,
@@ -512,7 +595,7 @@ fun TallyKhataScreen(
                         }
                     }
 
-                    item {
+                    item(contentType = "history_header") {
                         Text(
                             text = "${strings.transactionHistory} (${personEntriesWithBalance.size})",
                             style = MaterialTheme.typography.titleMedium,
@@ -521,7 +604,7 @@ fun TallyKhataScreen(
                     }
 
                     if (personEntriesWithBalance.isEmpty()) {
-                        item {
+                        item(contentType = "empty_entries") {
                             Card(
                                 shape = RoundedCornerShape(16.dp),
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -536,7 +619,11 @@ fun TallyKhataScreen(
                             }
                         }
                     } else {
-                        items(personEntriesWithBalance, key = { it.first.uuid }) { (entry, runningBalance) ->
+                        items(
+                            items = personEntriesWithBalance,
+                            key = { it.first.uuid },
+                            contentType = { "tally_entry_card" }
+                        ) { (entry, runningBalance) ->
                             val isGiven = entry.entryType == "GIVEN"
                             val accentColor = if (isGiven) ExpenseCoral else ProfitEmerald
                             val softBg = if (isGiven) ExpenseCoralSoft else ProfitEmeraldSoft
@@ -572,7 +659,6 @@ fun TallyKhataScreen(
 
                                     Spacer(modifier = Modifier.height(8.dp))
 
-                                    // Purpose / Reason (কি পারপাসে বাকি বা জমা)
                                     Text(
                                         text = "${strings.entryPurposeLabel}: ${entry.purpose.ifBlank { "-" }}",
                                         style = MaterialTheme.typography.bodyMedium,
@@ -592,7 +678,6 @@ fun TallyKhataScreen(
                                     HorizontalDivider()
                                     Spacer(modifier = Modifier.height(6.dp))
 
-                                    // Exact Date & Time + Running Balance
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -663,8 +748,8 @@ fun TallyKhataScreen(
         TallyPersonDialog(
             initial = editingPerson,
             onDismiss = { showPersonDialog = false },
-            onSave = { name, phone, notes ->
-                onSavePerson(editingPerson?.uuid, name, phone, notes) { res ->
+            onSave = { name, phone, address, photoData, notes ->
+                onSavePerson(editingPerson?.uuid, name, phone, address, photoData, notes) { res ->
                     res.onSuccess { saved ->
                         showPersonDialog = false
                         selectedPersonUuid = saved.uuid
@@ -751,6 +836,45 @@ fun TallyKhataScreen(
 }
 
 @Composable
+private fun TallyPersonAvatar(
+    name: String,
+    photoData: String,
+    size: Dp
+) {
+    val decoded = remember(photoData) {
+        ImageCompressionHelper.decodeAvatarBitmapCached(photoData)
+    }
+    if (decoded != null) {
+        Image(
+            bitmap = decoded,
+            contentDescription = name,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .size(size)
+                .clip(CircleShape)
+                .border(1.5.dp, PrimaryBlue.copy(alpha = 0.25f), CircleShape)
+        )
+    } else {
+        val initialChar = name.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "?"
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(size)
+                .clip(CircleShape)
+                .background(PrimaryBlueContainer)
+                .border(1.dp, PrimaryBlue.copy(alpha = 0.2f), CircleShape)
+        ) {
+            Text(
+                text = initialChar,
+                style = if (size >= 54.dp) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.ExtraBold,
+                color = PrimaryBlue
+            )
+        }
+    }
+}
+
+@Composable
 private fun TallySummaryTile(
     title: String,
     value: String,
@@ -787,13 +911,63 @@ private fun TallySummaryTile(
 private fun TallyPersonDialog(
     initial: TallyPersonEntity?,
     onDismiss: () -> Unit,
-    onSave: (name: String, phone: String, notes: String) -> Unit
+    onSave: (name: String, phone: String, address: String, photoData: String, notes: String) -> Unit
 ) {
     val strings = LocalAppStrings.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
     var name by remember { mutableStateOf(initial?.name ?: "") }
     var phone by remember { mutableStateOf(initial?.phone ?: "") }
+    var address by remember { mutableStateOf(initial?.address ?: "") }
+    var photoData by remember { mutableStateOf(initial?.photoData ?: "") }
     var notes by remember { mutableStateOf(initial?.notes ?: "") }
+    var processingPhoto by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    val galleryPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            processingPhoto = true
+            scope.launch {
+                val res = ImageCompressionHelper.compressUriToAvatarDataUrl(context, uri)
+                processingPhoto = false
+                res.onSuccess { encoded ->
+                    photoData = encoded
+                }.onFailure { err ->
+                    Toast.makeText(context, err.message ?: "Error", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    val cameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicturePreview()
+    ) { bmp ->
+        if (bmp != null) {
+            processingPhoto = true
+            scope.launch {
+                val res = ImageCompressionHelper.compressBitmapToAvatarDataUrl(bmp)
+                processingPhoto = false
+                res.onSuccess { encoded ->
+                    photoData = encoded
+                }.onFailure { err ->
+                    Toast.makeText(context, err.message ?: "Error", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    val cameraPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            cameraLauncher.launch(null)
+        } else {
+            Toast.makeText(context, strings.cameraPermissionRationale, Toast.LENGTH_SHORT).show()
+        }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -804,7 +978,91 @@ private fun TallyPersonDialog(
             )
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.verticalScroll(rememberScrollState())
+            ) {
+                // Customer Photo Section (Gallery zero-permission Photo Picker + Camera)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        TallyPersonAvatar(
+                            name = name.ifBlank { "?" },
+                            photoData = photoData,
+                            size = 64.dp
+                        )
+                        if (processingPhoto) {
+                            CircularProgressIndicator(
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(28.dp)
+                            )
+                        }
+                    }
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            text = strings.tallyPhotoLabel,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    galleryPicker.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("tally_pick_photo_gallery")
+                            ) {
+                                Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(strings.tallyChooseGallery, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    val granted = ContextCompat.checkSelfPermission(
+                                        context,
+                                        Manifest.permission.CAMERA
+                                    ) == PackageManager.PERMISSION_GRANTED
+                                    if (granted) {
+                                        cameraLauncher.launch(null)
+                                    } else {
+                                        cameraPermLauncher.launch(Manifest.permission.CAMERA)
+                                    }
+                                },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("tally_pick_photo_camera")
+                            ) {
+                                Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(strings.tallyTakePhoto, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                        if (photoData.isNotBlank()) {
+                            TextButton(
+                                onClick = { photoData = "" },
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                                modifier = Modifier.testTag("tally_remove_photo_button")
+                            ) {
+                                Text(strings.tallyRemovePhoto, color = ExpenseCoral)
+                            }
+                        }
+                    }
+                }
+
                 OutlinedTextField(
                     value = name,
                     onValueChange = {
@@ -826,6 +1084,15 @@ private fun TallyPersonDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
+                    value = address,
+                    onValueChange = { address = it },
+                    label = { Text(strings.address) },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("tally_person_address_input")
+                )
+                OutlinedTextField(
                     value = notes,
                     onValueChange = { notes = it },
                     label = { Text(strings.notes) },
@@ -843,9 +1110,10 @@ private fun TallyPersonDialog(
                     if (name.isBlank()) {
                         errorMsg = strings.tallyPersonNameHint
                     } else {
-                        onSave(name, phone, notes)
+                        onSave(name, phone, address, photoData, notes)
                     }
                 },
+                enabled = !processingPhoto,
                 modifier = Modifier.testTag("tally_person_save_button")
             ) {
                 Text(strings.save)

@@ -95,7 +95,15 @@ export async function loadShopState(): Promise<ShopState> {
             ? raw.stockMovements
             : defaults.stockMovements,
           cashBook: Array.isArray(raw.cashBook) ? raw.cashBook : defaults.cashBook,
-          tallyPersons: Array.isArray(raw.tallyPersons) ? raw.tallyPersons : defaults.tallyPersons,
+          tallyPersons: Array.isArray(raw.tallyPersons)
+            ? raw.tallyPersons.map((p) => ({
+                ...p,
+                phone: p.phone ?? '',
+                address: p.address ?? '',
+                photoData: p.photoData ?? '',
+                notes: p.notes ?? '',
+              }))
+            : defaults.tallyPersons,
           tallyEntries: Array.isArray(raw.tallyEntries) ? raw.tallyEntries : defaults.tallyEntries,
           syncQueue: Array.isArray(raw.syncQueue) ? raw.syncQueue : defaults.syncQueue,
           settings: { ...defaults.settings, ...(raw.settings ?? {}) },

@@ -339,7 +339,11 @@ fun ProductsScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    items(pagedProducts, key = { it.id }) { product ->
+                    items(
+                        items = pagedProducts,
+                        key = { it.id },
+                        contentType = { "product_card" }
+                    ) { product ->
                         ProductCard(
                             product = product,
                             settings = settings,
@@ -367,14 +371,15 @@ fun ProductsScreen(
             onBarcodeScanned = { code ->
                 showScanner = false
                 scope.launch {
-                    val found = repository.findProductByBarcode(code)
+                    val found = repository.findProductForProductScreenScan(code)
+                    val normalizedCode = repository.normalizeScannedBarcode(code)
                     if (found != null) {
                         detailProduct = found
                     } else if (canManageProducts) {
-                        editingProduct = ProductEntity(name = "", barcode = code, minStockAlert = settings.defaultMinStockThreshold)
+                        editingProduct = ProductEntity(name = "", barcode = normalizedCode, minStockAlert = settings.defaultMinStockThreshold)
                         showFormDialog = true
                     } else {
-                        Toast.makeText(context, "${strings.barcode}: $code — ${strings.noDataYet}", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, "${strings.barcode}: $normalizedCode — ${strings.noDataYet}", Toast.LENGTH_SHORT).show()
                     }
                 }
             },
@@ -898,7 +903,8 @@ private fun ProductFormDialog(
     if (showInnerScanner) {
         BarcodeScannerDialog(
             onBarcodeScanned = { code ->
-                barcode = code
+                val clean = code.replace(Regex("[\\u0000-\\u001F\\u007F]"), "").trim()
+                barcode = clean
                 showInnerScanner = false
             },
             onDismiss = { showInnerScanner = false }

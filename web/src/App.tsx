@@ -121,7 +121,7 @@ export function App() {
               onClick={() => setAiModalOpen(true)}
               aria-label={t.aiAssistantTitle}
               title={t.aiAssistantTitle}
-              className="lg:hidden inline-flex items-center gap-1 rounded-xl bg-[#0D2B5C] px-2.5 py-1.5 text-xs font-extrabold text-[#FFC400] hover:bg-[#1565C0]"
+              className="inline-flex items-center gap-1 rounded-xl bg-[#0D2B5C] px-2.5 py-1.5 text-xs font-extrabold text-[#FFC400] hover:bg-[#1565C0]"
             >
               <Sparkles className="h-3.5 w-3.5" />
               <span>AI</span>
@@ -185,6 +185,7 @@ export function App() {
               state={store.state}
               t={t}
               onNavigate={navigateTo}
+              onOpenAi={() => setAiModalOpen(true)}
               onDismissLowStockBanner={(sig) =>
                 store.updateSettings({ dismissedLowStockSignature: sig })
               }

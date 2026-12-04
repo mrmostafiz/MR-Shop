@@ -183,6 +183,8 @@ object SyncPayloadMapper {
         put("uuid", p.uuid)
         put("name", p.name)
         put("phone", p.phone)
+        put("address", p.address)
+        put("photoData", p.photoData)
         put("notes", p.notes)
         put("totalGiven", p.totalGiven)
         put("totalReceived", p.totalReceived)

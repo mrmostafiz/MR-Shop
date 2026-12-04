@@ -131,7 +131,11 @@ object BusinessAnalyticsPromptBuilder {
                     p.netBalance < 0.0 -> "Advance/Payable BDT ${fmtMoney(-p.netBalance)}"
                     else -> "Settled BDT 0"
                 }
-                "${p.name}${if (p.phone.isNotBlank()) " (${p.phone})" else ""}: $statusTag [Given=${fmtMoney(p.totalGiven)}, Received=${fmtMoney(p.totalReceived)}]"
+                val contactMeta = listOfNotNull(
+                    p.phone.takeIf { it.isNotBlank() },
+                    p.address.takeIf { it.isNotBlank() }
+                ).joinToString(", ")
+                "${p.name}${if (contactMeta.isNotBlank()) " ($contactMeta)" else ""}: $statusTag [Given=${fmtMoney(p.totalGiven)}, Received=${fmtMoney(p.totalReceived)}]"
             }
 
         val dtFmt = SimpleDateFormat("dd MMM yyyy hh:mm a", Locale.ENGLISH)

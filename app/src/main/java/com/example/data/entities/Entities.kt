@@ -371,6 +371,8 @@ data class TallyPersonEntity(
     val uuid: String = UUID.randomUUID().toString(),
     val name: String,
     val phone: String = "",
+    val address: String = "",
+    val photoData: String = "",
     val notes: String = "",
     val totalGiven: Double = 0.0,
     val totalReceived: Double = 0.0,

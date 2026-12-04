@@ -350,6 +350,8 @@ object BackupHelper {
                 put("uuid", tp.uuid)
                 put("name", tp.name)
                 put("phone", tp.phone)
+                put("address", tp.address)
+                put("photoData", tp.photoData)
                 put("notes", tp.notes)
                 put("totalGiven", tp.totalGiven)
                 put("totalReceived", tp.totalReceived)
@@ -1123,6 +1125,8 @@ object BackupHelper {
                             uuid = uuid,
                             name = o.optString("name", existing?.name ?: "Person"),
                             phone = o.optString("phone"),
+                            address = o.optString("address", existing?.address ?: ""),
+                            photoData = o.optString("photoData", existing?.photoData ?: ""),
                             notes = o.optString("notes"),
                             totalGiven = o.optDouble("totalGiven", 0.0),
                             totalReceived = o.optDouble("totalReceived", 0.0),

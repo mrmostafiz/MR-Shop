@@ -11,6 +11,11 @@ import {
   isModelFallbackEligibleError,
   parseGeminiSseLine,
 } from '../src/ai/aiHelpers.ts';
+import {
+  extractScanCandidates,
+  findProductByScan,
+  normalizeBarcodeInput,
+} from '../src/utils/barcodeMatch.ts';
 
 function sampleState(nowMs) {
   return {
@@ -148,6 +153,8 @@ function sampleState(nowMs) {
         uuid: 'tp1',
         name: 'Tariq Mia',
         phone: '01911223344',
+        address: 'Motijheel Shop 12, Dhaka',
+        photoData: 'data:image/jpeg;base64,/9j/4AAQSkZJRg==',
         notes: 'Market neighbor',
         totalGiven: 1500,
         totalReceived: 500,
@@ -232,17 +239,20 @@ test('buildBusinessContext computes accurate live sales, net profit, dues, stock
 
   assert.match(summary.promptContext, /Anker 65W GaN/);
   assert.match(summary.promptContext, /Tariq Mia/);
+  assert.match(summary.promptContext, /Motijheel Shop 12, Dhaka/);
   assert.match(summary.promptContext, /নগদ ধার ও চার্জার বাকি/);
   assert.match(summary.promptContext, /8,500/);
 });
 
-test('parsePlainBackupJson extracts tallyPersons and tallyEntries arrays', () => {
+test('parsePlainBackupJson extracts tallyPersons (including address & photoData) and tallyEntries arrays', () => {
   const nowMs = Date.now();
   const state = sampleState(nowMs);
   const json = JSON.stringify({ schemaVersion: 2, data: state });
   const parsed = parsePlainBackupJson(json);
 
   assert.equal(parsed.tallyPersons?.length, 1);
+  assert.equal(parsed.tallyPersons?.[0].address, 'Motijheel Shop 12, Dhaka');
+  assert.equal(parsed.tallyPersons?.[0].photoData, 'data:image/jpeg;base64,/9j/4AAQSkZJRg==');
   assert.equal(parsed.tallyEntries?.length, 2);
   assert.equal(parsed.tallyEntries?.[0].purpose, 'নগদ ধার ও চার্জার বাকি');
 });
@@ -267,4 +277,33 @@ test('parseGeminiSseLine extracts Bengali streaming text and detects App Check e
   );
   assert.equal(isModelFallbackEligibleError(new Error('[429] Resource exhausted')), true);
   assert.equal(isModelFallbackEligibleError(new Error('[400] API key not valid')), false);
+});
+
+test('barcodeMatch normalizes control chars and matches UPC-A/EAN-13/SKU/JSON QR codes', () => {
+  const products = [
+    {
+      ...sampleState(Date.now()).products[0],
+      barcode: '012345678905',
+      sku: 'ANK-65',
+      serialOrImei: 'SN-7788',
+      status: 'ACTIVE',
+    },
+    {
+      ...sampleState(Date.now()).products[0],
+      uuid: 'p2',
+      name: 'Old Cable',
+      barcode: '9998887776661',
+      sku: 'OLD-1',
+      status: 'INACTIVE',
+    },
+  ];
+
+  assert.equal(normalizeBarcodeInput('\u0002012345678905\r\n'), '012345678905');
+  assert.ok(extractScanCandidates('012345678905').includes('0012345678905'));
+  assert.equal(findProductByScan(products, '\u00020012345678905\n')?.uuid, 'p1');
+  assert.equal(findProductByScan(products, 'ank-65')?.uuid, 'p1');
+  assert.equal(findProductByScan(products, 'sn-7788')?.uuid, 'p1');
+  assert.equal(findProductByScan(products, '{"barcode":"012345678905"}')?.uuid, 'p1');
+  assert.equal(findProductByScan(products, '9998887776661', true), undefined);
+  assert.equal(findProductByScan(products, '9998887776661', false)?.uuid, 'p2');
 });

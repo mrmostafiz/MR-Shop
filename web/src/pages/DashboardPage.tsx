@@ -8,6 +8,7 @@ import {
   Receipt,
   ShoppingBag,
   SlidersHorizontal,
+  Sparkles,
   TrendingUp,
   Wallet,
   X,
@@ -20,6 +21,7 @@ interface Props {
   state: ShopState;
   t: WebStrings;
   onNavigate: (tab: NavTab, focusProductUuid?: string, showLowStock?: boolean) => void;
+  onOpenAi: () => void;
   onDismissLowStockBanner: (signature: string) => void;
   onUpdateThresholdSettings: (params: {
     defaultThreshold: number;
@@ -33,6 +35,7 @@ export function DashboardPage({
   state,
   t,
   onNavigate,
+  onOpenAi,
   onDismissLowStockBanner,
   onUpdateThresholdSettings,
 }: Props) {
@@ -68,49 +71,60 @@ export function DashboardPage({
     setThresholdModalOpen(false);
   }
 
-  const startOfToday = new Date();
-  startOfToday.setHours(0, 0, 0, 0);
-  const todayMs = startOfToday.getTime();
-
-  const todaySales = state.sales
-    .filter((s) => s.saleDate >= todayMs)
-    .reduce((sum, s) => sum + s.grandTotal, 0);
-  const todayGrossProfit = state.sales
-    .filter((s) => s.saleDate >= todayMs)
-    .reduce((sum, s) => sum + s.grossProfit, 0);
-  const todayExpenses = state.expenses
-    .filter((e) => e.expenseDate >= todayMs)
-    .reduce((sum, e) => sum + e.amount, 0);
-  const netProfit = todayGrossProfit - todayExpenses;
-
-  const totalDue = state.customers.reduce((sum, c) => sum + Math.max(0, c.totalDue), 0);
   const alertSummary = useMemo(
     () => evaluateInventoryAlerts(state.products, state.settings),
     [state.products, state.settings]
   );
-  const cashBalance = state.cashBook.length > 0 ? state.cashBook[0].balanceAfter : 0;
 
-  // Build 7-day chart buckets
-  const days = Array.from({ length: 7 }, (_, idx) => {
-    const d = new Date(todayMs - (6 - idx) * 86400_000);
-    const start = d.getTime();
-    const end = start + 86400_000;
-    const salesTotal = state.sales
-      .filter((s) => s.saleDate >= start && s.saleDate < end)
-      .reduce((acc, s) => acc + s.grandTotal, 0);
-    const expenseTotal = state.expenses
-      .filter((e) => e.expenseDate >= start && e.expenseDate < end)
-      .reduce((acc, e) => acc + e.amount, 0);
+  const { todaySales, netProfit, totalDue, cashBalance, days, chartMax } = useMemo(() => {
+    const startOfToday = new Date();
+    startOfToday.setHours(0, 0, 0, 0);
+    const todayMs = startOfToday.getTime();
+
+    const tSales = state.sales
+      .filter((s) => s.saleDate >= todayMs)
+      .reduce((sum, s) => sum + s.grandTotal, 0);
+    const tGrossProfit = state.sales
+      .filter((s) => s.saleDate >= todayMs)
+      .reduce((sum, s) => sum + s.grossProfit, 0);
+    const tExpenses = state.expenses
+      .filter((e) => e.expenseDate >= todayMs)
+      .reduce((sum, e) => sum + e.amount, 0);
+
+    const dueSum = state.customers.reduce((sum, c) => sum + Math.max(0, c.totalDue), 0);
+    const cashBal = state.cashBook.length > 0 ? state.cashBook[0].balanceAfter : 0;
+
+    const chartDays = Array.from({ length: 7 }, (_, idx) => {
+      const d = new Date(todayMs - (6 - idx) * 86400_000);
+      const start = d.getTime();
+      const end = start + 86400_000;
+      const salesTotal = state.sales
+        .filter((s) => s.saleDate >= start && s.saleDate < end)
+        .reduce((acc, s) => acc + s.grandTotal, 0);
+      const expenseTotal = state.expenses
+        .filter((e) => e.expenseDate >= start && e.expenseDate < end)
+        .reduce((acc, e) => acc + e.amount, 0);
+      return {
+        dayMs: start,
+        label: d.toLocaleDateString(state.settings.language === 'bn' ? 'bn-BD' : 'en-US', {
+          weekday: 'short',
+        }),
+        salesTotal,
+        expenseTotal,
+      };
+    });
+    const maxVal = Math.max(1, ...chartDays.flatMap((d) => [d.salesTotal, d.expenseTotal]));
+
     return {
-      dayMs: start,
-      label: d.toLocaleDateString(state.settings.language === 'bn' ? 'bn-BD' : 'en-US', {
-        weekday: 'short',
-      }),
-      salesTotal,
-      expenseTotal,
+      todaySales: tSales,
+      netProfit: tGrossProfit - tExpenses,
+      totalDue: dueSum,
+      cashBalance: cashBal,
+      days: chartDays,
+      chartMax: maxVal,
     };
-  });
-  const chartMax = Math.max(1, ...days.flatMap((d) => [d.salesTotal, d.expenseTotal]));
+  }, [state.sales, state.expenses, state.customers, state.cashBook, state.settings.language]);
+
   const isCritical = alertSummary.outOfStockCount > 0;
 
   return (
@@ -286,13 +300,27 @@ export function DashboardPage({
       {/* Quick Actions */}
       <div className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm">
         <h2 className="mb-3 text-sm font-bold text-[#0D2B5C]">{t.quickActions}</h2>
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
           <button
             onClick={() => onNavigate('pos')}
             className="flex items-center justify-center gap-2 rounded-xl bg-[#1565C0] px-4 py-3 text-sm font-bold text-white shadow-sm hover:bg-[#0D2B5C]"
           >
             <ShoppingBag className="h-4 w-4" />
             {t.newSale}
+          </button>
+          <button
+            onClick={onOpenAi}
+            className="flex items-center justify-center gap-2 rounded-xl border border-indigo-200 bg-[#0D2B5C] px-4 py-3 text-sm font-bold text-[#FFC400] shadow-sm hover:bg-[#1565C0]"
+          >
+            <Sparkles className="h-4 w-4" />
+            {t.aiAssistantTitle}
+          </button>
+          <button
+            onClick={() => onNavigate('tally')}
+            className="flex items-center justify-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-3 text-sm font-bold text-[#059669] hover:bg-emerald-100/70"
+          >
+            <BookText className="h-4 w-4" />
+            {t.navTallyKhata}
           </button>
           <button
             onClick={() => onNavigate('products')}
@@ -314,13 +342,6 @@ export function DashboardPage({
           >
             <ArrowUpRight className="h-4 w-4" />
             {t.collectDue}
-          </button>
-          <button
-            onClick={() => onNavigate('tally')}
-            className="col-span-2 sm:col-span-1 flex items-center justify-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-3 text-sm font-bold text-[#059669] hover:bg-emerald-100/70"
-          >
-            <BookText className="h-4 w-4" />
-            {t.navTallyKhata}
           </button>
         </div>
       </div>

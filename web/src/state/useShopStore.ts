@@ -127,8 +127,23 @@ export function useShopStore() {
 
   useEffect(() => {
     if (!loaded) return;
-    saveShopState(state);
+    const timer = window.setTimeout(() => {
+      void saveShopState(state);
+    }, 250);
+    return () => window.clearTimeout(timer);
   }, [state, loaded]);
+
+  useEffect(() => {
+    const flush = () => {
+      void saveShopState(stateRef.current);
+    };
+    window.addEventListener('beforeunload', flush);
+    window.addEventListener('pagehide', flush);
+    return () => {
+      window.removeEventListener('beforeunload', flush);
+      window.removeEventListener('pagehide', flush);
+    };
+  }, []);
 
   useEffect(() => {
     const onOnline = () => {
@@ -703,7 +718,14 @@ export function useShopStore() {
   }, []);
 
   const upsertTallyPerson = useCallback(
-    (input: { uuid?: string; name: string; phone: string; notes: string }): TallyPerson | null => {
+    (input: {
+      uuid?: string;
+      name: string;
+      phone: string;
+      address?: string;
+      photoData?: string;
+      notes: string;
+    }): TallyPerson | null => {
       const cleanName = input.name.trim();
       if (!cleanName) return null;
       let savedPerson: TallyPerson | null = null;
@@ -714,6 +736,8 @@ export function useShopStore() {
           uuid: existing?.uuid ?? uid(),
           name: cleanName,
           phone: input.phone.trim(),
+          address: (input.address ?? '').trim(),
+          photoData: (input.photoData ?? '').trim(),
           notes: input.notes.trim(),
           totalGiven: existing?.totalGiven ?? 0,
           totalReceived: existing?.totalReceived ?? 0,

@@ -6,6 +6,8 @@ import { formatBdt, formatDateTime, type WebStrings } from '../i18n/strings';
 import type { Product, Sale, ShopState } from '../types';
 import { isProductBelowThreshold } from '../utils/inventoryAlerts';
 
+import { findProductByScan, normalizeBarcodeInput } from '../utils/barcodeMatch';
+
 interface Props {
   state: ShopState;
   t: WebStrings;
@@ -61,50 +63,6 @@ export function PosPage({ state, t, onCompleteSale }: Props) {
   const paidAmount = paidInput === '' ? grandTotal : Math.max(0, Math.min(grandTotal, Number(paidInput) || 0));
   const dueAmount = Math.max(0, grandTotal - paidAmount);
 
-  function extractScanCandidates(rawCode: string): string[] {
-    const trimmed = rawCode.trim();
-    if (!trimmed) return [];
-    const set = new Set<string>([trimmed]);
-    if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
-      try {
-        const parsed = JSON.parse(trimmed) as Record<string, unknown>;
-        for (const key of ['barcode', 'sku', 'code', 'serial', 'serialOrImei', 'imei']) {
-          const val = parsed[key];
-          if (typeof val === 'string' && val.trim()) set.add(val.trim());
-        }
-      } catch {
-        // not JSON
-      }
-    }
-    for (const part of trimmed.split(/[\n;|,]/)) {
-      const clean = part.trim();
-      const idx = Math.min(
-        clean.indexOf('=') > 0 ? clean.indexOf('=') : Infinity,
-        clean.indexOf(':') > 0 ? clean.indexOf(':') : Infinity
-      );
-      if (Number.isFinite(idx)) {
-        const value = clean.slice(idx + 1).trim();
-        if (value) set.add(value);
-      }
-    }
-    return Array.from(set);
-  }
-
-  function findProductForScan(rawCode: string): Product | undefined {
-    const candidates = extractScanCandidates(rawCode).map((c) => c.toLowerCase());
-    for (const candidate of candidates) {
-      const match = state.products.find(
-        (p) =>
-          p.status === 'ACTIVE' &&
-          ((p.barcode && p.barcode.trim().toLowerCase() === candidate) ||
-            (p.sku && p.sku.trim().toLowerCase() === candidate) ||
-            (p.serialOrImei && p.serialOrImei.trim().toLowerCase() === candidate))
-      );
-      if (match) return match;
-    }
-    return undefined;
-  }
-
   function addToCartChecked(prod: Product): { ok: boolean; text: string } {
     if (prod.currentStock <= 0) {
       return { ok: false, text: `${t.outOfStockMsg}: ${prod.name}` };
@@ -133,15 +91,16 @@ export function PosPage({ state, t, onCompleteSale }: Props) {
   }
 
   function handleBarcodeMatch(code: string, keepOpen = false) {
-    const match = findProductForScan(code);
+    const match = findProductByScan(state.products, code, true);
     if (match) {
       const feedback = addToCartChecked(match);
       setScanFeedback(feedback);
       setSearch('');
     } else {
-      setScanFeedback({ ok: false, text: `${t.productNotFoundMsg}: ${code}` });
+      const cleanCode = normalizeBarcodeInput(code);
+      setScanFeedback({ ok: false, text: `${t.productNotFoundMsg}: ${cleanCode}` });
       if (!keepOpen) {
-        setSearch(code);
+        setSearch(cleanCode);
       }
     }
     if (!keepOpen) {
@@ -183,7 +142,7 @@ export function PosPage({ state, t, onCompleteSale }: Props) {
                 onChange={(e) => setSearch(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && search.trim()) {
-                    const exact = findProductForScan(search);
+                    const exact = findProductByScan(state.products, search, true);
                     if (exact) {
                       e.preventDefault();
                       addToCartChecked(exact);

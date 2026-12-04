@@ -998,12 +998,14 @@ class MainViewModel(val repository: ShopRepository) : ViewModel() {
         existingUuid: String?,
         name: String,
         phone: String,
+        address: String,
+        photoData: String,
         notes: String,
         onDone: (Result<TallyPersonEntity>) -> Unit = {}
     ) {
         val actor = currentUser.value ?: return
         viewModelScope.launch {
-            onDone(repository.saveTallyPerson(actor, existingUuid, name, phone, notes))
+            onDone(repository.saveTallyPerson(actor, existingUuid, name, phone, address, photoData, notes))
         }
     }
 

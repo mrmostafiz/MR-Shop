@@ -70,9 +70,20 @@ class TallyKhataAndAiTest {
         repo.ensureSeeded()
         val admin = (repo.login("admin", "ChangeMe123!") as AuthResult.Success).user
 
-        val personRes = repo.saveTallyPerson(admin, null, "Kamal Hossain", "01711000111", "Regular customer")
+        val samplePhoto = "data:image/jpeg;base64," + "A".repeat(12000)
+        val personRes = repo.saveTallyPerson(
+            actor = admin,
+            existingUuid = null,
+            name = "Kamal Hossain",
+            phone = "01711000111",
+            address = "Gulistan Shop 14, Dhaka",
+            photoData = samplePhoto,
+            notes = "Regular customer"
+        )
         assertTrue(personRes.isSuccess)
         val person = personRes.getOrThrow()
+        assertEquals("Gulistan Shop 14, Dhaka", person.address)
+        assertEquals(samplePhoto, person.photoData)
 
         val stamp1 = 1_760_000_000_000L
         val stamp2 = 1_760_005_400_000L
@@ -156,13 +167,49 @@ class TallyKhataAndAiTest {
         val syncedEntry = db.tallyEntryDao().findByUuid("tally-entry-1")!!
         val jsonRoundTrip = JSONObject(SyncPayloadMapper.tallyEntryToJson(syncedEntry))
         assertEquals("USB-C Cable Credit", jsonRoundTrip.getString("purpose"))
+
+        val largePhoto = "data:image/jpeg;base64," + "B".repeat(12000)
+        val personPayload = JSONObject().apply {
+            put("uuid", "tally-person-photo")
+            put("name", "Salma Akter")
+            put("phone", "01755667788")
+            put("address", "Mirpur 10, Dhaka")
+            put("photoData", largePhoto)
+            put("notes", "VIP")
+            put("createdAt", 6000L)
+            put("updatedAt", 6000L)
+        }.toString()
+        val cloudPerson = ShopRecordCloud(
+            id = "tally-person-photo",
+            entityType = "TALLY_PERSONS",
+            entityUuid = "tally-person-photo",
+            operation = "UPSERT",
+            payloadSummary = personPayload,
+            sourceDevice = "Web_device",
+            updatedAt = Date(6000L)
+        )
+        assertEquals(1, firebaseRepo.mergeCloudRecordsIntoDb(db, listOf(cloudPerson), "uid1", "Android_self"))
+        val syncedWithPhoto = db.tallyPersonDao().findByUuid("tally-person-photo")!!
+        assertEquals("Mirpur 10, Dhaka", syncedWithPhoto.address)
+        assertEquals(largePhoto, syncedWithPhoto.photoData)
+        val personJson = JSONObject(SyncPayloadMapper.tallyPersonToJson(syncedWithPhoto))
+        assertEquals("Mirpur 10, Dhaka", personJson.getString("address"))
+        assertEquals(largePhoto, personJson.getString("photoData"))
     }
 
     @Test
     fun `backup helper round-trips tally persons and tally entries`() = runTest {
         repo.ensureSeeded()
         val admin = (repo.login("admin", "ChangeMe123!") as AuthResult.Success).user
-        val p = repo.saveTallyPerson(admin, null, "Hasan Ali", "01811223344", "Market shop").getOrThrow()
+        val p = repo.saveTallyPerson(
+            actor = admin,
+            existingUuid = null,
+            name = "Hasan Ali",
+            phone = "01811223344",
+            address = "New Market Gate 2",
+            photoData = "data:image/jpeg;base64,/9j/4AAQSkZJRg==",
+            notes = "Market shop"
+        ).getOrThrow()
         repo.addTallyEntry(admin, p.uuid, "GIVEN", 750.0, "Battery pack due", "", 1_760_000_000_000L).getOrThrow()
 
         val json = BackupHelper.buildFullBackupWithStats(db).jsonString
@@ -176,7 +223,9 @@ class TallyKhataAndAiTest {
 
         val restored = BackupHelper.restoreFromJson(db, json)
         assertTrue(restored.isSuccess)
-        assertEquals(1, db.tallyPersonDao().getAll().size)
+        val restoredPerson = db.tallyPersonDao().getAll().single()
+        assertEquals("New Market Gate 2", restoredPerson.address)
+        assertEquals("data:image/jpeg;base64,/9j/4AAQSkZJRg==", restoredPerson.photoData)
         assertEquals("Battery pack due", db.tallyEntryDao().getAll().first().purpose)
     }
 
@@ -256,7 +305,16 @@ class TallyKhataAndAiTest {
             )
         )
         val tallyPersons = listOf(
-            TallyPersonEntity(uuid = "tp1", name = "Tariq", totalGiven = 1000.0, totalReceived = 200.0, netBalance = 800.0, lastEntryAt = now)
+            TallyPersonEntity(
+                uuid = "tp1",
+                name = "Tariq",
+                phone = "01900112233",
+                address = "Uttara Sector 7",
+                totalGiven = 1000.0,
+                totalReceived = 200.0,
+                netBalance = 800.0,
+                lastEntryAt = now
+            )
         )
         val tallyEntries = listOf(
             TallyEntryEntity(
@@ -291,7 +349,62 @@ class TallyKhataAndAiTest {
         assertEquals(800.0, summary.tallyNetReceivable, 0.01)
         assertEquals(1, summary.lowStockCount)
         assertTrue(summary.promptContext.contains("Neckband credit"))
+        assertTrue(summary.promptContext.contains("Uttara Sector 7"))
         assertTrue(summary.promptContext.contains("Anker 65W GaN"))
         assertTrue(summary.promptContext.contains("8,500"))
+    }
+
+    @Test
+    fun `barcode scan matching handles UPC-A vs EAN-13, whitespace, control chars, JSON QR, and inactive products`() = runTest {
+        repo.ensureSeeded()
+        val admin = (repo.login("admin", "ChangeMe123!") as AuthResult.Success).user
+
+        val activeProd = repo.saveProduct(
+            admin,
+            ProductEntity(
+                uuid = "prod-scan-1",
+                name = "Baseus 20W Charger",
+                sku = "BS-20W",
+                barcode = "012345678905", // 12-digit UPC-A
+                serialOrImei = "IMEI-998877",
+                purchasePrice = 600.0,
+                sellingPrice = 950.0,
+                currentStock = 10,
+                status = "ACTIVE"
+            )
+        ).getOrThrow()
+
+        val inactiveProd = repo.saveProduct(
+            admin,
+            ProductEntity(
+                uuid = "prod-scan-2",
+                name = "Archived Earphone",
+                sku = "ARC-1",
+                barcode = "8801234567890",
+                purchasePrice = 200.0,
+                sellingPrice = 350.0,
+                currentStock = 0,
+                status = "INACTIVE"
+            )
+        ).getOrThrow()
+
+        // EAN-13 leading-zero variant + newline/control chars
+        assertEquals(activeProd.uuid, repo.findProductForPosScan("\u00020012345678905\r\n")?.uuid)
+        // Whitespace inside scanned string
+        assertEquals(activeProd.uuid, repo.findProductForPosScan(" 0123 4567 8905 ")?.uuid)
+        // SKU / Serial case-insensitive
+        assertEquals(activeProd.uuid, repo.findProductForPosScan("bs-20w")?.uuid)
+        assertEquals(activeProd.uuid, repo.findProductForPosScan("imei-998877")?.uuid)
+        // JSON QR payload
+        assertEquals(activeProd.uuid, repo.findProductForPosScan("""{"barcode":"0012345678905","name":"Baseus"}""")?.uuid)
+        // URL QR payload
+        assertEquals(activeProd.uuid, repo.findProductForPosScan("https://shop.example/p/012345678905?ref=qr")?.uuid)
+
+        // Inactive product ignored by POS, found by Product Screen edit scan
+        assertEquals(null, repo.findProductForPosScan("8801234567890"))
+        assertEquals(inactiveProd.uuid, repo.findProductForProductScreenScan("8801234567890")?.uuid)
+
+        // Normalize helper strips GS1/control characters cleanly
+        assertEquals("8801234567890", repo.normalizeScannedBarcode("\u00028801234567890\u0003\n"))
     }
 }

@@ -1,10 +1,12 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   ArrowDownLeft,
   ArrowUpRight,
   BookText,
   Calendar,
+  Camera,
   Clock,
+  MapPin,
   Pencil,
   Phone,
   Plus,
@@ -24,6 +26,8 @@ interface Props {
     uuid?: string;
     name: string;
     phone: string;
+    address?: string;
+    photoData?: string;
     notes: string;
   }) => TallyPerson | null;
   onDeletePerson: (personUuid: string) => void;
@@ -36,6 +40,76 @@ interface Props {
     entryDate?: number;
   }) => TallyEntry | null;
   onDeleteEntry: (entryUuid: string) => void;
+}
+
+const AVATAR_MAX_CHARS = 14_000;
+
+async function compressImageFileToAvatarDataUrl(file: File): Promise<string> {
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Failed to load image'));
+      el.src = objectUrl;
+    });
+
+    const side = Math.max(1, Math.min(img.naturalWidth || img.width, img.naturalHeight || img.height));
+    const sx = Math.max(0, Math.floor(((img.naturalWidth || img.width) - side) / 2));
+    const sy = Math.max(0, Math.floor(((img.naturalHeight || img.height) - side) / 2));
+
+    const attempts: Array<{ dim: number; qualities: number[] }> = [
+      { dim: 192, qualities: [0.76, 0.6, 0.44, 0.32] },
+      { dim: 144, qualities: [0.55, 0.4, 0.28] },
+    ];
+
+    let lastUrl = '';
+    for (const { dim, qualities } of attempts) {
+      const canvas = document.createElement('canvas');
+      canvas.width = dim;
+      canvas.height = dim;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) break;
+      ctx.drawImage(img, sx, sy, side, side, 0, 0, dim, dim);
+      for (const q of qualities) {
+        lastUrl = canvas.toDataURL('image/jpeg', q);
+        if (lastUrl.length <= AVATAR_MAX_CHARS) {
+          return lastUrl;
+        }
+      }
+    }
+    return lastUrl;
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
+function TallyAvatar({
+  name,
+  photoData,
+  sizeClass = 'h-11 w-11 text-sm',
+}: {
+  name: string;
+  photoData?: string;
+  sizeClass?: string;
+}) {
+  if (photoData && photoData.startsWith('data:image/')) {
+    return (
+      <img
+        src={photoData}
+        alt={name}
+        className={`${sizeClass} shrink-0 rounded-full object-cover border border-[#1565C0]/25 bg-blue-50`}
+      />
+    );
+  }
+  const initial = (name.trim()[0] ?? '?').toUpperCase();
+  return (
+    <div
+      className={`${sizeClass} shrink-0 rounded-full bg-blue-50 text-[#1565C0] border border-[#1565C0]/20 flex items-center justify-center font-extrabold`}
+    >
+      {initial}
+    </div>
+  );
 }
 
 export function TallyKhataPage({
@@ -56,7 +130,11 @@ export function TallyKhataPage({
   const [editingPerson, setEditingPerson] = useState<TallyPerson | null>(null);
   const [personName, setPersonName] = useState('');
   const [personPhone, setPersonPhone] = useState('');
+  const [personAddress, setPersonAddress] = useState('');
+  const [personPhotoData, setPersonPhotoData] = useState('');
   const [personNotes, setPersonNotes] = useState('');
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
 
   const [entryModalType, setEntryModalType] = useState<'GIVEN' | 'RECEIVED' | null>(null);
   const [entryAmount, setEntryAmount] = useState('');
@@ -88,7 +166,10 @@ export function TallyKhataPage({
       .sort((a, b) => b.lastEntryAt - a.lastEntryAt || b.updatedAt - a.updatedAt);
     if (!q) return list;
     return list.filter(
-      (p) => p.name.toLowerCase().includes(q) || p.phone.toLowerCase().includes(q)
+      (p) =>
+        p.name.toLowerCase().includes(q) ||
+        p.phone.toLowerCase().includes(q) ||
+        (p.address ?? '').toLowerCase().includes(q)
     );
   }, [state.tallyPersons, searchQuery]);
 
@@ -109,7 +190,10 @@ export function TallyKhataPage({
     setEditingPerson(null);
     setPersonName('');
     setPersonPhone('');
+    setPersonAddress('');
+    setPersonPhotoData('');
     setPersonNotes('');
+    setPhotoBusy(false);
     setPersonModalOpen(true);
   }
 
@@ -117,8 +201,24 @@ export function TallyKhataPage({
     setEditingPerson(person);
     setPersonName(person.name);
     setPersonPhone(person.phone);
+    setPersonAddress(person.address ?? '');
+    setPersonPhotoData(person.photoData ?? '');
     setPersonNotes(person.notes);
+    setPhotoBusy(false);
     setPersonModalOpen(true);
+  }
+
+  async function handlePhotoSelected(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setPhotoBusy(true);
+    try {
+      const encoded = await compressImageFileToAvatarDataUrl(file);
+      if (encoded) setPersonPhotoData(encoded);
+    } finally {
+      setPhotoBusy(false);
+    }
   }
 
   function openAddEntryModal(type: 'GIVEN' | 'RECEIVED') {
@@ -198,23 +298,32 @@ export function TallyKhataPage({
                   <button
                     key={p.uuid}
                     onClick={() => setSelectedPersonUuid(p.uuid)}
-                    className={`flex w-full items-center justify-between rounded-2xl border p-3.5 text-left transition ${
+                    className={`flex w-full items-center justify-between gap-3 rounded-2xl border p-3.5 text-left transition ${
                       isSelected
                         ? 'border-[#1565C0] bg-blue-50/60 shadow-sm'
                         : 'border-gray-200 bg-white hover:border-gray-300'
                     }`}
                   >
-                    <div className="min-w-0 pr-3">
-                      <p className="truncate text-sm font-extrabold text-[#0D2B5C]">{p.name}</p>
-                      {p.phone && (
-                        <p className="mt-0.5 flex items-center gap-1 text-[11px] text-gray-500">
-                          <Phone className="h-3 w-3" />
-                          {p.phone}
+                    <div className="flex min-w-0 flex-1 items-center gap-3">
+                      <TallyAvatar name={p.name} photoData={p.photoData} sizeClass="h-11 w-11 text-sm" />
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-extrabold text-[#0D2B5C]">{p.name}</p>
+                        {p.phone && (
+                          <p className="mt-0.5 flex items-center gap-1 truncate text-[11px] text-gray-500">
+                            <Phone className="h-3 w-3 shrink-0" />
+                            <span className="truncate">{p.phone}</span>
+                          </p>
+                        )}
+                        {p.address && (
+                          <p className="mt-0.5 flex items-center gap-1 truncate text-[11px] text-gray-500">
+                            <MapPin className="h-3 w-3 shrink-0 text-[#1565C0]" />
+                            <span className="truncate">{p.address}</span>
+                          </p>
+                        )}
+                        <p className="mt-1 text-[10px] text-gray-400">
+                          {formatDate(p.lastEntryAt, lang)} • {formatTime(p.lastEntryAt, lang)}
                         </p>
-                      )}
-                      <p className="mt-1 text-[10px] text-gray-400">
-                        {formatDate(p.lastEntryAt, lang)} • {formatTime(p.lastEntryAt, lang)}
-                      </p>
+                      </div>
                     </div>
                     <div className="shrink-0 text-right">
                       <p
@@ -258,18 +367,34 @@ export function TallyKhataPage({
               {/* Person Header Card */}
               <div className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm">
                 <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <h3 className="text-base font-extrabold text-[#0D2B5C]">
-                      {selectedPerson.name}
-                    </h3>
-                    {selectedPerson.phone && (
-                      <p className="text-xs text-gray-600">{selectedPerson.phone}</p>
-                    )}
-                    {selectedPerson.notes && (
-                      <p className="mt-0.5 text-xs text-gray-500">{selectedPerson.notes}</p>
-                    )}
+                  <div className="flex min-w-0 items-start gap-3">
+                    <TallyAvatar
+                      name={selectedPerson.name}
+                      photoData={selectedPerson.photoData}
+                      sizeClass="h-14 w-14 text-lg"
+                    />
+                    <div className="min-w-0">
+                      <h3 className="text-base font-extrabold text-[#0D2B5C]">
+                        {selectedPerson.name}
+                      </h3>
+                      {selectedPerson.phone && (
+                        <p className="mt-0.5 flex items-center gap-1 text-xs text-gray-600">
+                          <Phone className="h-3.5 w-3.5 text-[#1565C0]" />
+                          {selectedPerson.phone}
+                        </p>
+                      )}
+                      {selectedPerson.address && (
+                        <p className="mt-0.5 flex items-center gap-1 text-xs text-gray-600">
+                          <MapPin className="h-3.5 w-3.5 shrink-0 text-[#1565C0]" />
+                          <span>{selectedPerson.address}</span>
+                        </p>
+                      )}
+                      {selectedPerson.notes && (
+                        <p className="mt-0.5 text-xs text-gray-500">{selectedPerson.notes}</p>
+                      )}
+                    </div>
                   </div>
-                  <div className="flex items-center gap-1">
+                  <div className="flex shrink-0 items-center gap-1">
                     <button
                       onClick={() => openEditPersonModal(selectedPerson)}
                       className="rounded-lg p-2 text-gray-500 hover:bg-gray-100 hover:text-[#1565C0]"
@@ -451,17 +576,19 @@ export function TallyKhataPage({
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              if (!personName.trim()) return;
+              if (!personName.trim() || photoBusy) return;
               const saved = onUpsertPerson({
                 uuid: editingPerson?.uuid,
                 name: personName,
                 phone: personPhone,
+                address: personAddress,
+                photoData: personPhotoData,
                 notes: personNotes,
               });
               if (saved) setSelectedPersonUuid(saved.uuid);
               setPersonModalOpen(false);
             }}
-            className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl space-y-3 text-xs"
+            className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl space-y-3 text-xs"
           >
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-extrabold text-[#0D2B5C]">
@@ -476,6 +603,45 @@ export function TallyKhataPage({
               </button>
             </div>
 
+            {/* Customer Photo Picker */}
+            <div className="flex items-center gap-3 rounded-xl border border-gray-200 bg-gray-50/70 p-3">
+              <TallyAvatar
+                name={personName || '?'}
+                photoData={personPhotoData}
+                sizeClass="h-14 w-14 text-lg"
+              />
+              <div className="flex-1 space-y-1.5">
+                <p className="font-bold text-[#0D2B5C]">{t.tallyPhotoLabel}</p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    ref={photoInputRef}
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => void handlePhotoSelected(e)}
+                  />
+                  <button
+                    type="button"
+                    disabled={photoBusy}
+                    onClick={() => photoInputRef.current?.click()}
+                    className="inline-flex items-center gap-1 rounded-lg border border-[#1565C0]/30 bg-white px-2.5 py-1.5 font-bold text-[#1565C0] hover:bg-blue-50 disabled:opacity-50"
+                  >
+                    <Camera className="h-3.5 w-3.5" />
+                    {photoBusy ? '...' : t.tallyChoosePhoto}
+                  </button>
+                  {personPhotoData && (
+                    <button
+                      type="button"
+                      onClick={() => setPersonPhotoData('')}
+                      className="rounded-lg border border-red-200 bg-white px-2.5 py-1.5 font-bold text-[#DC2626] hover:bg-red-50"
+                    >
+                      {t.tallyRemovePhoto}
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+
             <input
               required
               autoFocus
@@ -488,6 +654,12 @@ export function TallyKhataPage({
               value={personPhone}
               onChange={(e) => setPersonPhone(e.target.value)}
               placeholder={t.shopPhone}
+              className="w-full rounded-xl border border-gray-300 px-3 py-2.5"
+            />
+            <input
+              value={personAddress}
+              onChange={(e) => setPersonAddress(e.target.value)}
+              placeholder={t.tallyAddressLabel}
               className="w-full rounded-xl border border-gray-300 px-3 py-2.5"
             />
             <input
@@ -507,7 +679,8 @@ export function TallyKhataPage({
               </button>
               <button
                 type="submit"
-                className="rounded-xl bg-[#1565C0] px-4 py-2 font-bold text-white"
+                disabled={photoBusy}
+                className="rounded-xl bg-[#1565C0] px-4 py-2 font-bold text-white disabled:opacity-50"
               >
                 {t.save}
               </button>

@@ -1,7 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 import { BrowserMultiFormatReader, type IScannerControls } from '@zxing/browser';
 import { BarcodeFormat, DecodeHintType } from '@zxing/library';
-import { Camera, CheckCircle2, AlertCircle, RefreshCcw, ShoppingCart, X } from 'lucide-react';
+import {
+  AlertCircle,
+  Camera,
+  CheckCircle2,
+  Flashlight,
+  RefreshCcw,
+  ShoppingCart,
+  X,
+  ZoomIn,
+} from 'lucide-react';
 import type { WebStrings } from '../i18n/strings';
 
 interface Props {
@@ -23,6 +32,18 @@ declare global {
   }
 }
 
+interface ExtendedTrackCapabilities extends MediaTrackCapabilities {
+  torch?: boolean;
+  zoom?: { min: number; max: number; step?: number };
+  focusMode?: string[];
+}
+
+function cleanBarcodeValue(raw: string): string {
+  return raw
+    .replace(/[\u0000-\u0009\u000B\u000C\u000E-\u001C\u001E-\u001F\u007F]/g, '')
+    .trim();
+}
+
 export function BarcodeScannerModal({
   onDetected,
   onClose,
@@ -34,6 +55,7 @@ export function BarcodeScannerModal({
   lastFeedback,
 }: Props) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const videoTrackRef = useRef<MediaStreamTrack | null>(null);
   const onDetectedRef = useRef(onDetected);
   onDetectedRef.current = onDetected;
 
@@ -46,6 +68,10 @@ export function BarcodeScannerModal({
   const [scanFlash, setScanFlash] = useState(false);
   const [videoDevices, setVideoDevices] = useState<MediaDeviceInfo[]>([]);
   const [selectedDeviceId, setSelectedDeviceId] = useState<string>('');
+  const [supportsTorch, setSupportsTorch] = useState(false);
+  const [torchOn, setTorchOn] = useState(false);
+  const [zoomRange, setZoomRange] = useState<{ min: number; max: number } | null>(null);
+  const [zoomedIn, setZoomedIn] = useState(false);
 
   const lastDetectionRef = useRef<{ code: string; at: number }>({ code: '', at: 0 });
 
@@ -56,13 +82,13 @@ export function BarcodeScannerModal({
     let active = true;
 
     function handleRawDetection(raw: string) {
-      const code = raw.trim();
+      const code = cleanBarcodeValue(raw);
       if (!code || !active) return;
 
       const now = Date.now();
       const prev = lastDetectionRef.current;
       if (continuousModeRef.current) {
-        if (prev.code === code && now - prev.at < 1500) {
+        if (prev.code === code && now - prev.at < 1400) {
           return;
         }
         lastDetectionRef.current = { code, at: now };
@@ -84,20 +110,53 @@ export function BarcodeScannerModal({
 
     async function start() {
       setError('');
+      setSupportsTorch(false);
+      setTorchOn(false);
+      setZoomRange(null);
+      setZoomedIn(false);
+
       try {
         if (!navigator.mediaDevices?.getUserMedia) {
           setError('Camera API unavailable in this browser. Enter QR / barcode manually below.');
           return;
         }
 
-        const constraints: MediaStreamConstraints = selectedDeviceId
-          ? { video: { deviceId: { exact: selectedDeviceId } } }
-          : { video: { facingMode: { ideal: 'environment' } } };
+        const hdVideo: MediaTrackConstraints = selectedDeviceId
+          ? {
+              deviceId: { exact: selectedDeviceId },
+              width: { ideal: 1280 },
+              height: { ideal: 720 },
+            }
+          : {
+              facingMode: { ideal: 'environment' },
+              width: { ideal: 1280 },
+              height: { ideal: 720 },
+            };
 
-        stream = await navigator.mediaDevices.getUserMedia(constraints);
+        stream = await navigator.mediaDevices.getUserMedia({ video: hdVideo });
         if (!active || !videoRef.current) {
           stream.getTracks().forEach((tr) => tr.stop());
           return;
+        }
+
+        const primaryTrack = stream.getVideoTracks()[0] ?? null;
+        videoTrackRef.current = primaryTrack;
+
+        if (primaryTrack && typeof primaryTrack.getCapabilities === 'function') {
+          try {
+            const caps = primaryTrack.getCapabilities() as ExtendedTrackCapabilities;
+            setSupportsTorch(Boolean(caps.torch));
+            if (caps.zoom && caps.zoom.max > caps.zoom.min) {
+              setZoomRange({ min: caps.zoom.min, max: caps.zoom.max });
+            }
+            if (Array.isArray(caps.focusMode) && caps.focusMode.includes('continuous')) {
+              await primaryTrack.applyConstraints({
+                advanced: [{ focusMode: 'continuous' } as MediaTrackConstraintSet],
+              });
+            }
+          } catch {
+            // Optional track enhancements not supported on all browsers
+          }
         }
 
         videoRef.current.srcObject = stream;
@@ -149,7 +208,6 @@ export function BarcodeScannerModal({
           };
           rafId = requestAnimationFrame(scanFrame);
         } else {
-          // Universal pure-JS ZXing fallback (works on Firefox, Safari, iOS, older Chromium)
           const hints = new Map<DecodeHintType, unknown>();
           hints.set(DecodeHintType.TRY_HARDER, true);
           hints.set(DecodeHintType.POSSIBLE_FORMATS, [
@@ -166,7 +224,7 @@ export function BarcodeScannerModal({
             BarcodeFormat.UPC_E,
           ]);
           const reader = new BrowserMultiFormatReader(hints, {
-            delayBetweenScanAttempts: 180,
+            delayBetweenScanAttempts: 120,
           });
           zxingControls = reader.scan(videoRef.current, (result) => {
             if (result && active) {
@@ -192,8 +250,40 @@ export function BarcodeScannerModal({
         // ignore stop errors
       }
       stream?.getTracks().forEach((tr) => tr.stop());
+      videoTrackRef.current = null;
     };
   }, [selectedDeviceId]);
+
+  async function toggleTorch() {
+    const track = videoTrackRef.current;
+    if (!track || !supportsTorch) return;
+    const next = !torchOn;
+    try {
+      await track.applyConstraints({
+        advanced: [{ torch: next } as MediaTrackConstraintSet],
+      });
+      setTorchOn(next);
+    } catch {
+      // ignore unsupported constraint change
+    }
+  }
+
+  async function toggleZoom() {
+    const track = videoTrackRef.current;
+    if (!track || !zoomRange) return;
+    const nextZoomed = !zoomedIn;
+    const target = nextZoomed
+      ? Math.min(zoomRange.max, Math.max(zoomRange.min, zoomRange.min + (zoomRange.max - zoomRange.min) * 0.45))
+      : zoomRange.min;
+    try {
+      await track.applyConstraints({
+        advanced: [{ zoom: target } as MediaTrackConstraintSet],
+      });
+      setZoomedIn(nextZoomed);
+    } catch {
+      // ignore unsupported zoom change
+    }
+  }
 
   function handleCycleCamera() {
     if (videoDevices.length < 2) return;
@@ -222,6 +312,31 @@ export function BarcodeScannerModal({
             >
               {t.continuousScanLabel}
             </button>
+            {supportsTorch && (
+              <button
+                type="button"
+                onClick={() => void toggleTorch()}
+                title={t.torchLabel}
+                aria-label={t.torchLabel}
+                className={`rounded-full p-1.5 transition ${
+                  torchOn ? 'bg-[#FFC400] text-[#0D2B5C]' : 'text-white/90 hover:bg-white/15'
+                }`}
+              >
+                <Flashlight className="h-4 w-4" />
+              </button>
+            )}
+            {zoomRange && (
+              <button
+                type="button"
+                onClick={() => void toggleZoom()}
+                className={`rounded-full px-2 py-0.5 text-[11px] font-bold transition ${
+                  zoomedIn ? 'bg-[#FFC400] text-[#0D2B5C]' : 'bg-white/15 text-white hover:bg-white/25'
+                }`}
+              >
+                <ZoomIn className="inline h-3 w-3 mr-0.5" />
+                {zoomedIn ? '2x' : '1x'}
+              </button>
+            )}
             {videoDevices.length > 1 && (
               <button
                 type="button"
@@ -297,8 +412,9 @@ export function BarcodeScannerModal({
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              if (manualCode.trim()) {
-                onDetected(manualCode.trim(), continuousMode);
+              const clean = cleanBarcodeValue(manualCode);
+              if (clean) {
+                onDetected(clean, continuousMode);
                 setManualCode('');
               }
             }}

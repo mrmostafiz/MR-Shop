@@ -76,6 +76,18 @@ interface ProductDao {
     )
     suspend fun findActiveByScanCode(code: String): ProductEntity?
 
+    @Query(
+        """
+        SELECT * FROM products
+        WHERE (barcode != '' AND LOWER(barcode) = LOWER(:code))
+           OR (sku != '' AND LOWER(sku) = LOWER(:code))
+           OR (serialOrImei != '' AND LOWER(serialOrImei) = LOWER(:code))
+        ORDER BY CASE WHEN status = 'ACTIVE' THEN 0 ELSE 1 END
+        LIMIT 1
+        """
+    )
+    suspend fun findAnyByScanCode(code: String): ProductEntity?
+
     @Query("SELECT COUNT(*) FROM products WHERE barcode = :barcode AND barcode != '' AND id != :excludeId")
     suspend fun countDuplicateBarcode(barcode: String, excludeId: Long): Int
 

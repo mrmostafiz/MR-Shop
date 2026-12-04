@@ -1030,6 +1030,8 @@ class FirebaseSyncRepository(
                                 uuid = entityUuid,
                                 name = obj.optString("name", existing?.name ?: "Person"),
                                 phone = obj.optString("phone", existing?.phone ?: ""),
+                                address = obj.optString("address", existing?.address ?: ""),
+                                photoData = obj.optString("photoData", existing?.photoData ?: ""),
                                 notes = obj.optString("notes", existing?.notes ?: ""),
                                 totalGiven = obj.optDouble("totalGiven", existing?.totalGiven ?: 0.0),
                                 totalReceived = obj.optDouble("totalReceived", existing?.totalReceived ?: 0.0),
@@ -1142,9 +1144,9 @@ class FirebaseSyncRepository(
             obj.remove("passwordHash")
             obj.remove("pinHash")
             obj.remove("password")
-            obj.toString().take(8000)
+            obj.toString().take(28000)
         } catch (_: Exception) {
-            payloadJson.replace("passwordHash", "redacted").take(8000)
+            payloadJson.replace("passwordHash", "redacted").take(28000)
         }
     }
 }

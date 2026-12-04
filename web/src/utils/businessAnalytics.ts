@@ -203,7 +203,8 @@ export function buildBusinessContext(
           : p.netBalance < 0
             ? `Advance/Payable BDT ${fmtMoney(-p.netBalance)}`
             : 'Settled BDT 0';
-      return `${p.name}${p.phone ? ` (${p.phone})` : ''}: ${status} [Given=${fmtMoney(p.totalGiven)}, Received=${fmtMoney(p.totalReceived)}]`;
+      const meta = [p.phone, p.address].filter(Boolean).join(', ');
+      return `${p.name}${meta ? ` (${meta})` : ''}: ${status} [Given=${fmtMoney(p.totalGiven)}, Received=${fmtMoney(p.totalReceived)}]`;
     })
     .join('; ');
 

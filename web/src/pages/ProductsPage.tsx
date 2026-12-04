@@ -1,8 +1,10 @@
 import { useMemo, useState } from 'react';
-import { Download, Edit3, Plus, Search, Trash2, X } from 'lucide-react';
+import { Camera, Download, Edit3, Plus, Search, Trash2, X } from 'lucide-react';
+import { BarcodeScannerModal } from '../components/BarcodeScannerModal';
 import { downloadCsv } from '../db/storage';
 import { formatBdt, type WebStrings } from '../i18n/strings';
 import type { Product, ShopState } from '../types';
+import { findProductByScan, normalizeBarcodeInput } from '../utils/barcodeMatch';
 import { isProductBelowThreshold } from '../utils/inventoryAlerts';
 
 interface Props {
@@ -37,6 +39,7 @@ export function ProductsPage({ state, t, onSaveProduct, onDeleteProduct }: Props
   const [categoryFilter, setCategoryFilter] = useState('ALL');
   const [modalOpen, setModalOpen] = useState(false);
   const [form, setForm] = useState(emptyForm);
+  const [scannerMode, setScannerMode] = useState<'lookup' | 'field' | null>(null);
 
   const categories = useMemo(() => {
     const set = new Set<string>();
@@ -55,14 +58,16 @@ export function ProductsPage({ state, t, onSaveProduct, onDeleteProduct }: Props
         p.name.toLowerCase().includes(q) ||
         p.sku.toLowerCase().includes(q) ||
         p.barcode.toLowerCase().includes(q) ||
+        p.serialOrImei.toLowerCase().includes(q) ||
         p.brand.toLowerCase().includes(q)
       );
     });
   }, [state.products, search, categoryFilter]);
 
-  function openNew() {
+  function openNew(prefillBarcode = '') {
     setForm({
       ...emptyForm,
+      barcode: prefillBarcode,
       minStockAlert: String(Math.max(1, state.settings.defaultMinStockThreshold || 5)),
     });
     setModalOpen(true);
@@ -87,6 +92,22 @@ export function ProductsPage({ state, t, onSaveProduct, onDeleteProduct }: Props
       serialOrImei: p.serialOrImei,
     });
     setModalOpen(true);
+  }
+
+  function handleBarcodeScanned(rawCode: string) {
+    const clean = normalizeBarcodeInput(rawCode);
+    if (scannerMode === 'field') {
+      setForm((prev) => ({ ...prev, barcode: clean }));
+      setScannerMode(null);
+      return;
+    }
+    const existing = findProductByScan(state.products, rawCode, false);
+    setScannerMode(null);
+    if (existing) {
+      openEdit(existing);
+    } else {
+      openNew(clean);
+    }
   }
 
   function handleSubmit(e: React.FormEvent) {
@@ -150,6 +171,15 @@ export function ProductsPage({ state, t, onSaveProduct, onDeleteProduct }: Props
               className="w-full rounded-xl border border-gray-200 bg-gray-50 py-2 pl-9 pr-3 text-sm focus:border-[#1565C0] focus:bg-white focus:outline-none"
             />
           </div>
+          <button
+            type="button"
+            onClick={() => setScannerMode('lookup')}
+            className="flex items-center gap-1.5 rounded-xl bg-[#0D2B5C] px-3 py-2 text-xs font-bold text-white hover:bg-[#1565C0]"
+            title={t.cameraScan}
+          >
+            <Camera className="h-4 w-4" />
+            <span>{t.scanProductLabel}</span>
+          </button>
           <select
             value={categoryFilter}
             onChange={(e) => setCategoryFilter(e.target.value)}
@@ -172,7 +202,7 @@ export function ProductsPage({ state, t, onSaveProduct, onDeleteProduct }: Props
             {t.exportCsv}
           </button>
           <button
-            onClick={openNew}
+            onClick={() => openNew()}
             className="flex items-center gap-1.5 rounded-xl bg-[#1565C0] px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-[#0D2B5C]"
           >
             <Plus className="h-4 w-4" />
@@ -311,11 +341,21 @@ export function ProductsPage({ state, t, onSaveProduct, onDeleteProduct }: Props
               </div>
               <div>
                 <label className="mb-1 block font-semibold text-gray-700">{t.barcode}</label>
-                <input
-                  value={form.barcode}
-                  onChange={(e) => setForm({ ...form, barcode: e.target.value })}
-                  className="w-full rounded-xl border border-gray-300 px-3 py-2"
-                />
+                <div className="flex gap-1.5">
+                  <input
+                    value={form.barcode}
+                    onChange={(e) => setForm({ ...form, barcode: e.target.value })}
+                    className="min-w-0 flex-1 rounded-xl border border-gray-300 px-3 py-2"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setScannerMode('field')}
+                    title={t.cameraScan}
+                    className="inline-flex shrink-0 items-center justify-center rounded-xl bg-[#0D2B5C] px-3 py-2 text-white hover:bg-[#1565C0]"
+                  >
+                    <Camera className="h-4 w-4" />
+                  </button>
+                </div>
               </div>
               <div>
                 <label className="mb-1 block font-semibold text-gray-700">{t.purchasePrice}</label>
@@ -406,6 +446,16 @@ export function ProductsPage({ state, t, onSaveProduct, onDeleteProduct }: Props
             </div>
           </form>
         </div>
+      )}
+
+      {scannerMode && (
+        <BarcodeScannerModal
+          title={t.cameraScan}
+          t={t}
+          continuousDefault={false}
+          onDetected={(code) => handleBarcodeScanned(code)}
+          onClose={() => setScannerMode(null)}
+        />
       )}
     </div>
   );

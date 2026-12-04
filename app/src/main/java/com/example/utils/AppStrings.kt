@@ -375,6 +375,12 @@ interface AppStrings {
     val settledBadge: String
     val receivableBadge: String
     val advanceBadge: String
+    val tallyPhotoLabel: String
+    val tallyChooseGallery: String
+    val tallyTakePhoto: String
+    val tallyRemovePhoto: String
+    val tapToFocusHint: String
+    val scannerZoomLabel: String
 
     // Business AI Assistant
     val businessAiTitle: String
@@ -749,6 +755,12 @@ object BanglaStrings : AppStrings {
     override val settledBadge = "সমান / পরিশোধিত"
     override val receivableBadge = "পাওনা"
     override val advanceBadge = "জমা / অগ্রিম"
+    override val tallyPhotoLabel = "গ্রাহকের ছবি"
+    override val tallyChooseGallery = "গ্যালারি"
+    override val tallyTakePhoto = "ক্যামেরা"
+    override val tallyRemovePhoto = "ছবি মুছুন"
+    override val tapToFocusHint = "ফোকাস করতে স্ক্রিনে ট্যাপ করুন • জুম: পিন্চ বা বাটন"
+    override val scannerZoomLabel = "জুম"
 
     override val businessAiTitle = "ব্যবসা AI বিশ্লেষক"
     override val businessAiSubtitle = "দোকানের লাইভ তথ্য বিশ্লেষণ করে তাৎক্ষণিক উত্তর"
@@ -1122,6 +1134,12 @@ object EnglishStrings : AppStrings {
     override val settledBadge = "Settled"
     override val receivableBadge = "Receivable"
     override val advanceBadge = "Advance"
+    override val tallyPhotoLabel = "Customer Photo"
+    override val tallyChooseGallery = "Gallery"
+    override val tallyTakePhoto = "Camera"
+    override val tallyRemovePhoto = "Remove Photo"
+    override val tapToFocusHint = "Tap screen to focus • Pinch or tap zoom"
+    override val scannerZoomLabel = "Zoom"
 
     override val businessAiTitle = "Business AI Assistant"
     override val businessAiSubtitle = "Ask anything — analyzes your live shop data"

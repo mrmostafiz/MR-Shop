@@ -165,6 +165,12 @@ export interface WebStrings {
   advanceBadge: string;
   settledBadge: string;
   deletePersonConfirmMsg: string;
+  tallyAddressLabel: string;
+  tallyPhotoLabel: string;
+  tallyChoosePhoto: string;
+  tallyRemovePhoto: string;
+  scanProductLabel: string;
+  torchLabel: string;
   aiAssistantTitle: string;
   aiAssistantSubtitle: string;
   aiInputHint: string;
@@ -364,6 +370,12 @@ export const bnStrings: WebStrings = {
   advanceBadge: 'দেবো',
   settledBadge: 'পরিশোধ',
   deletePersonConfirmMsg: 'এই ব্যক্তি এবং তাঁর সব লেনদেন মুছে ফেলবেন?',
+  tallyAddressLabel: 'ঠিকানা',
+  tallyPhotoLabel: 'গ্রাহকের ছবি',
+  tallyChoosePhoto: 'ছবি নির্বাচন',
+  tallyRemovePhoto: 'ছবি মুছুন',
+  scanProductLabel: 'স্ক্যান',
+  torchLabel: 'ফ্ল্যাশ',
   aiAssistantTitle: 'MR Shop AI',
   aiAssistantSubtitle: 'লাইভ ব্যবসার বিশ্লেষণ',
   aiInputHint: 'ব্যবসা নিয়ে যে কোনো প্রশ্ন লিখুন...',
@@ -563,6 +575,12 @@ export const enStrings: WebStrings = {
   advanceBadge: 'Payable',
   settledBadge: 'Settled',
   deletePersonConfirmMsg: 'Delete this person and all their ledger entries?',
+  tallyAddressLabel: 'Address',
+  tallyPhotoLabel: 'Customer Photo',
+  tallyChoosePhoto: 'Choose Photo',
+  tallyRemovePhoto: 'Remove Photo',
+  scanProductLabel: 'Scan',
+  torchLabel: 'Flash',
   aiAssistantTitle: 'MR Shop AI',
   aiAssistantSubtitle: 'Live Business Analyst',
   aiInputHint: 'Ask anything about your business...',

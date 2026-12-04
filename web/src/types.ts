@@ -188,6 +188,8 @@ export interface TallyPerson {
   uuid: string;
   name: string;
   phone: string;
+  address: string;
+  photoData?: string;
   notes: string;
   totalGiven: number;
   totalReceived: number;
