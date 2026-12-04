@@ -53,11 +53,14 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.ai.configureAppCheck
 import com.example.domain.models.AppPermission
 import com.example.ui.MainViewModel
 import com.example.ui.accounts.AccountsHubScreen
 import com.example.ui.accounts.AccountsSubScreen
 import com.example.ui.accounts.CashBookAndDueScreen
+import com.example.ui.accounts.TallyKhataScreen
+import com.example.ui.ai.AiAssistantScreen
 import com.example.ui.auth.BiometricOptInDialog
 import com.example.ui.auth.ForcePasswordChangeDialog
 import com.example.ui.auth.LoginScreen
@@ -92,6 +95,7 @@ enum class MainTab {
 class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        configureAppCheck(this, intent)
         enableEdgeToEdge()
         val app = application as MrShopApplication
         setContent {
@@ -235,6 +239,12 @@ private fun MrShopRoot(
     val driveActionMessage by mainViewModel.driveActionMessage.collectAsStateWithLifecycle()
     val cloudTestMessage by mainViewModel.cloudTestMessage.collectAsStateWithLifecycle()
     val preparedRestore by mainViewModel.preparedRestore.collectAsStateWithLifecycle()
+    val tallyPersons by mainViewModel.tallyPersons.collectAsStateWithLifecycle()
+    val tallyEntries by mainViewModel.tallyEntries.collectAsStateWithLifecycle()
+    val aiMessages by mainViewModel.aiMessages.collectAsStateWithLifecycle()
+    val aiStreamingText by mainViewModel.aiStreamingText.collectAsStateWithLifecycle()
+    val isAiGenerating by mainViewModel.isAiGenerating.collectAsStateWithLifecycle()
+    val aiError by mainViewModel.aiError.collectAsStateWithLifecycle()
 
     var selectedTab by rememberSaveable { mutableStateOf(MainTab.DASHBOARD) }
     var accountsSubScreen by rememberSaveable { mutableStateOf(AccountsSubScreen.HUB) }
@@ -369,6 +379,14 @@ private fun MrShopRoot(
                                 onNavigateToCustomers = {
                                     selectedTab = MainTab.ACCOUNTS
                                     accountsSubScreen = AccountsSubScreen.CUSTOMERS
+                                },
+                                onNavigateToTallyKhata = {
+                                    selectedTab = MainTab.ACCOUNTS
+                                    accountsSubScreen = AccountsSubScreen.TALLY_KHATA
+                                },
+                                onNavigateToAiAssistant = {
+                                    selectedTab = MainTab.ACCOUNTS
+                                    accountsSubScreen = AccountsSubScreen.AI_ASSISTANT
                                 }
                             )
                         }
@@ -489,6 +507,52 @@ private fun MrShopRoot(
                                     isOnline = isOnline,
                                     syncSummary = syncSummary,
                                     canViewProfit = mainViewModel.hasPermission(AppPermission.VIEW_PROFIT),
+                                    onToggleLanguage = toggleLang,
+                                    onSyncNow = { mainViewModel.triggerSyncNow() },
+                                    onBack = { accountsSubScreen = AccountsSubScreen.HUB }
+                                )
+                                AccountsSubScreen.TALLY_KHATA -> TallyKhataScreen(
+                                    persons = tallyPersons,
+                                    entries = tallyEntries,
+                                    isOnline = isOnline,
+                                    syncSummary = syncSummary,
+                                    canEdit = mainViewModel.hasPermission(AppPermission.MANAGE_CUSTOMERS) ||
+                                        mainViewModel.hasPermission(AppPermission.MANAGE_PAYMENTS),
+                                    onToggleLanguage = toggleLang,
+                                    onSyncNow = { mainViewModel.triggerSyncNow() },
+                                    onSavePerson = { uuid, name, phone, notes, cb ->
+                                        mainViewModel.saveTallyPerson(uuid, name, phone, notes, cb)
+                                    },
+                                    onDeletePerson = { uuid, cb ->
+                                        mainViewModel.deleteTallyPerson(uuid, cb)
+                                    },
+                                    onAddEntry = { pUuid, type, amt, purpose, notes, date, cb ->
+                                        mainViewModel.addTallyEntry(pUuid, type, amt, purpose, notes, date, cb)
+                                    },
+                                    onDeleteEntry = { entry, cb ->
+                                        mainViewModel.deleteTallyEntry(entry, cb)
+                                    },
+                                    onBack = { accountsSubScreen = AccountsSubScreen.HUB }
+                                )
+                                AccountsSubScreen.AI_ASSISTANT -> AiAssistantScreen(
+                                    settings = settings,
+                                    products = products,
+                                    sales = sales,
+                                    saleItems = saleItems,
+                                    expenses = expenses,
+                                    customers = customers,
+                                    suppliers = suppliers,
+                                    cashBookEntries = cashBookEntries,
+                                    tallyPersons = tallyPersons,
+                                    tallyEntries = tallyEntries,
+                                    messages = aiMessages,
+                                    streamingText = aiStreamingText,
+                                    isGenerating = isAiGenerating,
+                                    errorMessage = aiError,
+                                    isOnline = isOnline,
+                                    syncSummary = syncSummary,
+                                    onAskQuestion = { q -> mainViewModel.askBusinessAi(q) },
+                                    onClearChat = { mainViewModel.clearAiConversation() },
                                     onToggleLanguage = toggleLang,
                                     onSyncNow = { mainViewModel.triggerSyncNow() },
                                     onBack = { accountsSubScreen = AccountsSubScreen.HUB }

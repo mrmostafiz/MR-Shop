@@ -21,6 +21,8 @@ import com.example.data.entities.SaleItemEntity
 import com.example.data.entities.StockMovementEntity
 import com.example.data.entities.SupplierEntity
 import com.example.data.entities.SyncQueueEntity
+import com.example.data.entities.TallyEntryEntity
+import com.example.data.entities.TallyPersonEntity
 import com.example.sync.queue.SyncPayloadMapper
 import com.example.utils.BackupHelper
 import com.example.utils.SecurePreferences
@@ -559,6 +561,12 @@ class FirebaseSyncRepository(
             db.cashBookDao().getAll().takeLast(150).forEach { cb ->
                 candidates.add(Triple("CASH_BOOK", cb.uuid, SyncPayloadMapper.cashBookToJson(cb)))
             }
+            db.tallyPersonDao().getAll().forEach { tp ->
+                candidates.add(Triple("TALLY_PERSONS", tp.uuid, SyncPayloadMapper.tallyPersonToJson(tp)))
+            }
+            db.tallyEntryDao().getAll().forEach { te ->
+                candidates.add(Triple("TALLY_ENTRIES", te.uuid, SyncPayloadMapper.tallyEntryToJson(te)))
+            }
 
             val missing = candidates.filter { (_, entityUuid, _) ->
                 val docId = sanitizeDocId(entityUuid)
@@ -686,6 +694,7 @@ class FirebaseSyncRepository(
         if (records.isEmpty()) return 0
 
         var mergedCount = 0
+        val touchedTallyPersonUuids = mutableSetOf<String>()
         db.withTransaction {
             for (rec in records) {
                 val entityUuid = rec.entityUuid.ifBlank { rec.id }
@@ -1006,16 +1015,121 @@ class FirebaseSyncRepository(
                             mergedCount++
                         }
                     }
+
+                    "TALLY_PERSONS" -> {
+                        val existing = db.tallyPersonDao().findByUuid(entityUuid)
+                        if (op == "DELETE") {
+                            if (existing != null) {
+                                db.tallyEntryDao().deleteByPersonUuid(entityUuid)
+                                db.tallyPersonDao().deleteByUuid(entityUuid)
+                                mergedCount++
+                            }
+                        } else if (existing == null || cloudUpdatedAt > existing.updatedAt) {
+                            val entity = TallyPersonEntity(
+                                id = existing?.id ?: 0L,
+                                uuid = entityUuid,
+                                name = obj.optString("name", existing?.name ?: "Person"),
+                                phone = obj.optString("phone", existing?.phone ?: ""),
+                                notes = obj.optString("notes", existing?.notes ?: ""),
+                                totalGiven = obj.optDouble("totalGiven", existing?.totalGiven ?: 0.0),
+                                totalReceived = obj.optDouble("totalReceived", existing?.totalReceived ?: 0.0),
+                                netBalance = obj.optDouble("netBalance", existing?.netBalance ?: 0.0),
+                                lastEntryAt = obj.optLong("lastEntryAt", existing?.lastEntryAt ?: cloudUpdatedAt),
+                                createdAt = existing?.createdAt ?: obj.optLong("createdAt", cloudUpdatedAt),
+                                updatedAt = cloudUpdatedAt,
+                                syncStatus = "SYNCED"
+                            )
+                            db.tallyPersonDao().upsert(entity)
+                            mergedCount++
+                        }
+                    }
+
+                    "TALLY_ENTRIES" -> {
+                        val existing = db.tallyEntryDao().findByUuid(entityUuid)
+                        val targetPersonUuid = obj.optString("personUuid", existing?.personUuid ?: "")
+                        if (op == "DELETE") {
+                            if (existing != null) {
+                                db.tallyEntryDao().deleteByUuid(entityUuid)
+                                if (targetPersonUuid.isNotBlank()) {
+                                    touchedTallyPersonUuids.add(targetPersonUuid)
+                                }
+                                mergedCount++
+                            }
+                        } else if (existing == null || cloudUpdatedAt > existing.updatedAt) {
+                            if (targetPersonUuid.isNotBlank()) {
+                                val parent = db.tallyPersonDao().findByUuid(targetPersonUuid)
+                                    ?: run {
+                                        val createdPerson = TallyPersonEntity(
+                                            uuid = targetPersonUuid,
+                                            name = obj.optString("personName", "Person"),
+                                            lastEntryAt = obj.optLong("entryDate", cloudUpdatedAt),
+                                            createdAt = obj.optLong("createdAt", cloudUpdatedAt),
+                                            updatedAt = cloudUpdatedAt,
+                                            syncStatus = "SYNCED"
+                                        )
+                                        val newId = db.tallyPersonDao().upsert(createdPerson)
+                                        createdPerson.copy(id = newId)
+                                    }
+                                val cleanType = if (obj.optString("entryType", "GIVEN").uppercase() == "RECEIVED") {
+                                    "RECEIVED"
+                                } else {
+                                    "GIVEN"
+                                }
+                                val entry = TallyEntryEntity(
+                                    id = existing?.id ?: 0L,
+                                    uuid = entityUuid,
+                                    personId = parent.id,
+                                    personUuid = targetPersonUuid,
+                                    personName = obj.optString("personName", parent.name),
+                                    entryType = cleanType,
+                                    amount = obj.optDouble("amount", 0.0),
+                                    purpose = obj.optString("purpose", ""),
+                                    notes = obj.optString("notes", ""),
+                                    entryDate = obj.optLong("entryDate", cloudUpdatedAt),
+                                    userId = obj.optString("userId", uidFallback),
+                                    createdAt = existing?.createdAt ?: obj.optLong("createdAt", cloudUpdatedAt),
+                                    updatedAt = cloudUpdatedAt,
+                                    syncStatus = "SYNCED"
+                                )
+                                db.tallyEntryDao().upsert(entry)
+                                touchedTallyPersonUuids.add(targetPersonUuid)
+                                mergedCount++
+                            }
+                        }
+                    }
                 }
+            }
+
+            for (personUuid in touchedTallyPersonUuids) {
+                recalculateTallyPersonInDb(db, personUuid)
             }
         }
         return mergedCount
     }
 
+    private suspend fun recalculateTallyPersonInDb(db: MrShopDatabase, personUuid: String) {
+        val person = db.tallyPersonDao().findByUuid(personUuid) ?: return
+        val entries = db.tallyEntryDao().getForPerson(personUuid)
+        val totalGiven = entries.filter { it.entryType == "GIVEN" }.sumOf { it.amount }
+        val totalReceived = entries.filter { it.entryType == "RECEIVED" }.sumOf { it.amount }
+        val latestAt = entries.maxOfOrNull { it.entryDate } ?: person.createdAt
+        val latestUpdated = maxOf(person.updatedAt, entries.maxOfOrNull { it.updatedAt } ?: person.updatedAt)
+        db.tallyPersonDao().upsert(
+            person.copy(
+                totalGiven = totalGiven,
+                totalReceived = totalReceived,
+                netBalance = totalGiven - totalReceived,
+                lastEntryAt = latestAt,
+                updatedAt = latestUpdated,
+                syncStatus = "SYNCED"
+            )
+        )
+    }
+
     private fun entityMergeOrder(entityType: String): Int = when (entityType) {
-        "PRODUCTS", "CUSTOMERS", "SUPPLIERS" -> 0
+        "PRODUCTS", "CUSTOMERS", "SUPPLIERS", "TALLY_PERSONS" -> 0
         "SALES", "EXPENSES" -> 1
-        "SALE_ITEMS", "PAYMENTS", "STOCK_HISTORY", "CASH_BOOK" -> 2
+        "SALE_ITEMS", "PAYMENTS", "STOCK_HISTORY", "CASH_BOOK", "TALLY_ENTRIES" -> 2
         else -> 3
     }
 

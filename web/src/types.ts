@@ -6,6 +6,7 @@ export type NavTab =
   | 'products'
   | 'stock'
   | 'accounts'
+  | 'tally'
   | 'expenses'
   | 'reports'
   | 'settings';
@@ -22,6 +23,8 @@ export type EntityType =
   | 'SUPPLIERS'
   | 'STOCK_HISTORY'
   | 'CASH_BOOK'
+  | 'TALLY_PERSONS'
+  | 'TALLY_ENTRIES'
   | 'AUDIT_LOGS'
   | 'USERS'
   | 'SETTINGS';
@@ -181,6 +184,35 @@ export interface CashBookEntry {
   syncStatus: 'PENDING' | 'SYNCED' | 'FAILED';
 }
 
+export interface TallyPerson {
+  uuid: string;
+  name: string;
+  phone: string;
+  notes: string;
+  totalGiven: number;
+  totalReceived: number;
+  netBalance: number;
+  lastEntryAt: number;
+  createdAt: number;
+  updatedAt: number;
+  syncStatus: 'PENDING' | 'SYNCED' | 'FAILED';
+}
+
+export interface TallyEntry {
+  uuid: string;
+  personUuid: string;
+  personName: string;
+  entryType: 'GIVEN' | 'RECEIVED';
+  amount: number;
+  purpose: string;
+  notes: string;
+  entryDate: number;
+  userId: string;
+  createdAt: number;
+  updatedAt: number;
+  syncStatus: 'PENDING' | 'SYNCED' | 'FAILED';
+}
+
 export interface SyncQueueEvent {
   eventUuid: string;
   entityType: EntityType;
@@ -221,6 +253,8 @@ export interface ShopState {
   expenses: Expense[];
   stockMovements: StockMovement[];
   cashBook: CashBookEntry[];
+  tallyPersons: TallyPerson[];
+  tallyEntries: TallyEntry[];
   syncQueue: SyncQueueEvent[];
   settings: ShopSettings;
 }

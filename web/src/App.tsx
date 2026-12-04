@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   BarChart3,
   Bell,
+  BookText,
   Boxes,
   Languages,
   LayoutDashboard,
@@ -10,12 +11,14 @@ import {
   RefreshCw,
   Settings,
   ShoppingCart,
+  Sparkles,
   Users,
   Wifi,
   WifiOff,
   X,
 } from 'lucide-react';
 import { LockOverlay } from './components/LockOverlay';
+import { SidebarAiAssistant } from './components/SidebarAiAssistant';
 import { evaluateInventoryAlerts } from './utils/inventoryAlerts';
 import { getStrings } from './i18n/strings';
 import { AccountsPage } from './pages/AccountsPage';
@@ -26,6 +29,7 @@ import { ProductsPage } from './pages/ProductsPage';
 import { ReportsPage } from './pages/ReportsPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { StockPage } from './pages/StockPage';
+import { TallyKhataPage } from './pages/TallyKhataPage';
 import { useShopStore } from './state/useShopStore';
 import type { NavTab } from './types';
 
@@ -34,6 +38,7 @@ export function App() {
   const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
   const [locked, setLocked] = useState(false);
   const [alertsModalOpen, setAlertsModalOpen] = useState(false);
+  const [aiModalOpen, setAiModalOpen] = useState(false);
   const [stockFocusProductUuid, setStockFocusProductUuid] = useState<string | undefined>(undefined);
   const [stockFocusLowOnly, setStockFocusLowOnly] = useState(false);
 
@@ -62,6 +67,7 @@ export function App() {
     { id: 'products', label: t.navProducts, icon: Package },
     { id: 'stock', label: t.navStock, icon: Boxes },
     { id: 'accounts', label: t.navAccounts, icon: Users },
+    { id: 'tally', label: t.navTallyKhata, icon: BookText },
     { id: 'expenses', label: t.navExpenses, icon: Receipt },
     { id: 'reports', label: t.navReports, icon: BarChart3 },
     { id: 'settings', label: t.navSettings, icon: Settings },
@@ -112,6 +118,16 @@ export function App() {
             </button>
 
             <button
+              onClick={() => setAiModalOpen(true)}
+              aria-label={t.aiAssistantTitle}
+              title={t.aiAssistantTitle}
+              className="lg:hidden inline-flex items-center gap-1 rounded-xl bg-[#0D2B5C] px-2.5 py-1.5 text-xs font-extrabold text-[#FFC400] hover:bg-[#1565C0]"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              <span>AI</span>
+            </button>
+
+            <button
               onClick={() => setAlertsModalOpen(true)}
               aria-label={t.notificationsTitle}
               className="relative inline-flex items-center justify-center rounded-xl bg-white/90 p-1.5 text-[#0D2B5C] hover:bg-white"
@@ -129,27 +145,37 @@ export function App() {
 
       <div className="mx-auto flex max-w-7xl gap-5 px-4 pt-5">
         {/* Desktop Sidebar */}
-        <aside className="no-print hidden w-60 shrink-0 lg:block">
-          <nav className="sticky top-20 space-y-1 rounded-2xl border border-gray-200 bg-white p-2.5 shadow-sm">
-            {navItems.map((item) => {
-              const Icon = item.icon;
-              const active = activeTab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  onClick={() => navigateTo(item.id)}
-                  className={`flex w-full items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-left text-xs font-bold transition ${
-                    active
-                      ? 'bg-[#1565C0] text-white shadow-sm'
-                      : 'text-gray-700 hover:bg-gray-100'
-                  }`}
-                >
-                  <Icon className="h-4 w-4 shrink-0" />
-                  <span>{item.label}</span>
-                </button>
-              );
-            })}
-          </nav>
+        <aside className="no-print hidden w-64 shrink-0 lg:block">
+          <div className="sticky top-20 space-y-3">
+            <nav className="space-y-1 rounded-2xl border border-gray-200 bg-white p-2.5 shadow-sm">
+              {navItems.map((item) => {
+                const Icon = item.icon;
+                const active = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    onClick={() => navigateTo(item.id)}
+                    className={`flex w-full items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-left text-xs font-bold transition ${
+                      active
+                        ? 'bg-[#1565C0] text-white shadow-sm'
+                        : 'text-gray-700 hover:bg-gray-100'
+                    }`}
+                  >
+                    <Icon className="h-4 w-4 shrink-0" />
+                    <span>{item.label}</span>
+                  </button>
+                );
+              })}
+            </nav>
+
+            <SidebarAiAssistant
+              state={store.state}
+              t={t}
+              modalOpen={aiModalOpen}
+              onOpenModal={() => setAiModalOpen(true)}
+              onCloseModal={() => setAiModalOpen(false)}
+            />
+          </div>
         </aside>
 
         {/* Main Content */}
@@ -198,6 +224,16 @@ export function App() {
               onAddSupplier={store.addSupplier}
               onPaySupplier={store.paySupplier}
               onAddCashManual={store.addCashBookManual}
+            />
+          )}
+          {activeTab === 'tally' && (
+            <TallyKhataPage
+              state={store.state}
+              t={t}
+              onUpsertPerson={store.upsertTallyPerson}
+              onDeletePerson={store.deleteTallyPerson}
+              onAddEntry={store.addTallyEntry}
+              onDeleteEntry={store.deleteTallyEntry}
             />
           )}
           {activeTab === 'expenses' && (

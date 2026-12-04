@@ -18,6 +18,8 @@ import com.example.data.dao.SaleDao
 import com.example.data.dao.StockMovementDao
 import com.example.data.dao.SupplierDao
 import com.example.data.dao.SyncQueueDao
+import com.example.data.dao.TallyEntryDao
+import com.example.data.dao.TallyPersonDao
 import com.example.data.dao.UserDao
 import com.example.data.entities.AppAlertEntity
 import com.example.data.entities.AuditLogEntity
@@ -32,6 +34,8 @@ import com.example.data.entities.SaleItemEntity
 import com.example.data.entities.StockMovementEntity
 import com.example.data.entities.SupplierEntity
 import com.example.data.entities.SyncQueueEntity
+import com.example.data.entities.TallyEntryEntity
+import com.example.data.entities.TallyPersonEntity
 import com.example.data.entities.UserEntity
 
 @Database(
@@ -49,9 +53,11 @@ import com.example.data.entities.UserEntity
         SyncQueueEntity::class,
         AuditLogEntity::class,
         AppAlertEntity::class,
-        DriveBackupRecordEntity::class
+        DriveBackupRecordEntity::class,
+        TallyPersonEntity::class,
+        TallyEntryEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class MrShopDatabase : RoomDatabase() {
@@ -68,6 +74,8 @@ abstract class MrShopDatabase : RoomDatabase() {
     abstract fun auditLogDao(): AuditLogDao
     abstract fun appAlertDao(): AppAlertDao
     abstract fun driveBackupDao(): DriveBackupDao
+    abstract fun tallyPersonDao(): TallyPersonDao
+    abstract fun tallyEntryDao(): TallyEntryDao
 
     companion object {
         val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -107,6 +115,56 @@ abstract class MrShopDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `tally_persons` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `uuid` TEXT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `phone` TEXT NOT NULL,
+                        `notes` TEXT NOT NULL,
+                        `totalGiven` REAL NOT NULL,
+                        `totalReceived` REAL NOT NULL,
+                        `netBalance` REAL NOT NULL,
+                        `lastEntryAt` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        `syncStatus` TEXT NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_tally_persons_uuid` ON `tally_persons` (`uuid`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_tally_persons_name` ON `tally_persons` (`name`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `tally_entries` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `uuid` TEXT NOT NULL,
+                        `personId` INTEGER NOT NULL,
+                        `personUuid` TEXT NOT NULL,
+                        `personName` TEXT NOT NULL,
+                        `entryType` TEXT NOT NULL,
+                        `amount` REAL NOT NULL,
+                        `purpose` TEXT NOT NULL,
+                        `notes` TEXT NOT NULL,
+                        `entryDate` INTEGER NOT NULL,
+                        `userId` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        `syncStatus` TEXT NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_tally_entries_uuid` ON `tally_entries` (`uuid`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_tally_entries_personId` ON `tally_entries` (`personId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_tally_entries_personUuid` ON `tally_entries` (`personUuid`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_tally_entries_entryDate` ON `tally_entries` (`entryDate`)")
+            }
+        }
+
         @Volatile
         private var INSTANCE: MrShopDatabase? = null
 
@@ -117,7 +175,7 @@ abstract class MrShopDatabase : RoomDatabase() {
                     MrShopDatabase::class.java,
                     "mr_shop_offline.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                     .also { INSTANCE = it }
             }

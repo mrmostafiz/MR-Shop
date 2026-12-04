@@ -19,8 +19,14 @@ import com.example.data.entities.ProductEntity
 import com.example.data.entities.SaleEntity
 import com.example.data.entities.SaleItemEntity
 import com.example.data.entities.StockMovementEntity
+import android.util.Log
+import com.example.ai.AiChatMessage
+import com.example.ai.BusinessAiRepository
+import com.example.ai.BusinessAnalyticsPromptBuilder
 import com.example.data.entities.SupplierEntity
 import com.example.data.entities.SyncQueueEntity
+import com.example.data.entities.TallyEntryEntity
+import com.example.data.entities.TallyPersonEntity
 import com.example.data.entities.UserEntity
 import com.example.data.repository.AuthResult
 import com.example.data.repository.ShopRepository
@@ -38,7 +44,9 @@ import com.example.utils.AppLanguage
 import com.example.utils.BackupHelper
 import com.example.utils.PasswordHasher
 import com.example.utils.ShopSettingsState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -53,6 +61,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.util.UUID
 
 sealed class PendingDriveAction {
     data object Connect : PendingDriveAction()
@@ -129,6 +138,12 @@ class MainViewModel(val repository: ShopRepository) : ViewModel() {
     val driveBackups: StateFlow<List<DriveBackupRecordEntity>> = repository.driveBackupsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val tallyPersons: StateFlow<List<TallyPersonEntity>> = repository.tallyPersonsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val tallyEntries: StateFlow<List<TallyEntryEntity>> = repository.tallyEntriesFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     val driveProgress: StateFlow<BackupProgressState> = repository.driveBackupManager.progressState
 
     private val _authMessage = MutableStateFlow<String?>(null)
@@ -160,6 +175,20 @@ class MainViewModel(val repository: ShopRepository) : ViewModel() {
 
     private val _preparedRestore = MutableStateFlow<PreparedRestorePayload?>(null)
     val preparedRestore: StateFlow<PreparedRestorePayload?> = _preparedRestore.asStateFlow()
+
+    private val aiRepository by lazy { BusinessAiRepository() }
+
+    private val _aiMessages = MutableStateFlow<List<AiChatMessage>>(emptyList())
+    val aiMessages: StateFlow<List<AiChatMessage>> = _aiMessages.asStateFlow()
+
+    private val _aiStreamingText = MutableStateFlow("")
+    val aiStreamingText: StateFlow<String> = _aiStreamingText.asStateFlow()
+
+    private val _isAiGenerating = MutableStateFlow(false)
+    val isAiGenerating: StateFlow<Boolean> = _isAiGenerating.asStateFlow()
+
+    private val _aiError = MutableStateFlow<String?>(null)
+    val aiError: StateFlow<String?> = _aiError.asStateFlow()
 
     private var pendingDriveAction: PendingDriveAction? = null
 
@@ -962,6 +991,137 @@ class MainViewModel(val repository: ShopRepository) : ViewModel() {
             )
             onDone(res)
         }
+    }
+
+    // ---- Tally Khata (ট্যালি খাতা) ----
+    fun saveTallyPerson(
+        existingUuid: String?,
+        name: String,
+        phone: String,
+        notes: String,
+        onDone: (Result<TallyPersonEntity>) -> Unit = {}
+    ) {
+        val actor = currentUser.value ?: return
+        viewModelScope.launch {
+            onDone(repository.saveTallyPerson(actor, existingUuid, name, phone, notes))
+        }
+    }
+
+    fun deleteTallyPerson(personUuid: String, onDone: (Result<Unit>) -> Unit = {}) {
+        val actor = currentUser.value ?: return
+        viewModelScope.launch {
+            onDone(repository.deleteTallyPerson(actor, personUuid))
+        }
+    }
+
+    fun addTallyEntry(
+        personUuid: String,
+        entryType: String,
+        amount: Double,
+        purpose: String,
+        notes: String = "",
+        entryDate: Long = System.currentTimeMillis(),
+        onDone: (Result<TallyEntryEntity>) -> Unit = {}
+    ) {
+        val actor = currentUser.value ?: return
+        viewModelScope.launch {
+            onDone(
+                repository.addTallyEntry(
+                    actor = actor,
+                    personUuid = personUuid,
+                    entryType = entryType,
+                    amount = amount,
+                    purpose = purpose,
+                    notes = notes,
+                    entryDate = entryDate
+                )
+            )
+        }
+    }
+
+    fun deleteTallyEntry(entry: TallyEntryEntity, onDone: (Result<Unit>) -> Unit = {}) {
+        val actor = currentUser.value ?: return
+        viewModelScope.launch {
+            onDone(repository.deleteTallyEntry(actor, entry))
+        }
+    }
+
+    // ---- Business AI Analyst (Firebase AI Logic) ----
+    fun askBusinessAi(question: String) {
+        val clean = question.trim()
+        if (clean.isBlank() || _isAiGenerating.value) return
+        val lang = settings.value.language
+        if (!isOnline.value) {
+            _aiError.value = if (lang == AppLanguage.BANGLA) {
+                "AI বিশ্লেষণের জন্য ইন্টারনেট সংযোগ প্রয়োজন।"
+            } else {
+                "Internet connection is required for AI analysis."
+            }
+            return
+        }
+
+        val previousHistory = _aiMessages.value
+        val userTurn = AiChatMessage(
+            id = UUID.randomUUID().toString(),
+            isUser = true,
+            text = clean
+        )
+        _aiMessages.value = previousHistory + userTurn
+        _aiError.value = null
+        _aiStreamingText.value = ""
+        _isAiGenerating.value = true
+
+        viewModelScope.launch {
+            try {
+                val contextSummary = BusinessAnalyticsPromptBuilder.buildContext(
+                    settings = settings.value,
+                    products = repository.db.productDao().getAll(),
+                    sales = repository.db.saleDao().getAllSales(),
+                    saleItems = repository.db.saleDao().getAllSaleItems(),
+                    expenses = repository.db.expenseDao().getAll(),
+                    customers = repository.db.customerDao().getAll(),
+                    suppliers = repository.db.supplierDao().getAll(),
+                    cashBookEntries = repository.db.cashBookDao().getAll(),
+                    tallyPersons = repository.db.tallyPersonDao().getAll(),
+                    tallyEntries = repository.db.tallyEntryDao().getAll()
+                )
+                val fullAnswer = aiRepository.askQuestionStreaming(
+                    question = clean,
+                    liveContext = contextSummary.promptContext,
+                    history = previousHistory,
+                    language = lang,
+                    onPartialText = { partial ->
+                        _aiStreamingText.value = partial
+                    }
+                )
+                _aiMessages.value = _aiMessages.value + AiChatMessage(
+                    id = UUID.randomUUID().toString(),
+                    isUser = false,
+                    text = fullAnswer
+                )
+                _aiStreamingText.value = ""
+            } catch (e: TimeoutCancellationException) {
+                Log.e("MainViewModel", "Business AI request timed out", e)
+                _aiError.value = if (lang == AppLanguage.BANGLA) {
+                    "AI উত্তর দিতে বেশি সময় নিচ্ছে (টাইমআউট)। আবার চেষ্টা করুন।"
+                } else {
+                    "AI request timed out. Please try again."
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("MainViewModel", "Business AI failed", e)
+                _aiError.value = e.localizedMessage ?: "AI analysis failed."
+            } finally {
+                _isAiGenerating.value = false
+            }
+        }
+    }
+
+    fun clearAiConversation() {
+        _aiMessages.value = emptyList()
+        _aiStreamingText.value = ""
+        _aiError.value = null
     }
 
     class Factory(private val repository: ShopRepository) : ViewModelProvider.Factory {

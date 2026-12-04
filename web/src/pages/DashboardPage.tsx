@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ArrowUpRight,
   Bell,
+  BookText,
   PackagePlus,
   Receipt,
   ShoppingBag,
@@ -285,7 +286,7 @@ export function DashboardPage({
       {/* Quick Actions */}
       <div className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm">
         <h2 className="mb-3 text-sm font-bold text-[#0D2B5C]">{t.quickActions}</h2>
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
           <button
             onClick={() => onNavigate('pos')}
             className="flex items-center justify-center gap-2 rounded-xl bg-[#1565C0] px-4 py-3 text-sm font-bold text-white shadow-sm hover:bg-[#0D2B5C]"
@@ -313,6 +314,13 @@ export function DashboardPage({
           >
             <ArrowUpRight className="h-4 w-4" />
             {t.collectDue}
+          </button>
+          <button
+            onClick={() => onNavigate('tally')}
+            className="col-span-2 sm:col-span-1 flex items-center justify-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-3 text-sm font-bold text-[#059669] hover:bg-emerald-100/70"
+          >
+            <BookText className="h-4 w-4" />
+            {t.navTallyKhata}
           </button>
         </div>
       </div>

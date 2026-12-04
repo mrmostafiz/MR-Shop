@@ -58,6 +58,7 @@ const FIRESTORE_DATABASE_ID = 'ai-studio-android-mrshop-d5cff2ab-0bd3-49a3-adee-
 const DEVICE_ID_STORAGE_KEY = 'mr_shop_web_device_id';
 
 const app = getApps().length > 0 ? getApps()[0] : initializeApp(FIREBASE_CONFIG);
+export const firebaseApp = app;
 export const firebaseAuth = getAuth(app);
 export const firestoreDb = getFirestore(app, FIRESTORE_DATABASE_ID);
 
@@ -168,7 +169,7 @@ export async function updateSyncMetaWeb(
   lastSyncStatus: string
 ): Promise<void> {
   const ref = doc(firestoreDb, 'users', uid, 'sync_meta', 'primary');
-  const appVersion = window.mrShopDesktop?.isDesktop ? '1.3.2-desktop' : '1.3.2-web';
+  const appVersion = window.mrShopDesktop?.isDesktop ? '1.4.0-desktop' : '1.4.0-web';
   const snap = await getDoc(ref);
   if (snap.exists()) {
     await updateDoc(ref, {
@@ -334,6 +335,7 @@ function entityOrder(entityType: string): number {
     case 'PRODUCTS':
     case 'CUSTOMERS':
     case 'SUPPLIERS':
+    case 'TALLY_PERSONS':
       return 0;
     case 'SALES':
     case 'EXPENSES':
@@ -342,6 +344,7 @@ function entityOrder(entityType: string): number {
     case 'PAYMENTS':
     case 'STOCK_HISTORY':
     case 'CASH_BOOK':
+    case 'TALLY_ENTRIES':
       return 2;
     default:
       return 3;
@@ -390,6 +393,9 @@ export function mergeCloudDocsIntoState(
   const paymentsMap = new Map(current.payments.map((p) => [p.uuid, p]));
   const stockMap = new Map(current.stockMovements.map((m) => [m.uuid, m]));
   const cashMap = new Map(current.cashBook.map((c) => [c.uuid, c]));
+  const tallyPersonsMap = new Map(current.tallyPersons.map((p) => [p.uuid, p]));
+  const tallyEntriesMap = new Map(current.tallyEntries.map((e) => [e.uuid, e]));
+  const touchedTallyPersons = new Set<string>();
 
   const sortedDocs = [...docs]
     .filter((d) => String(d.data.sourceDevice ?? '') !== selfDeviceId)
@@ -630,7 +636,105 @@ export function mergeCloudDocsIntoState(
         syncStatus: 'SYNCED',
       });
       appliedCount++;
+    } else if (entityType === 'TALLY_PERSONS') {
+      if (op === 'DELETE') {
+        if (tallyPersonsMap.delete(entityUuid)) {
+          for (const [entryId, entry] of tallyEntriesMap.entries()) {
+            if (entry.personUuid === entityUuid) {
+              tallyEntriesMap.delete(entryId);
+            }
+          }
+          appliedCount++;
+        }
+      } else {
+        const existing = tallyPersonsMap.get(entityUuid);
+        if (!existing || effectiveUpdatedAt > existing.updatedAt) {
+          tallyPersonsMap.set(entityUuid, {
+            uuid: entityUuid,
+            name: String(payload.name ?? existing?.name ?? 'Person'),
+            phone: String(payload.phone ?? existing?.phone ?? ''),
+            notes: String(payload.notes ?? existing?.notes ?? ''),
+            totalGiven: Number(payload.totalGiven ?? existing?.totalGiven ?? 0),
+            totalReceived: Number(payload.totalReceived ?? existing?.totalReceived ?? 0),
+            netBalance: Number(payload.netBalance ?? existing?.netBalance ?? 0),
+            lastEntryAt: Number(payload.lastEntryAt ?? existing?.lastEntryAt ?? effectiveUpdatedAt),
+            createdAt: existing?.createdAt ?? Number(payload.createdAt ?? effectiveUpdatedAt),
+            updatedAt: effectiveUpdatedAt,
+            syncStatus: 'SYNCED',
+          });
+          appliedCount++;
+        }
+      }
+    } else if (entityType === 'TALLY_ENTRIES') {
+      if (op === 'DELETE') {
+        const deleted = tallyEntriesMap.get(entityUuid);
+        if (tallyEntriesMap.delete(entityUuid)) {
+          if (deleted?.personUuid) touchedTallyPersons.add(deleted.personUuid);
+          appliedCount++;
+        }
+      } else {
+        const existing = tallyEntriesMap.get(entityUuid);
+        if (!existing || effectiveUpdatedAt > existing.updatedAt) {
+          const personUuid = String(payload.personUuid ?? existing?.personUuid ?? '');
+          const personName = String(payload.personName ?? existing?.personName ?? 'Person');
+          if (personUuid) {
+            if (!tallyPersonsMap.has(personUuid)) {
+              tallyPersonsMap.set(personUuid, {
+                uuid: personUuid,
+                name: personName,
+                phone: '',
+                notes: '',
+                totalGiven: 0,
+                totalReceived: 0,
+                netBalance: 0,
+                lastEntryAt: Number(payload.entryDate ?? effectiveUpdatedAt),
+                createdAt: Number(payload.createdAt ?? effectiveUpdatedAt),
+                updatedAt: effectiveUpdatedAt,
+                syncStatus: 'SYNCED',
+              });
+            }
+            const entryDate = Number(payload.entryDate ?? effectiveUpdatedAt);
+            tallyEntriesMap.set(entityUuid, {
+              uuid: entityUuid,
+              personUuid,
+              personName,
+              entryType: payload.entryType === 'RECEIVED' ? 'RECEIVED' : 'GIVEN',
+              amount: Number(payload.amount ?? existing?.amount ?? 0),
+              purpose: String(payload.purpose ?? existing?.purpose ?? ''),
+              notes: String(payload.notes ?? existing?.notes ?? ''),
+              entryDate,
+              userId: String(payload.userId ?? existing?.userId ?? uidFallback),
+              createdAt: existing?.createdAt ?? Number(payload.createdAt ?? entryDate),
+              updatedAt: effectiveUpdatedAt,
+              syncStatus: 'SYNCED',
+            });
+            touchedTallyPersons.add(personUuid);
+            appliedCount++;
+          }
+        }
+      }
     }
+  }
+
+  for (const personUuid of touchedTallyPersons) {
+    const person = tallyPersonsMap.get(personUuid);
+    if (!person) continue;
+    const entries = Array.from(tallyEntriesMap.values()).filter((e) => e.personUuid === personUuid);
+    const totalGiven = entries
+      .filter((e) => e.entryType === 'GIVEN')
+      .reduce((sum, e) => sum + e.amount, 0);
+    const totalReceived = entries
+      .filter((e) => e.entryType === 'RECEIVED')
+      .reduce((sum, e) => sum + e.amount, 0);
+    const maxDate = entries.reduce((m, e) => Math.max(m, e.entryDate), 0);
+    tallyPersonsMap.set(personUuid, {
+      ...person,
+      totalGiven,
+      totalReceived,
+      netBalance: totalGiven - totalReceived,
+      lastEntryAt: maxDate > 0 ? maxDate : person.lastEntryAt,
+      updatedAt: Math.max(person.updatedAt, maxDate),
+    });
   }
 
   return {
@@ -645,6 +749,12 @@ export function mergeCloudDocsIntoState(
       payments: Array.from(paymentsMap.values()).sort((a, b) => b.paymentDate - a.paymentDate),
       stockMovements: Array.from(stockMap.values()).sort((a, b) => b.createdAt - a.createdAt),
       cashBook: Array.from(cashMap.values()).sort(
+        (a, b) => b.entryDate - a.entryDate || b.createdAt - a.createdAt
+      ),
+      tallyPersons: Array.from(tallyPersonsMap.values()).sort(
+        (a, b) => b.lastEntryAt - a.lastEntryAt || b.updatedAt - a.updatedAt
+      ),
+      tallyEntries: Array.from(tallyEntriesMap.values()).sort(
         (a, b) => b.entryDate - a.entryDate || b.createdAt - a.createdAt
       ),
       settings: {

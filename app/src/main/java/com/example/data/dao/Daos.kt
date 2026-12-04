@@ -391,3 +391,51 @@ interface DriveBackupDao {
     @Query("DELETE FROM drive_backups WHERE uuid = :uuid")
     suspend fun deleteByUuid(uuid: String)
 }
+
+@Dao
+interface TallyPersonDao {
+    @Query("SELECT * FROM tally_persons ORDER BY lastEntryAt DESC, name ASC")
+    fun observeAll(): Flow<List<com.example.data.entities.TallyPersonEntity>>
+
+    @Query("SELECT * FROM tally_persons")
+    suspend fun getAll(): List<com.example.data.entities.TallyPersonEntity>
+
+    @Query("SELECT * FROM tally_persons WHERE id = :id LIMIT 1")
+    suspend fun findById(id: Long): com.example.data.entities.TallyPersonEntity?
+
+    @Query("SELECT * FROM tally_persons WHERE uuid = :uuid LIMIT 1")
+    suspend fun findByUuid(uuid: String): com.example.data.entities.TallyPersonEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(person: com.example.data.entities.TallyPersonEntity): Long
+
+    @Query("DELETE FROM tally_persons WHERE uuid = :uuid")
+    suspend fun deleteByUuid(uuid: String)
+}
+
+@Dao
+interface TallyEntryDao {
+    @Query("SELECT * FROM tally_entries ORDER BY entryDate DESC, id DESC")
+    fun observeAll(): Flow<List<com.example.data.entities.TallyEntryEntity>>
+
+    @Query("SELECT * FROM tally_entries WHERE personUuid = :personUuid ORDER BY entryDate DESC, id DESC")
+    fun observeForPerson(personUuid: String): Flow<List<com.example.data.entities.TallyEntryEntity>>
+
+    @Query("SELECT * FROM tally_entries WHERE personUuid = :personUuid ORDER BY entryDate ASC, id ASC")
+    suspend fun getForPerson(personUuid: String): List<com.example.data.entities.TallyEntryEntity>
+
+    @Query("SELECT * FROM tally_entries")
+    suspend fun getAll(): List<com.example.data.entities.TallyEntryEntity>
+
+    @Query("SELECT * FROM tally_entries WHERE uuid = :uuid LIMIT 1")
+    suspend fun findByUuid(uuid: String): com.example.data.entities.TallyEntryEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entry: com.example.data.entities.TallyEntryEntity): Long
+
+    @Query("DELETE FROM tally_entries WHERE uuid = :uuid")
+    suspend fun deleteByUuid(uuid: String)
+
+    @Query("DELETE FROM tally_entries WHERE personUuid = :personUuid")
+    suspend fun deleteByPersonUuid(personUuid: String)
+}

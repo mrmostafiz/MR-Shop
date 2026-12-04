@@ -348,6 +348,47 @@ interface AppStrings {
     val outOfStockMsg: String
     val stockLimitReachedMsg: String
     val cameraInitErrorMsg: String
+
+    // Tally Khata (ট্যালি খাতা)
+    val tallyKhataTitle: String
+    val tallyKhataSubtitle: String
+    val addTallyPerson: String
+    val editTallyPerson: String
+    val tallyPersonNameHint: String
+    val tallySearchHint: String
+    val totalReceivableLabel: String
+    val totalPayableAdvanceLabel: String
+    val totalGivenLabel: String
+    val totalReceivedLabel: String
+    val netBalanceLabel: String
+    val giveCreditLabel: String
+    val receivePaymentLabel: String
+    val addTallyEntry: String
+    val entryPurposeLabel: String
+    val entryPurposeHint: String
+    val entryDateLabel: String
+    val entryTimeLabel: String
+    val tallyNoPersonsMsg: String
+    val tallyNoEntriesMsg: String
+    val deletePersonConfirmMsg: String
+    val entryPurposeRequiredMsg: String
+    val settledBadge: String
+    val receivableBadge: String
+    val advanceBadge: String
+
+    // Business AI Assistant
+    val businessAiTitle: String
+    val businessAiSubtitle: String
+    val aiAskPlaceholder: String
+    val aiSend: String
+    val aiClearChat: String
+    val aiThinking: String
+    val aiEmptyWelcome: String
+    val aiPromptTodaySummary: String
+    val aiPromptDueReport: String
+    val aiPromptLowStock: String
+    val aiPromptProfitExpense: String
+    val aiOfflineWarning: String
 }
 
 object BanglaStrings : AppStrings {
@@ -682,6 +723,45 @@ object BanglaStrings : AppStrings {
     override val outOfStockMsg = "স্টক শেষ"
     override val stockLimitReachedMsg = "সর্বোচ্চ স্টক সীমা পূর্ণ"
     override val cameraInitErrorMsg = "ক্যামেরা চালু করা যায়নি। নিচে ম্যানুয়ালি কোড দিন।"
+
+    override val tallyKhataTitle = "ট্যালি খাতা"
+    override val tallyKhataSubtitle = "ব্যক্তিগত বাকি ও জমার বিস্তারিত হিসাব (তারিখ, সময় ও কারণসহ)"
+    override val addTallyPerson = "নতুন ব্যক্তি যোগ করুন"
+    override val editTallyPerson = "ব্যক্তির তথ্য সম্পাদনা"
+    override val tallyPersonNameHint = "ব্যক্তির পূর্ণ নাম লিখুন *"
+    override val tallySearchHint = "নাম বা মোবাইল নম্বর দিয়ে খুঁজুন..."
+    override val totalReceivableLabel = "মোট পাওনা (পাবো)"
+    override val totalPayableAdvanceLabel = "মোট অগ্রিম / দেনা (দেবো)"
+    override val totalGivenLabel = "মোট বাকি / দিলাম"
+    override val totalReceivedLabel = "মোট জমা / পেলাম"
+    override val netBalanceLabel = "নিট ব্যালেন্স"
+    override val giveCreditLabel = "বাকি / দিলাম"
+    override val receivePaymentLabel = "জমা / পেলাম"
+    override val addTallyEntry = "টাকা অ্যাড / এন্ট্রি করুন"
+    override val entryPurposeLabel = "পারপাস / কি কারণে"
+    override val entryPurposeHint = "যেমন: মোবাইল সার্ভিসিং, ব্যাটারি বাকি, নগদ ধার, কিস্তি জমা..."
+    override val entryDateLabel = "তারিখ"
+    override val entryTimeLabel = "সময়"
+    override val tallyNoPersonsMsg = "এখনো কোনো ব্যক্তির ট্যালি খাতা খোলা হয়নি। 'নতুন ব্যক্তি যোগ করুন' বাটনে চাপ দিন।"
+    override val tallyNoEntriesMsg = "এই ব্যক্তির কোনো লেনদেন এখনো যোগ করা হয়নি।"
+    override val deletePersonConfirmMsg = "এই ব্যক্তি এবং তার সকল হিসাব মুছে ফেলতে চান?"
+    override val entryPurposeRequiredMsg = "অনুগ্রহ করে কি পারপাসে টাকা দেওয়া/নেওয়া হয়েছে তা লিখুন।"
+    override val settledBadge = "সমান / পরিশোধিত"
+    override val receivableBadge = "পাওনা"
+    override val advanceBadge = "জমা / অগ্রিম"
+
+    override val businessAiTitle = "ব্যবসা AI বিশ্লেষক"
+    override val businessAiSubtitle = "দোকানের লাইভ তথ্য বিশ্লেষণ করে তাৎক্ষণিক উত্তর"
+    override val aiAskPlaceholder = "ব্যবসা সম্পর্কে যেকোনো প্রশ্ন করুন..."
+    override val aiSend = "জিজ্ঞাসা করুন"
+    override val aiClearChat = "চ্যাট মুছুন"
+    override val aiThinking = "ব্যবসার ডেটা বিশ্লেষণ করছে..."
+    override val aiEmptyWelcome = "আপনার দোকানের আজকের বিক্রি, লাভ, খরচ, স্টক, ক্রেতা বাকি এবং ট্যালি খাতার লাইভ ডেটা বিশ্লেষণ করে উত্তর দিতে আমি প্রস্তুত।"
+    override val aiPromptTodaySummary = "আজকের ব্যবসার সারসংক্ষেপ ও লাভ বলো"
+    override val aiPromptDueReport = "কার কাছে কত বাকি ও ট্যালি খাতার অবস্থা দেখাও"
+    override val aiPromptLowStock = "কোন পণ্যগুলোর স্টক কম বা শেষ হয়ে যাচ্ছে?"
+    override val aiPromptProfitExpense = "গত ৭ দিন ও এই মাসের বিক্রি, খরচ ও নিট লাভ বিশ্লেষণ করো"
+    override val aiOfflineWarning = "AI বিশ্লেষণের জন্য ইন্টারনেট সংযোগ প্রয়োজন। অফলাইনে সকল লেনদেন স্বাভাবিকভাবে চলবে।"
 }
 
 object EnglishStrings : AppStrings {
@@ -1016,6 +1096,45 @@ object EnglishStrings : AppStrings {
     override val outOfStockMsg = "Out of stock"
     override val stockLimitReachedMsg = "Max available stock reached"
     override val cameraInitErrorMsg = "Camera unavailable. Enter code manually below."
+
+    override val tallyKhataTitle = "Tally Khata"
+    override val tallyKhataSubtitle = "Personal credit & payment ledger with exact date, time & purpose"
+    override val addTallyPerson = "Add Person"
+    override val editTallyPerson = "Edit Person"
+    override val tallyPersonNameHint = "Enter full name *"
+    override val tallySearchHint = "Search by name or phone..."
+    override val totalReceivableLabel = "Total Receivable"
+    override val totalPayableAdvanceLabel = "Total Advance / Payable"
+    override val totalGivenLabel = "Total Given"
+    override val totalReceivedLabel = "Total Received"
+    override val netBalanceLabel = "Net Balance"
+    override val giveCreditLabel = "Given (Credit)"
+    override val receivePaymentLabel = "Received (Paid)"
+    override val addTallyEntry = "Add Transaction"
+    override val entryPurposeLabel = "Purpose / Reason"
+    override val entryPurposeHint = "e.g., Charger credit, Repair bill, Cash loan, Installment..."
+    override val entryDateLabel = "Date"
+    override val entryTimeLabel = "Time"
+    override val tallyNoPersonsMsg = "No persons in Tally Khata yet. Tap 'Add Person' to start."
+    override val tallyNoEntriesMsg = "No transactions recorded for this person yet."
+    override val deletePersonConfirmMsg = "Delete this person and all of their tally entries?"
+    override val entryPurposeRequiredMsg = "Please enter the purpose for this transaction."
+    override val settledBadge = "Settled"
+    override val receivableBadge = "Receivable"
+    override val advanceBadge = "Advance"
+
+    override val businessAiTitle = "Business AI Assistant"
+    override val businessAiSubtitle = "Ask anything — analyzes your live shop data"
+    override val aiAskPlaceholder = "Ask any question about your shop..."
+    override val aiSend = "Ask AI"
+    override val aiClearChat = "Clear Chat"
+    override val aiThinking = "Analyzing live shop data..."
+    override val aiEmptyWelcome = "Ask me anything about today's sales, profit, expenses, stock alerts, customer dues, or Tally Khata."
+    override val aiPromptTodaySummary = "Summarize today's sales and profit"
+    override val aiPromptDueReport = "Show customer dues and Tally Khata balances"
+    override val aiPromptLowStock = "Which products are low or out of stock?"
+    override val aiPromptProfitExpense = "Compare sales, expenses and net profit this month"
+    override val aiOfflineWarning = "Internet connection is required for AI analysis. Offline shop operations continue normally."
 }
 
 fun stringsFor(language: AppLanguage): AppStrings =

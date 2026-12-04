@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import type { User } from 'firebase/auth';
-import { Cloud, DatabaseBackup, FileSpreadsheet, Lock, ShieldCheck, SlidersHorizontal, Store } from 'lucide-react';
+import { Cloud, DatabaseBackup, FileSpreadsheet, Lock, ShieldCheck, SlidersHorizontal, Sparkles, Store } from 'lucide-react';
 import { signInWithGoogleWeb, signOutFirebaseWeb } from '../sync/firebase';
+import { clearWebAiConfig, getWebAiConfig, saveWebAiConfig } from '../ai/businessAi';
 import { pingAppsScript } from '../sync/appsScript';
 import {
   decryptAndroidBackupEnvelope,
@@ -65,6 +66,10 @@ export function SettingsPage({
   );
   const [notifyLowStock, setNotifyLowStock] = useState(state.settings.notifyLowStock !== false);
   const [thresholdSavedMsg, setThresholdSavedMsg] = useState('');
+  const [aiGeminiKey, setAiGeminiKey] = useState(() => getWebAiConfig().geminiApiKey);
+  const [aiDebugToken, setAiDebugToken] = useState(() => getWebAiConfig().appCheckDebugToken);
+  const [aiSiteKey, setAiSiteKey] = useState(() => getWebAiConfig().recaptchaSiteKey);
+  const [aiSavedMsg, setAiSavedMsg] = useState('');
 
   useEffect(() => {
     setShopName(state.settings.shopName);
@@ -433,6 +438,93 @@ export function SettingsPage({
             <p className="rounded-lg bg-emerald-50 px-3 py-1.5 text-emerald-800">{thresholdSavedMsg}</p>
           )}
         </div>
+      </div>
+
+      {/* MR Shop AI Connection (PC & Web) */}
+      <div className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm space-y-3 text-xs lg:col-span-2">
+        <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+          <div className="flex items-center gap-2">
+            <Sparkles className="h-5 w-5 text-[#1565C0]" />
+            <h2 className="text-sm font-extrabold text-[#0D2B5C]">{t.aiSettingsTitle}</h2>
+          </div>
+          <span className="rounded-full bg-blue-50 px-2.5 py-0.5 text-[11px] font-bold text-[#1565C0]">
+            {aiGeminiKey.trim() ? t.aiModeGeminiKey : t.aiModeFirebaseAi}
+          </span>
+        </div>
+        <p className="text-gray-600">{t.aiSetupRequiredDesc}</p>
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+          <div>
+            <label className="mb-1 block font-semibold text-gray-700">{t.aiGeminiKeyLabel}</label>
+            <input
+              type="password"
+              value={aiGeminiKey}
+              onChange={(e) => setAiGeminiKey(e.target.value)}
+              placeholder={t.aiGeminiKeyPlaceholder}
+              className="w-full rounded-xl border border-gray-300 px-3 py-2 font-mono-num"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block font-semibold text-gray-700">{t.aiAppCheckDebugLabel}</label>
+            <input
+              type="text"
+              value={aiDebugToken}
+              onChange={(e) => setAiDebugToken(e.target.value)}
+              placeholder={t.aiAppCheckDebugPlaceholder}
+              className="w-full rounded-xl border border-gray-300 px-3 py-2 font-mono-num"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block font-semibold text-gray-700">{t.aiRecaptchaSiteKeyLabel}</label>
+            <input
+              type="text"
+              value={aiSiteKey}
+              onChange={(e) => setAiSiteKey(e.target.value)}
+              placeholder="6L..."
+              className="w-full rounded-xl border border-gray-300 px-3 py-2 font-mono-num"
+            />
+          </div>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              const saved = saveWebAiConfig({
+                geminiApiKey: aiGeminiKey,
+                appCheckDebugToken: aiDebugToken,
+                recaptchaSiteKey: aiSiteKey,
+              });
+              setAiGeminiKey(saved.geminiApiKey);
+              setAiDebugToken(saved.appCheckDebugToken);
+              setAiSiteKey(saved.recaptchaSiteKey);
+              setAiSavedMsg(
+                state.settings.language === 'bn'
+                  ? 'AI কনফিগারেশন এই ডিভাইসে সংরক্ষিত হয়েছে।'
+                  : 'AI configuration saved locally on this device.'
+              );
+            }}
+            className="rounded-xl bg-[#1565C0] px-4 py-2 font-bold text-white"
+          >
+            {t.save}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              clearWebAiConfig();
+              setAiGeminiKey('');
+              setAiDebugToken('');
+              setAiSiteKey('');
+              setAiSavedMsg(
+                state.settings.language === 'bn' ? 'AI সেটিংস রিসেট করা হয়েছে।' : 'AI configuration cleared.'
+              );
+            }}
+            className="rounded-xl border border-gray-300 px-4 py-2 font-bold text-gray-700"
+          >
+            {t.aiClearConfig}
+          </button>
+        </div>
+        {aiSavedMsg && (
+          <p className="rounded-lg bg-emerald-50 px-3 py-1.5 text-emerald-800">{aiSavedMsg}</p>
+        )}
       </div>
     </div>
   );

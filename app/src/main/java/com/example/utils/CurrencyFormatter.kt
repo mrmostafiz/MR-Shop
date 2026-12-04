@@ -40,6 +40,12 @@ object DateTimeUtils {
         return sdf.format(Date(timestamp))
     }
 
+    fun formatTime(timestamp: Long, language: AppLanguage): String {
+        val locale = if (language == AppLanguage.BANGLA) Locale("bn", "BD") else Locale.ENGLISH
+        val sdf = SimpleDateFormat("hh:mm a", locale)
+        return sdf.format(Date(timestamp))
+    }
+
     fun formatShortDate(timestamp: Long): String {
         val sdf = SimpleDateFormat("dd/MM", Locale.ENGLISH)
         return sdf.format(Date(timestamp))

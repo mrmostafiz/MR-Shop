@@ -14,6 +14,8 @@ import com.example.data.entities.SaleEntity
 import com.example.data.entities.SaleItemEntity
 import com.example.data.entities.StockMovementEntity
 import com.example.data.entities.SupplierEntity
+import com.example.data.entities.TallyEntryEntity
+import com.example.data.entities.TallyPersonEntity
 import com.example.data.entities.UserEntity
 import com.example.domain.models.AppPermission
 import com.example.domain.models.UserRole
@@ -54,7 +56,9 @@ data class BackupInspection(
     val expensesCount: Int,
     val paymentsCount: Int,
     val newerLocalRecordsCount: Int,
-    val backupKeyFingerprint: String
+    val backupKeyFingerprint: String,
+    val tallyPersonsCount: Int = 0,
+    val tallyEntriesCount: Int = 0
 )
 
 data class WrappedKeyData(
@@ -339,6 +343,45 @@ object BackupHelper {
             totalRecords++
         }
         root.put("users", usersArr)
+
+        val tallyPersonsArr = JSONArray()
+        db.tallyPersonDao().getAll().forEach { tp ->
+            tallyPersonsArr.put(JSONObject().apply {
+                put("uuid", tp.uuid)
+                put("name", tp.name)
+                put("phone", tp.phone)
+                put("notes", tp.notes)
+                put("totalGiven", tp.totalGiven)
+                put("totalReceived", tp.totalReceived)
+                put("netBalance", tp.netBalance)
+                put("lastEntryAt", tp.lastEntryAt)
+                put("createdAt", tp.createdAt)
+                put("updatedAt", tp.updatedAt)
+                put("syncStatus", tp.syncStatus)
+            })
+            totalRecords++
+        }
+        root.put("tallyPersons", tallyPersonsArr)
+
+        val tallyEntriesArr = JSONArray()
+        db.tallyEntryDao().getAll().forEach { te ->
+            tallyEntriesArr.put(JSONObject().apply {
+                put("uuid", te.uuid)
+                put("personUuid", te.personUuid)
+                put("personName", te.personName)
+                put("entryType", te.entryType)
+                put("amount", te.amount)
+                put("purpose", te.purpose)
+                put("notes", te.notes)
+                put("entryDate", te.entryDate)
+                put("userId", te.userId)
+                put("createdAt", te.createdAt)
+                put("updatedAt", te.updatedAt)
+                put("syncStatus", te.syncStatus)
+            })
+            totalRecords++
+        }
+        root.put("tallyEntries", tallyEntriesArr)
 
         return BackupBuildResult(
             jsonString = root.toString(),
@@ -671,7 +714,9 @@ object BackupHelper {
             val siCount = root.optJSONArray("saleItems")?.length() ?: 0
             val stCount = root.optJSONArray("stockMovements")?.length() ?: 0
             val cbCount = root.optJSONArray("cashBookEntries")?.length() ?: 0
-            val totalRecords = pCount + sCount + cCount + supCount + eCount + payCount + siCount + stCount + cbCount
+            val tpCount = root.optJSONArray("tallyPersons")?.length() ?: 0
+            val teCount = root.optJSONArray("tallyEntries")?.length() ?: 0
+            val totalRecords = pCount + sCount + cCount + supCount + eCount + payCount + siCount + stCount + cbCount + tpCount + teCount
 
             val newerLocal = if (exportedAt > 0L) {
                 db.productDao().countModifiedAfter(exportedAt) +
@@ -691,7 +736,9 @@ object BackupHelper {
                 expensesCount = eCount,
                 paymentsCount = payCount,
                 newerLocalRecordsCount = newerLocal,
-                backupKeyFingerprint = keyFingerprint
+                backupKeyFingerprint = keyFingerprint,
+                tallyPersonsCount = tpCount,
+                tallyEntriesCount = teCount
             )
         }
     }
@@ -1060,6 +1107,66 @@ object BackupHelper {
                     }
                     db.userDao().upsert(restoredUser)
                     restoredCount++
+                }
+
+                val existingTallyPersons = db.tallyPersonDao().getAll().associateBy { it.uuid }
+                val tallyPersonUuidToId = mutableMapOf<String, Long>()
+                existingTallyPersons.forEach { (u, p) -> tallyPersonUuidToId[u] = p.id }
+                val tpArr = root.optJSONArray("tallyPersons") ?: JSONArray()
+                for (i in 0 until tpArr.length()) {
+                    val o = tpArr.getJSONObject(i)
+                    val uuid = o.optString("uuid").ifBlank { UUID.randomUUID().toString() }
+                    val existing = existingTallyPersons[uuid]
+                    val id = db.tallyPersonDao().upsert(
+                        TallyPersonEntity(
+                            id = existing?.id ?: 0L,
+                            uuid = uuid,
+                            name = o.optString("name", existing?.name ?: "Person"),
+                            phone = o.optString("phone"),
+                            notes = o.optString("notes"),
+                            totalGiven = o.optDouble("totalGiven", 0.0),
+                            totalReceived = o.optDouble("totalReceived", 0.0),
+                            netBalance = o.optDouble("netBalance", 0.0),
+                            lastEntryAt = o.optLong("lastEntryAt", System.currentTimeMillis()),
+                            createdAt = o.optLong("createdAt", System.currentTimeMillis()),
+                            updatedAt = o.optLong("updatedAt", System.currentTimeMillis()),
+                            syncStatus = o.optString("syncStatus", "SYNCED")
+                        )
+                    )
+                    tallyPersonUuidToId[uuid] = existing?.id ?: id
+                    restoredCount++
+                }
+
+                val existingTallyEntries = db.tallyEntryDao().getAll().associateBy { it.uuid }
+                val teArr = root.optJSONArray("tallyEntries") ?: JSONArray()
+                for (i in 0 until teArr.length()) {
+                    val o = teArr.getJSONObject(i)
+                    val uuid = o.optString("uuid").ifBlank { UUID.randomUUID().toString() }
+                    val existing = existingTallyEntries[uuid]
+                    val personUuid = o.optString("personUuid")
+                    val resolvedPersonId = tallyPersonUuidToId[personUuid] ?: existing?.personId ?: 0L
+                    if (resolvedPersonId > 0L) {
+                        val cleanType = if (o.optString("entryType", "GIVEN").uppercase() == "RECEIVED") "RECEIVED" else "GIVEN"
+                        db.tallyEntryDao().upsert(
+                            TallyEntryEntity(
+                                id = existing?.id ?: 0L,
+                                uuid = uuid,
+                                personId = resolvedPersonId,
+                                personUuid = personUuid,
+                                personName = o.optString("personName", "Person"),
+                                entryType = cleanType,
+                                amount = o.optDouble("amount", 0.0),
+                                purpose = o.optString("purpose"),
+                                notes = o.optString("notes"),
+                                entryDate = o.optLong("entryDate", System.currentTimeMillis()),
+                                userId = o.optString("userId", "restore"),
+                                createdAt = o.optLong("createdAt", System.currentTimeMillis()),
+                                updatedAt = o.optLong("updatedAt", System.currentTimeMillis()),
+                                syncStatus = o.optString("syncStatus", "SYNCED")
+                            )
+                        )
+                        restoredCount++
+                    }
                 }
             }
             restoredCount

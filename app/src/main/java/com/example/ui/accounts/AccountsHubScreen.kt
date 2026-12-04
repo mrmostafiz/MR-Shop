@@ -18,6 +18,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Assessment
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Book
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.ReceiptLong
@@ -56,7 +58,9 @@ enum class AccountsSubScreen {
     EXPENSES,
     CASH_DUE,
     CUSTOMERS,
-    REPORTS
+    REPORTS,
+    TALLY_KHATA,
+    AI_ASSISTANT
 }
 
 @Composable
@@ -136,6 +140,28 @@ fun AccountsHubScreen(
                         tag = "hub_customers",
                         modifier = Modifier.weight(1f),
                         onClick = { onOpenSubScreen(AccountsSubScreen.CUSTOMERS) }
+                    )
+                }
+            }
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+                    HubTile(
+                        title = strings.tallyKhataTitle,
+                        icon = Icons.Default.Book,
+                        color = PrimaryBlue,
+                        bg = PrimaryBlueContainer,
+                        tag = "hub_tally_khata",
+                        modifier = Modifier.weight(1f),
+                        onClick = { onOpenSubScreen(AccountsSubScreen.TALLY_KHATA) }
+                    )
+                    HubTile(
+                        title = strings.businessAiTitle,
+                        icon = Icons.Default.AutoAwesome,
+                        color = ProfitEmerald,
+                        bg = ProfitEmeraldSoft,
+                        tag = "hub_ai_assistant",
+                        modifier = Modifier.weight(1f),
+                        onClick = { onOpenSubScreen(AccountsSubScreen.AI_ASSISTANT) }
                     )
                 }
             }

@@ -121,9 +121,38 @@ test("Owner can create, update, and query shop_records without passwordHash; gho
     })
   );
 
+  // Tally Khata person & entry records succeed for owner
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("shop_records").doc("tally_person_1").set({
+      userId: ALICE_UID,
+      entityType: "TALLY_PERSONS",
+      entityUuid: "tally-person-1",
+      operation: "UPSERT",
+      payloadSummary: "{\"name\":\"Karim\",\"phone\":\"01700000000\",\"netBalance\":500}",
+      checksum: "sha256_tallyp01",
+      sourceDevice: "Android_Counter",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("shop_records").doc("tally_entry_1").set({
+      userId: ALICE_UID,
+      entityType: "TALLY_ENTRIES",
+      entityUuid: "tally-entry-1",
+      operation: "UPSERT",
+      payloadSummary: "{\"personUuid\":\"tally-person-1\",\"entryType\":\"GIVEN\",\"amount\":500,\"purpose\":\"Mobile charger baki\"}",
+      checksum: "sha256_tallye01",
+      sourceDevice: "Desktop_PC",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
   // Cross-user isolation: Bob cannot read or modify Alice's records
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
   await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("shop_records").doc("rec_1").get());
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("shop_records").doc("tally_entry_1").get());
   await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("shop_records").get());
 });
 

@@ -12,6 +12,7 @@ export interface WebStrings {
   navProducts: string;
   navStock: string;
   navAccounts: string;
+  navTallyKhata: string;
   navExpenses: string;
   navReports: string;
   navSettings: string;
@@ -138,6 +139,64 @@ export interface WebStrings {
   productNotFoundMsg: string;
   switchCameraLabel: string;
   close: string;
+  tallyKhataTitle: string;
+  tallyKhataSubtitle: string;
+  addTallyPerson: string;
+  editTallyPerson: string;
+  tallyPersonNameHint: string;
+  tallySearchHint: string;
+  totalReceivableLabel: string;
+  totalPayableAdvanceLabel: string;
+  totalGivenLabel: string;
+  totalReceivedLabel: string;
+  netBalanceLabel: string;
+  giveCreditLabel: string;
+  receivePaymentLabel: string;
+  addTallyEntry: string;
+  entryPurposeLabel: string;
+  entryPurposeHint: string;
+  entryDateLabel: string;
+  entryTimeLabel: string;
+  transactionHistory: string;
+  tallyNoPersonsMsg: string;
+  tallyNoEntriesMsg: string;
+  tallySelectPersonHint: string;
+  receivableBadge: string;
+  advanceBadge: string;
+  settledBadge: string;
+  deletePersonConfirmMsg: string;
+  aiAssistantTitle: string;
+  aiAssistantSubtitle: string;
+  aiInputHint: string;
+  aiAskButton: string;
+  aiAnalyzingMsg: string;
+  aiClearChat: string;
+  aiExpandLabel: string;
+  aiPromptTodayProfit: string;
+  aiPromptWhoOwesMost: string;
+  aiPromptLowStock: string;
+  aiPromptTallySummary: string;
+  aiTodaySalesShort: string;
+  aiTodayProfitShort: string;
+  aiDueShort: string;
+  aiTallyShort: string;
+  aiLowStockShort: string;
+  aiWelcomeHint: string;
+  aiRetryLabel: string;
+  aiSetupRequiredTitle: string;
+  aiSetupRequiredDesc: string;
+  aiGeminiKeyLabel: string;
+  aiGeminiKeyPlaceholder: string;
+  aiAppCheckDebugLabel: string;
+  aiAppCheckDebugPlaceholder: string;
+  aiRecaptchaSiteKeyLabel: string;
+  aiSaveAndRetry: string;
+  aiSettingsTitle: string;
+  aiClearConfig: string;
+  aiModeGeminiKey: string;
+  aiModeFirebaseAi: string;
+  aiConfigureLabel: string;
+  aiShowAdvancedLabel: string;
 }
 
 export const bnStrings: WebStrings = {
@@ -152,6 +211,7 @@ export const bnStrings: WebStrings = {
   navProducts: 'পণ্যসমূহ',
   navStock: 'স্টক',
   navAccounts: 'হিসাব ও বাকি',
+  navTallyKhata: 'ট্যালি খাতা',
   navExpenses: 'খরচ',
   navReports: 'রিপোর্ট',
   navSettings: 'সেটিংস ও সিঙ্ক',
@@ -278,6 +338,64 @@ export const bnStrings: WebStrings = {
   productNotFoundMsg: 'কোনো পণ্য পাওয়া যায়নি',
   switchCameraLabel: 'ক্যামেরা বদলান',
   close: 'বন্ধ করুন',
+  tallyKhataTitle: 'ট্যালি খাতা',
+  tallyKhataSubtitle: 'যেকোনো ব্যক্তির বাকি ও জমার বিস্তারিত হিসাব',
+  addTallyPerson: 'নতুন ব্যক্তি যোগ',
+  editTallyPerson: 'ব্যক্তির তথ্য সম্পাদনা',
+  tallyPersonNameHint: 'ব্যক্তির নাম *',
+  tallySearchHint: 'ব্যক্তির নাম বা ফোন দিয়ে খুঁজুন...',
+  totalReceivableLabel: 'মোট পাবো (বাকি)',
+  totalPayableAdvanceLabel: 'মোট দেবো / আগাম',
+  totalGivenLabel: 'মোট দিলাম / বাকি',
+  totalReceivedLabel: 'মোট পেলাম / জমা',
+  netBalanceLabel: 'নিট ব্যালেন্স',
+  giveCreditLabel: 'দিলাম (বাকি)',
+  receivePaymentLabel: 'পেলাম (জমা)',
+  addTallyEntry: 'টাকা যোগ করুন',
+  entryPurposeLabel: 'পারপাস / কি কারণে',
+  entryPurposeHint: 'যেমন: চার্জার বাকি, নগদ ধার, মেরামত...',
+  entryDateLabel: 'তারিখ',
+  entryTimeLabel: 'সময়',
+  transactionHistory: 'লেনদেনের বিবরণ',
+  tallyNoPersonsMsg: 'এখনো কোনো ব্যক্তি যোগ করা হয়নি।',
+  tallyNoEntriesMsg: 'এই ব্যক্তির এখনো কোনো লেনদেন নেই।',
+  tallySelectPersonHint: 'বিস্তারিত তারিখ, সময় ও পারপাস দেখতে বাম পাশ থেকে একজন ব্যক্তি নির্বাচন করুন।',
+  receivableBadge: 'পাবো',
+  advanceBadge: 'দেবো',
+  settledBadge: 'পরিশোধ',
+  deletePersonConfirmMsg: 'এই ব্যক্তি এবং তাঁর সব লেনদেন মুছে ফেলবেন?',
+  aiAssistantTitle: 'MR Shop AI',
+  aiAssistantSubtitle: 'লাইভ ব্যবসার বিশ্লেষণ',
+  aiInputHint: 'ব্যবসা নিয়ে যে কোনো প্রশ্ন লিখুন...',
+  aiAskButton: 'জিজ্ঞাসা',
+  aiAnalyzingMsg: 'বিশ্লেষণ হচ্ছে...',
+  aiClearChat: 'মুছুন',
+  aiExpandLabel: 'বড় করুন',
+  aiPromptTodayProfit: 'আজকের বিক্রি ও লাভ কত?',
+  aiPromptWhoOwesMost: 'কার কাছে কত বাকি আছে?',
+  aiPromptLowStock: 'কোন পণ্যগুলো স্টক কম?',
+  aiPromptTallySummary: 'ট্যালি খাতার সব হিসাব দেখাও',
+  aiTodaySalesShort: 'আজ বিক্রি',
+  aiTodayProfitShort: 'নিট লাভ',
+  aiDueShort: 'বাকি',
+  aiTallyShort: 'ট্যালি',
+  aiLowStockShort: 'লো স্টক',
+  aiWelcomeHint: 'আপনার দোকানের বিক্রি, লাভ, স্টক, বাকি বা ট্যালি খাতা সম্পর্কে যেকোনো প্রশ্ন করুন।',
+  aiRetryLabel: 'আবার চেষ্টা',
+  aiSetupRequiredTitle: 'পিসি / ওয়েব AI সেটআপ প্রয়োজন',
+  aiSetupRequiredDesc: 'Firebase App Check ওয়েব/পিসির জন্য চালু নেই। সাথে সাথে AI চালাতে Google AI Studio থেকে ফ্রি Gemini API Key অথবা Firebase Web App Check Debug Token দিন:',
+  aiGeminiKeyLabel: 'Gemini API Key (দ্রুত সমাধান)',
+  aiGeminiKeyPlaceholder: 'AIzaSy... (aistudio.google.com থেকে)',
+  aiAppCheckDebugLabel: 'Firebase Web App Check Debug Token (ঐচ্ছিক)',
+  aiAppCheckDebugPlaceholder: 'উদাঃ xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx',
+  aiRecaptchaSiteKeyLabel: 'Web reCAPTCHA Site Key (ঐচ্ছিক)',
+  aiSaveAndRetry: 'সংরক্ষণ করে আবার চেষ্টা করুন',
+  aiSettingsTitle: 'MR Shop AI কানেকশন (পিসি ও ওয়েব)',
+  aiClearConfig: 'রিসেট করুন',
+  aiModeGeminiKey: 'Gemini Key সক্রিয়',
+  aiModeFirebaseAi: 'Firebase AI',
+  aiConfigureLabel: 'AI সেটআপ',
+  aiShowAdvancedLabel: 'Firebase App Check অপশন',
 };
 
 export const enStrings: WebStrings = {
@@ -292,6 +410,7 @@ export const enStrings: WebStrings = {
   navProducts: 'Products',
   navStock: 'Stock',
   navAccounts: 'Accounts & Due',
+  navTallyKhata: 'Tally Khata',
   navExpenses: 'Expenses',
   navReports: 'Reports',
   navSettings: 'Settings & Sync',
@@ -418,6 +537,64 @@ export const enStrings: WebStrings = {
   productNotFoundMsg: 'Product not found',
   switchCameraLabel: 'Switch Camera',
   close: 'Close',
+  tallyKhataTitle: 'Tally Khata',
+  tallyKhataSubtitle: 'Personal ledger with purpose, date & time',
+  addTallyPerson: 'Add Person',
+  editTallyPerson: 'Edit Person',
+  tallyPersonNameHint: 'Person Name *',
+  tallySearchHint: 'Search by name or phone...',
+  totalReceivableLabel: 'Total Receivable',
+  totalPayableAdvanceLabel: 'Total Payable / Advance',
+  totalGivenLabel: 'Total Given',
+  totalReceivedLabel: 'Total Received',
+  netBalanceLabel: 'Net Balance',
+  giveCreditLabel: 'Given (Due)',
+  receivePaymentLabel: 'Received',
+  addTallyEntry: 'Add Transaction',
+  entryPurposeLabel: 'Purpose / Reason',
+  entryPurposeHint: 'e.g. Charger credit, Cash loan, Repair...',
+  entryDateLabel: 'Date',
+  entryTimeLabel: 'Time',
+  transactionHistory: 'Transaction Details',
+  tallyNoPersonsMsg: 'No people added yet.',
+  tallyNoEntriesMsg: 'No transactions recorded yet.',
+  tallySelectPersonHint: 'Select a person to inspect full dates, times, and purposes.',
+  receivableBadge: 'Receivable',
+  advanceBadge: 'Payable',
+  settledBadge: 'Settled',
+  deletePersonConfirmMsg: 'Delete this person and all their ledger entries?',
+  aiAssistantTitle: 'MR Shop AI',
+  aiAssistantSubtitle: 'Live Business Analyst',
+  aiInputHint: 'Ask anything about your business...',
+  aiAskButton: 'Ask',
+  aiAnalyzingMsg: 'Analyzing...',
+  aiClearChat: 'Clear',
+  aiExpandLabel: 'Expand',
+  aiPromptTodayProfit: "What is today's sales and net profit?",
+  aiPromptWhoOwesMost: 'Who owes the most customer due?',
+  aiPromptLowStock: 'Which products are low or out of stock?',
+  aiPromptTallySummary: 'Summarize Tally Khata balances and recent entries',
+  aiTodaySalesShort: 'Today',
+  aiTodayProfitShort: 'Profit',
+  aiDueShort: 'Due',
+  aiTallyShort: 'Tally',
+  aiLowStockShort: 'Low Stock',
+  aiWelcomeHint: 'Ask any question about sales, profit, stock alerts, customer dues, or Tally Khata.',
+  aiRetryLabel: 'Retry',
+  aiSetupRequiredTitle: 'PC / Web AI Setup Required',
+  aiSetupRequiredDesc: 'Firebase Web App Check is not registered for this domain yet. Enter a free Gemini API Key (from Google AI Studio) or a Firebase Web App Check Debug Token to enable AI:',
+  aiGeminiKeyLabel: 'Gemini API Key (Recommended for PC)',
+  aiGeminiKeyPlaceholder: 'AIzaSy... (from aistudio.google.com)',
+  aiAppCheckDebugLabel: 'Firebase Web App Check Debug Token (Optional)',
+  aiAppCheckDebugPlaceholder: 'e.g. xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx',
+  aiRecaptchaSiteKeyLabel: 'Web reCAPTCHA Site Key (Optional)',
+  aiSaveAndRetry: 'Save & Retry',
+  aiSettingsTitle: 'MR Shop AI Connection (PC & Web)',
+  aiClearConfig: 'Clear',
+  aiModeGeminiKey: 'Gemini Key Active',
+  aiModeFirebaseAi: 'Firebase AI',
+  aiConfigureLabel: 'AI Setup',
+  aiShowAdvancedLabel: 'Firebase App Check Options',
 };
 
 export function getStrings(lang: LanguageCode): WebStrings {
@@ -430,6 +607,21 @@ export function formatBdt(amount: number): string {
     minimumFractionDigits: safe % 1 === 0 ? 0 : 2,
     maximumFractionDigits: 2,
   })}`;
+}
+
+export function formatDate(ts: number, lang: LanguageCode): string {
+  return new Date(ts).toLocaleDateString(lang === 'bn' ? 'bn-BD' : 'en-GB', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  });
+}
+
+export function formatTime(ts: number, lang: LanguageCode): string {
+  return new Date(ts).toLocaleTimeString(lang === 'bn' ? 'bn-BD' : 'en-US', {
+    hour: '2-digit',
+    minute: '2-digit',
+  });
 }
 
 export function formatDateTime(ts: number, lang: LanguageCode): string {

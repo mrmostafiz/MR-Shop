@@ -33,7 +33,7 @@ service cloud.firestore {
              data.userId == request.auth.uid &&
              data.userId.size() <= 128 &&
              data.entityType is string &&
-             data.entityType in ['PRODUCTS', 'SALES', 'SALE_ITEMS', 'PAYMENTS', 'EXPENSES', 'CUSTOMERS', 'SUPPLIERS', 'STOCK_HISTORY', 'CASH_BOOK', 'AUDIT_LOGS', 'USERS', 'SETTINGS'] &&
+             data.entityType in ['PRODUCTS', 'SALES', 'SALE_ITEMS', 'PAYMENTS', 'EXPENSES', 'CUSTOMERS', 'SUPPLIERS', 'STOCK_HISTORY', 'CASH_BOOK', 'TALLY_PERSONS', 'TALLY_ENTRIES', 'AUDIT_LOGS', 'USERS', 'SETTINGS'] &&
              data.entityUuid is string &&
              data.entityUuid.size() >= 1 &&
              data.entityUuid.size() <= 128 &&

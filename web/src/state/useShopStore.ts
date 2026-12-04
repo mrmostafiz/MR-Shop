@@ -24,6 +24,8 @@ import type {
   StockMovement,
   Supplier,
   SyncQueueEvent,
+  TallyEntry,
+  TallyPerson,
 } from '../types';
 
 function uid(): string {
@@ -89,6 +91,12 @@ function markEntitiesSynced(prev: ShopState, syncedEntityUuids: Set<string>): Sh
       syncedEntityUuids.has(m.uuid) ? { ...m, syncStatus: 'SYNCED' } : m
     ),
     cashBook: prev.cashBook.map((c) => (syncedEntityUuids.has(c.uuid) ? { ...c, syncStatus: 'SYNCED' } : c)),
+    tallyPersons: prev.tallyPersons.map((p) =>
+      syncedEntityUuids.has(p.uuid) ? { ...p, syncStatus: 'SYNCED' } : p
+    ),
+    tallyEntries: prev.tallyEntries.map((e) =>
+      syncedEntityUuids.has(e.uuid) ? { ...e, syncStatus: 'SYNCED' } : e
+    ),
   };
 }
 
@@ -694,6 +702,220 @@ export function useShopStore() {
     }));
   }, []);
 
+  const upsertTallyPerson = useCallback(
+    (input: { uuid?: string; name: string; phone: string; notes: string }): TallyPerson | null => {
+      const cleanName = input.name.trim();
+      if (!cleanName) return null;
+      let savedPerson: TallyPerson | null = null;
+      setState((prev) => {
+        const now = Date.now();
+        const existing = input.uuid ? prev.tallyPersons.find((p) => p.uuid === input.uuid) : undefined;
+        const person: TallyPerson = {
+          uuid: existing?.uuid ?? uid(),
+          name: cleanName,
+          phone: input.phone.trim(),
+          notes: input.notes.trim(),
+          totalGiven: existing?.totalGiven ?? 0,
+          totalReceived: existing?.totalReceived ?? 0,
+          netBalance: existing?.netBalance ?? 0,
+          lastEntryAt: existing?.lastEntryAt ?? now,
+          createdAt: existing?.createdAt ?? now,
+          updatedAt: now,
+          syncStatus: 'PENDING',
+        };
+        savedPerson = person;
+        const nextPersons = existing
+          ? prev.tallyPersons.map((p) => (p.uuid === person.uuid ? person : p))
+          : [person, ...prev.tallyPersons];
+        const nextEntries = existing
+          ? prev.tallyEntries.map((e) => (e.personUuid === person.uuid ? { ...e, personName: cleanName } : e))
+          : prev.tallyEntries;
+        return {
+          ...prev,
+          tallyPersons: nextPersons,
+          tallyEntries: nextEntries,
+          syncQueue: enqueueEvent(
+            prev.syncQueue,
+            'TALLY_PERSONS',
+            person.uuid,
+            'UPSERT',
+            person,
+            prev.settings.operatorName
+          ),
+        };
+      });
+      return savedPerson;
+    },
+    []
+  );
+
+  const deleteTallyPerson = useCallback((personUuid: string) => {
+    setState((prev) => {
+      const removedEntries = prev.tallyEntries.filter((e) => e.personUuid === personUuid);
+      let queue = prev.syncQueue;
+      for (const entry of removedEntries) {
+        queue = enqueueEvent(
+          queue,
+          'TALLY_ENTRIES',
+          entry.uuid,
+          'DELETE',
+          { uuid: entry.uuid },
+          prev.settings.operatorName
+        );
+      }
+      queue = enqueueEvent(
+        queue,
+        'TALLY_PERSONS',
+        personUuid,
+        'DELETE',
+        { uuid: personUuid },
+        prev.settings.operatorName
+      );
+      return {
+        ...prev,
+        tallyPersons: prev.tallyPersons.filter((p) => p.uuid !== personUuid),
+        tallyEntries: prev.tallyEntries.filter((e) => e.personUuid !== personUuid),
+        syncQueue: queue,
+      };
+    });
+  }, []);
+
+  const addTallyEntry = useCallback(
+    (input: {
+      personUuid: string;
+      entryType: 'GIVEN' | 'RECEIVED';
+      amount: number;
+      purpose: string;
+      notes: string;
+      entryDate?: number;
+    }): TallyEntry | null => {
+      if (!(input.amount > 0)) return null;
+      let savedEntry: TallyEntry | null = null;
+      setState((prev) => {
+        const person = prev.tallyPersons.find((p) => p.uuid === input.personUuid);
+        if (!person) return prev;
+        const now = Date.now();
+        const stamp = input.entryDate ?? now;
+        const entry: TallyEntry = {
+          uuid: uid(),
+          personUuid: person.uuid,
+          personName: person.name,
+          entryType: input.entryType,
+          amount: input.amount,
+          purpose: input.purpose.trim(),
+          notes: input.notes.trim(),
+          entryDate: stamp,
+          userId: prev.settings.operatorName,
+          createdAt: now,
+          updatedAt: now,
+          syncStatus: 'PENDING',
+        };
+        savedEntry = entry;
+
+        const nextEntries = [entry, ...prev.tallyEntries];
+        const personEntries = nextEntries.filter((e) => e.personUuid === person.uuid);
+        const totalGiven = personEntries
+          .filter((e) => e.entryType === 'GIVEN')
+          .reduce((sum, e) => sum + e.amount, 0);
+        const totalReceived = personEntries
+          .filter((e) => e.entryType === 'RECEIVED')
+          .reduce((sum, e) => sum + e.amount, 0);
+        const maxDate = personEntries.reduce((m, e) => Math.max(m, e.entryDate), stamp);
+
+        const updatedPerson: TallyPerson = {
+          ...person,
+          totalGiven,
+          totalReceived,
+          netBalance: totalGiven - totalReceived,
+          lastEntryAt: maxDate,
+          updatedAt: now,
+          syncStatus: 'PENDING',
+        };
+
+        let queue = enqueueEvent(
+          prev.syncQueue,
+          'TALLY_ENTRIES',
+          entry.uuid,
+          'UPSERT',
+          entry,
+          prev.settings.operatorName
+        );
+        queue = enqueueEvent(
+          queue,
+          'TALLY_PERSONS',
+          updatedPerson.uuid,
+          'UPSERT',
+          updatedPerson,
+          prev.settings.operatorName
+        );
+
+        return {
+          ...prev,
+          tallyPersons: prev.tallyPersons
+            .map((p) => (p.uuid === updatedPerson.uuid ? updatedPerson : p))
+            .sort((a, b) => b.lastEntryAt - a.lastEntryAt),
+          tallyEntries: nextEntries,
+          syncQueue: queue,
+        };
+      });
+      return savedEntry;
+    },
+    []
+  );
+
+  const deleteTallyEntry = useCallback((entryUuid: string) => {
+    setState((prev) => {
+      const target = prev.tallyEntries.find((e) => e.uuid === entryUuid);
+      if (!target) return prev;
+      const now = Date.now();
+      const nextEntries = prev.tallyEntries.filter((e) => e.uuid !== entryUuid);
+      const person = prev.tallyPersons.find((p) => p.uuid === target.personUuid);
+      let queue = enqueueEvent(
+        prev.syncQueue,
+        'TALLY_ENTRIES',
+        entryUuid,
+        'DELETE',
+        { uuid: entryUuid },
+        prev.settings.operatorName
+      );
+      let nextPersons = prev.tallyPersons;
+      if (person) {
+        const remaining = nextEntries.filter((e) => e.personUuid === person.uuid);
+        const totalGiven = remaining
+          .filter((e) => e.entryType === 'GIVEN')
+          .reduce((sum, e) => sum + e.amount, 0);
+        const totalReceived = remaining
+          .filter((e) => e.entryType === 'RECEIVED')
+          .reduce((sum, e) => sum + e.amount, 0);
+        const maxDate = remaining.reduce((m, e) => Math.max(m, e.entryDate), person.createdAt);
+        const updatedPerson: TallyPerson = {
+          ...person,
+          totalGiven,
+          totalReceived,
+          netBalance: totalGiven - totalReceived,
+          lastEntryAt: maxDate,
+          updatedAt: now,
+          syncStatus: 'PENDING',
+        };
+        nextPersons = prev.tallyPersons.map((p) => (p.uuid === person.uuid ? updatedPerson : p));
+        queue = enqueueEvent(
+          queue,
+          'TALLY_PERSONS',
+          updatedPerson.uuid,
+          'UPSERT',
+          updatedPerson,
+          prev.settings.operatorName
+        );
+      }
+      return {
+        ...prev,
+        tallyPersons: nextPersons,
+        tallyEntries: nextEntries,
+        syncQueue: queue,
+      };
+    });
+  }, []);
+
   const updateSettings = useCallback((patch: Partial<ShopSettings>) => {
     setState((prev) => ({
       ...prev,
@@ -757,6 +979,8 @@ export function useShopStore() {
       expenses: incoming.expenses ?? prev.expenses,
       stockMovements: incoming.stockMovements ?? prev.stockMovements,
       cashBook: incoming.cashBook ?? prev.cashBook,
+      tallyPersons: incoming.tallyPersons ?? prev.tallyPersons,
+      tallyEntries: incoming.tallyEntries ?? prev.tallyEntries,
     }));
   }, []);
 
@@ -965,6 +1189,10 @@ export function useShopStore() {
     addCashBookManual,
     addExpense,
     deleteExpense,
+    upsertTallyPerson,
+    deleteTallyPerson,
+    addTallyEntry,
+    deleteTallyEntry,
     updateSettings,
     updateInventoryThresholdSettings,
     restoreState,

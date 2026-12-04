@@ -10,6 +10,8 @@ import com.example.data.entities.SaleEntity
 import com.example.data.entities.SaleItemEntity
 import com.example.data.entities.StockMovementEntity
 import com.example.data.entities.SupplierEntity
+import com.example.data.entities.TallyEntryEntity
+import com.example.data.entities.TallyPersonEntity
 import com.example.data.entities.UserEntity
 import org.json.JSONObject
 
@@ -175,5 +177,32 @@ object SyncPayloadMapper {
         put("entityUuid", a.entityUuid)
         put("details", a.details)
         put("createdAt", a.createdAt)
+    }.toString()
+
+    fun tallyPersonToJson(p: TallyPersonEntity): String = JSONObject().apply {
+        put("uuid", p.uuid)
+        put("name", p.name)
+        put("phone", p.phone)
+        put("notes", p.notes)
+        put("totalGiven", p.totalGiven)
+        put("totalReceived", p.totalReceived)
+        put("netBalance", p.netBalance)
+        put("lastEntryAt", p.lastEntryAt)
+        put("createdAt", p.createdAt)
+        put("updatedAt", p.updatedAt)
+    }.toString()
+
+    fun tallyEntryToJson(e: TallyEntryEntity): String = JSONObject().apply {
+        put("uuid", e.uuid)
+        put("personUuid", e.personUuid)
+        put("personName", e.personName)
+        put("entryType", e.entryType)
+        put("amount", e.amount)
+        put("purpose", e.purpose)
+        put("notes", e.notes)
+        put("entryDate", e.entryDate)
+        put("userId", e.userId)
+        put("createdAt", e.createdAt)
+        put("updatedAt", e.updatedAt)
     }.toString()
 }

@@ -16,6 +16,8 @@ import com.example.data.entities.SaleItemEntity
 import com.example.data.entities.StockMovementEntity
 import com.example.data.entities.SupplierEntity
 import com.example.data.entities.SyncQueueEntity
+import com.example.data.entities.TallyEntryEntity
+import com.example.data.entities.TallyPersonEntity
 import com.example.data.entities.UserEntity
 import com.example.domain.models.AppPermission
 import com.example.domain.models.InventoryAlertHelper
@@ -79,6 +81,11 @@ class ShopRepository(
     val alertsFlow: Flow<List<AppAlertEntity>> = db.appAlertDao().observeAll()
     val unreadAlertsCountFlow: Flow<Int> = db.appAlertDao().observeUnreadCount()
     val driveBackupsFlow: Flow<List<DriveBackupRecordEntity>> = db.driveBackupDao().observeAll()
+    val tallyPersonsFlow: Flow<List<TallyPersonEntity>> = db.tallyPersonDao().observeAll()
+    val tallyEntriesFlow: Flow<List<TallyEntryEntity>> = db.tallyEntryDao().observeAll()
+
+    fun observeTallyEntriesForPerson(personUuid: String): Flow<List<TallyEntryEntity>> =
+        db.tallyEntryDao().observeForPerson(personUuid)
 
     val syncSummaryFlow: Flow<SyncSummary> = combine(
         db.syncQueueDao().observePendingCount(),
@@ -1509,6 +1516,215 @@ class ShopRepository(
 
     private suspend fun checkLowStockAlert(product: ProductEntity) {
         reconcileLowStockAlerts()
+    }
+
+    suspend fun saveTallyPerson(
+        actor: UserEntity,
+        existingUuid: String?,
+        name: String,
+        phone: String,
+        notes: String
+    ): Result<TallyPersonEntity> {
+        if (!hasPermission(actor, AppPermission.MANAGE_CUSTOMERS) &&
+            !hasPermission(actor, AppPermission.MANAGE_PAYMENTS)
+        ) {
+            return Result.failure(SecurityException("Permission denied"))
+        }
+        val cleanName = name.trim()
+        if (cleanName.isBlank()) {
+            return Result.failure(IllegalArgumentException("Name cannot be blank"))
+        }
+        return runCatching {
+            val now = System.currentTimeMillis()
+            lateinit var saved: TallyPersonEntity
+            db.withTransaction {
+                val existing = existingUuid?.let { db.tallyPersonDao().findByUuid(it) }
+                val candidate = TallyPersonEntity(
+                    id = existing?.id ?: 0L,
+                    uuid = existing?.uuid ?: UUID.randomUUID().toString(),
+                    name = cleanName,
+                    phone = phone.trim(),
+                    notes = notes.trim(),
+                    totalGiven = existing?.totalGiven ?: 0.0,
+                    totalReceived = existing?.totalReceived ?: 0.0,
+                    netBalance = existing?.netBalance ?: 0.0,
+                    lastEntryAt = existing?.lastEntryAt ?: now,
+                    createdAt = existing?.createdAt ?: now,
+                    updatedAt = now,
+                    syncStatus = "PENDING"
+                )
+                val newId = db.tallyPersonDao().upsert(candidate)
+                saved = candidate.copy(id = if (candidate.id > 0L) candidate.id else newId)
+                enqueueSync(
+                    "TALLY_PERSONS",
+                    saved.uuid,
+                    "UPSERT",
+                    SyncPayloadMapper.tallyPersonToJson(saved),
+                    actor.uuid
+                )
+                logAuditInternal(
+                    actor,
+                    if (existing == null) "CREATE_TALLY_PERSON" else "UPDATE_TALLY_PERSON",
+                    "TALLY_PERSONS",
+                    saved.uuid,
+                    saved.name
+                )
+            }
+            syncManager.scheduleImmediateSync()
+            saved
+        }
+    }
+
+    suspend fun deleteTallyPerson(actor: UserEntity, personUuid: String): Result<Unit> {
+        if (!hasPermission(actor, AppPermission.MANAGE_CUSTOMERS) &&
+            !hasPermission(actor, AppPermission.MANAGE_PAYMENTS)
+        ) {
+            return Result.failure(SecurityException("Permission denied"))
+        }
+        return runCatching {
+            db.withTransaction {
+                val entries = db.tallyEntryDao().getForPerson(personUuid)
+                for (entry in entries) {
+                    enqueueSync(
+                        "TALLY_ENTRIES",
+                        entry.uuid,
+                        "DELETE",
+                        "{\"uuid\":\"${entry.uuid}\",\"personUuid\":\"$personUuid\"}",
+                        actor.uuid
+                    )
+                }
+                db.tallyEntryDao().deleteByPersonUuid(personUuid)
+                db.tallyPersonDao().deleteByUuid(personUuid)
+                enqueueSync(
+                    "TALLY_PERSONS",
+                    personUuid,
+                    "DELETE",
+                    "{\"uuid\":\"$personUuid\"}",
+                    actor.uuid
+                )
+                logAuditInternal(actor, "DELETE_TALLY_PERSON", "TALLY_PERSONS", personUuid, "Deleted tally account")
+            }
+            syncManager.scheduleImmediateSync()
+        }
+    }
+
+    suspend fun addTallyEntry(
+        actor: UserEntity,
+        personUuid: String,
+        entryType: String,
+        amount: Double,
+        purpose: String,
+        notes: String = "",
+        entryDate: Long = System.currentTimeMillis()
+    ): Result<TallyEntryEntity> {
+        if (!hasPermission(actor, AppPermission.MANAGE_CUSTOMERS) &&
+            !hasPermission(actor, AppPermission.MANAGE_PAYMENTS)
+        ) {
+            return Result.failure(SecurityException("Permission denied"))
+        }
+        if (amount <= 0.0) {
+            return Result.failure(IllegalArgumentException("Amount must be greater than zero"))
+        }
+        val cleanType = if (entryType.uppercase() == "RECEIVED") "RECEIVED" else "GIVEN"
+        return runCatching {
+            val now = System.currentTimeMillis()
+            lateinit var savedEntry: TallyEntryEntity
+            db.withTransaction {
+                val person = db.tallyPersonDao().findByUuid(personUuid)
+                    ?: throw IllegalStateException("Tally person not found")
+                val candidate = TallyEntryEntity(
+                    personId = person.id,
+                    personUuid = person.uuid,
+                    personName = person.name,
+                    entryType = cleanType,
+                    amount = amount,
+                    purpose = purpose.trim(),
+                    notes = notes.trim(),
+                    entryDate = entryDate,
+                    userId = actor.uuid,
+                    createdAt = now,
+                    updatedAt = now,
+                    syncStatus = "PENDING"
+                )
+                val newId = db.tallyEntryDao().upsert(candidate)
+                savedEntry = candidate.copy(id = newId)
+                enqueueSync(
+                    "TALLY_ENTRIES",
+                    savedEntry.uuid,
+                    "UPSERT",
+                    SyncPayloadMapper.tallyEntryToJson(savedEntry),
+                    actor.uuid
+                )
+                recalculateTallyPersonInternal(person.uuid, actor.uuid, now)
+                logAuditInternal(
+                    actor,
+                    "ADD_TALLY_ENTRY",
+                    "TALLY_ENTRIES",
+                    savedEntry.uuid,
+                    "${person.name}: $cleanType $amount (${savedEntry.purpose})"
+                )
+            }
+            syncManager.scheduleImmediateSync()
+            savedEntry
+        }
+    }
+
+    suspend fun deleteTallyEntry(actor: UserEntity, entry: TallyEntryEntity): Result<Unit> {
+        if (!hasPermission(actor, AppPermission.MANAGE_CUSTOMERS) &&
+            !hasPermission(actor, AppPermission.MANAGE_PAYMENTS)
+        ) {
+            return Result.failure(SecurityException("Permission denied"))
+        }
+        return runCatching {
+            val now = System.currentTimeMillis()
+            db.withTransaction {
+                db.tallyEntryDao().deleteByUuid(entry.uuid)
+                enqueueSync(
+                    "TALLY_ENTRIES",
+                    entry.uuid,
+                    "DELETE",
+                    "{\"uuid\":\"${entry.uuid}\",\"personUuid\":\"${entry.personUuid}\"}",
+                    actor.uuid
+                )
+                recalculateTallyPersonInternal(entry.personUuid, actor.uuid, now)
+                logAuditInternal(
+                    actor,
+                    "DELETE_TALLY_ENTRY",
+                    "TALLY_ENTRIES",
+                    entry.uuid,
+                    "Deleted ${entry.entryType} ${entry.amount} for ${entry.personName}"
+                )
+            }
+            syncManager.scheduleImmediateSync()
+        }
+    }
+
+    private suspend fun recalculateTallyPersonInternal(
+        personUuid: String,
+        actorUuid: String,
+        now: Long
+    ) {
+        val person = db.tallyPersonDao().findByUuid(personUuid) ?: return
+        val entries = db.tallyEntryDao().getForPerson(personUuid)
+        val totalGiven = entries.filter { it.entryType == "GIVEN" }.sumOf { it.amount }
+        val totalReceived = entries.filter { it.entryType == "RECEIVED" }.sumOf { it.amount }
+        val latestAt = entries.maxOfOrNull { it.entryDate } ?: person.createdAt
+        val updated = person.copy(
+            totalGiven = totalGiven,
+            totalReceived = totalReceived,
+            netBalance = totalGiven - totalReceived,
+            lastEntryAt = latestAt,
+            updatedAt = now,
+            syncStatus = "PENDING"
+        )
+        db.tallyPersonDao().upsert(updated)
+        enqueueSync(
+            "TALLY_PERSONS",
+            updated.uuid,
+            "UPSERT",
+            SyncPayloadMapper.tallyPersonToJson(updated),
+            actorUuid
+        )
     }
 
     suspend fun createAlertIfAbsent(

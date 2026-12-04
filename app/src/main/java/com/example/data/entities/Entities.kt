@@ -358,3 +358,51 @@ data class DriveBackupRecordEntity(
     val recordCount: Int = 0,
     val createdAt: Long = System.currentTimeMillis()
 )
+
+@Entity(
+    tableName = "tally_persons",
+    indices = [
+        Index(value = ["uuid"], unique = true),
+        Index(value = ["name"])
+    ]
+)
+data class TallyPersonEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val uuid: String = UUID.randomUUID().toString(),
+    val name: String,
+    val phone: String = "",
+    val notes: String = "",
+    val totalGiven: Double = 0.0,
+    val totalReceived: Double = 0.0,
+    val netBalance: Double = 0.0,
+    val lastEntryAt: Long = System.currentTimeMillis(),
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis(),
+    val syncStatus: String = "PENDING"
+)
+
+@Entity(
+    tableName = "tally_entries",
+    indices = [
+        Index(value = ["uuid"], unique = true),
+        Index(value = ["personId"]),
+        Index(value = ["personUuid"]),
+        Index(value = ["entryDate"])
+    ]
+)
+data class TallyEntryEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val uuid: String = UUID.randomUUID().toString(),
+    val personId: Long,
+    val personUuid: String,
+    val personName: String,
+    val entryType: String, // GIVEN (বাকি / দিলাম), RECEIVED (জমা / পেলাম)
+    val amount: Double,
+    val purpose: String, // কি পারপাসে বাকি বা জমা
+    val notes: String = "",
+    val entryDate: Long = System.currentTimeMillis(),
+    val userId: String = "",
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis(),
+    val syncStatus: String = "PENDING"
+)

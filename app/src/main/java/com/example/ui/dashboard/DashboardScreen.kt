@@ -27,6 +27,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddBox
 import androidx.compose.material.icons.filled.AttachMoney
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Book
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
@@ -143,7 +145,9 @@ fun DashboardScreen(
     onNavigateToExpenses: () -> Unit,
     onNavigateToStock: () -> Unit,
     onNavigateToLowStock: () -> Unit = onNavigateToStock,
-    onNavigateToCustomers: () -> Unit
+    onNavigateToCustomers: () -> Unit,
+    onNavigateToTallyKhata: () -> Unit = {},
+    onNavigateToAiAssistant: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val strings = LocalAppStrings.current
@@ -267,6 +271,8 @@ fun DashboardScreen(
                         .horizontalScroll(rememberScrollState())
                 ) {
                     QuickActionPill(strings.newSale, Icons.Default.PointOfSale, PrimaryBlue, onNavigateToPos)
+                    QuickActionPill(strings.businessAiTitle, Icons.Default.AutoAwesome, ProfitEmerald, onNavigateToAiAssistant)
+                    QuickActionPill(strings.tallyKhataTitle, Icons.Default.Book, PrimaryBlue, onNavigateToTallyKhata)
                     QuickActionPill(strings.scanBarcode, Icons.Default.QrCodeScanner, NavyInk, onNavigateToScanProduct)
                     QuickActionPill(strings.addProduct, Icons.Default.AddBox, ProfitEmerald, onNavigateToAddProduct)
                     QuickActionPill(strings.addExpense, Icons.Default.ReceiptLong, ExpenseCoral, onNavigateToExpenses)

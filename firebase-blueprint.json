@@ -6,7 +6,7 @@
       "type": "object",
       "properties": {
         "userId": { "type": "string", "description": "Firebase Auth UID of the shop owner" },
-        "entityType": { "type": "string", "enum": ["PRODUCTS", "SALES", "SALE_ITEMS", "PAYMENTS", "EXPENSES", "CUSTOMERS", "SUPPLIERS", "STOCK_HISTORY", "CASH_BOOK", "AUDIT_LOGS", "USERS", "SETTINGS"] },
+        "entityType": { "type": "string", "enum": ["PRODUCTS", "SALES", "SALE_ITEMS", "PAYMENTS", "EXPENSES", "CUSTOMERS", "SUPPLIERS", "STOCK_HISTORY", "CASH_BOOK", "TALLY_PERSONS", "TALLY_ENTRIES", "AUDIT_LOGS", "USERS", "SETTINGS"] },
         "entityUuid": { "type": "string" },
         "operation": { "type": "string", "enum": ["UPSERT", "DELETE"] },
         "payloadSummary": { "type": "string", "description": "Sanitized entity summary JSON (passwords excluded)" },

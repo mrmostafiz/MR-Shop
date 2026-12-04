@@ -1,0 +1,261 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  buildBusinessContext,
+  computeTallyEntriesWithBalance,
+} from '../src/utils/businessAnalytics.ts';
+import { parsePlainBackupJson } from '../src/utils/backup.ts';
+import {
+  AiSetupRequiredError,
+  isAppCheckOrAuthError,
+  parseGeminiSseLine,
+} from '../src/ai/aiHelpers.ts';
+
+function sampleState(nowMs) {
+  return {
+    products: [
+      {
+        uuid: 'p1',
+        name: 'Anker 65W GaN',
+        sku: 'ANK-65',
+        barcode: '123456',
+        category: 'Charger',
+        brand: 'Anker',
+        modelNumber: 'A2663',
+        purchasePrice: 1500,
+        sellingPrice: 2200,
+        wholesalePrice: 1950,
+        currentStock: 2,
+        minStockAlert: 5,
+        supplierName: 'GadgetBD',
+        warrantyPeriod: '6M',
+        serialOrImei: '',
+        status: 'ACTIVE',
+        createdAt: nowMs - 100000,
+        updatedAt: nowMs - 100000,
+        syncStatus: 'SYNCED',
+      },
+    ],
+    customers: [
+      {
+        uuid: 'c1',
+        name: 'Sohel',
+        phone: '01700000000',
+        address: 'Dhaka',
+        totalPurchase: 4400,
+        totalPaid: 3000,
+        totalDue: 1400,
+        isDefault: false,
+        isActive: true,
+        createdAt: nowMs - 60000,
+        updatedAt: nowMs - 60000,
+        syncStatus: 'SYNCED',
+      },
+    ],
+    suppliers: [
+      {
+        uuid: 'sup1',
+        name: 'GadgetBD',
+        phone: '01800000000',
+        address: 'Motijheel',
+        companyName: 'GadgetBD Ltd',
+        totalPurchased: 10000,
+        totalPaid: 5000,
+        totalDue: 5000,
+        createdAt: nowMs - 100000,
+        updatedAt: nowMs - 100000,
+        syncStatus: 'SYNCED',
+      },
+    ],
+    sales: [
+      {
+        uuid: 's1',
+        invoiceNumber: 'INV-1001',
+        customerUuid: 'c1',
+        customerName: 'Sohel',
+        customerPhone: '01700000000',
+        subtotal: 4400,
+        discountAmount: 0,
+        grandTotal: 4400,
+        paidAmount: 3000,
+        dueAmount: 1400,
+        totalPurchaseCost: 3000,
+        grossProfit: 1400,
+        paymentMethod: 'CASH',
+        customPaymentMethod: '',
+        notes: '',
+        userId: 'Admin',
+        userName: 'Admin',
+        saleDate: nowMs - 30000,
+        createdAt: nowMs - 30000,
+        updatedAt: nowMs - 30000,
+        items: [
+          {
+            uuid: 'si1',
+            saleUuid: 's1',
+            productUuid: 'p1',
+            productName: 'Anker 65W GaN',
+            sku: 'ANK-65',
+            quantity: 2,
+            unitPrice: 2200,
+            purchasePrice: 1500,
+            discount: 0,
+            lineTotal: 4400,
+            lineProfit: 1400,
+            warrantyPeriod: '6M',
+            serialOrImei: '',
+          },
+        ],
+        syncStatus: 'SYNCED',
+      },
+    ],
+    payments: [],
+    expenses: [
+      {
+        uuid: 'e1',
+        title: 'Shop Electricity',
+        category: 'Utilities',
+        amount: 300,
+        expenseDate: nowMs - 20000,
+        paymentMethod: 'CASH',
+        customPaymentMethod: '',
+        description: '',
+        userId: 'Admin',
+        createdAt: nowMs - 20000,
+        updatedAt: nowMs - 20000,
+        syncStatus: 'SYNCED',
+      },
+    ],
+    stockMovements: [],
+    cashBook: [
+      {
+        uuid: 'cb1',
+        entryType: 'CASH_IN',
+        sourceType: 'SALE',
+        referenceUuid: 's1',
+        description: 'INV-1001',
+        amount: 3000,
+        balanceAfter: 8500,
+        entryDate: nowMs - 30000,
+        userId: 'Admin',
+        createdAt: nowMs - 30000,
+        syncStatus: 'SYNCED',
+      },
+    ],
+    tallyPersons: [
+      {
+        uuid: 'tp1',
+        name: 'Tariq Mia',
+        phone: '01911223344',
+        notes: 'Market neighbor',
+        totalGiven: 1500,
+        totalReceived: 500,
+        netBalance: 1000,
+        lastEntryAt: nowMs - 5000,
+        createdAt: nowMs - 50000,
+        updatedAt: nowMs - 5000,
+        syncStatus: 'SYNCED',
+      },
+    ],
+    tallyEntries: [
+      {
+        uuid: 'te1',
+        personUuid: 'tp1',
+        personName: 'Tariq Mia',
+        entryType: 'GIVEN',
+        amount: 1500,
+        purpose: 'নগদ ধার ও চার্জার বাকি',
+        notes: '',
+        entryDate: nowMs - 40000,
+        userId: 'Admin',
+        createdAt: nowMs - 40000,
+        updatedAt: nowMs - 40000,
+        syncStatus: 'SYNCED',
+      },
+      {
+        uuid: 'te2',
+        personUuid: 'tp1',
+        personName: 'Tariq Mia',
+        entryType: 'RECEIVED',
+        amount: 500,
+        purpose: 'আংশিক পরিশোধ',
+        notes: '',
+        entryDate: nowMs - 5000,
+        userId: 'Admin',
+        createdAt: nowMs - 5000,
+        updatedAt: nowMs - 5000,
+        syncStatus: 'SYNCED',
+      },
+    ],
+    syncQueue: [],
+    settings: {
+      shopName: 'MR Shop Electronics',
+      shopPhone: '01700000000',
+      shopAddress: 'Dhaka',
+      language: 'bn',
+      appsScriptUrl: '',
+      spreadsheetId: '',
+      pinEnabled: false,
+      pinHash: '',
+      operatorName: 'Admin',
+      lastCloudSyncAt: 0,
+      defaultMinStockThreshold: 5,
+      useGlobalMinStockThreshold: false,
+      notifyLowStock: true,
+      dismissedLowStockSignature: '',
+    },
+  };
+}
+
+test('computeTallyEntriesWithBalance orders newest-first with exact chronological running balance', () => {
+  const nowMs = Date.now();
+  const state = sampleState(nowMs);
+  const rows = computeTallyEntriesWithBalance(state.tallyEntries, 'tp1');
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].entry.uuid, 'te2');
+  assert.equal(rows[0].runningBalance, 1000);
+  assert.equal(rows[1].entry.uuid, 'te1');
+  assert.equal(rows[1].runningBalance, 1500);
+  assert.equal(rows[1].entry.purpose, 'নগদ ধার ও চার্জার বাকি');
+});
+
+test('buildBusinessContext computes accurate live sales, net profit, dues, stock, and tally context', () => {
+  const nowMs = Date.now();
+  const summary = buildBusinessContext(sampleState(nowMs), nowMs);
+
+  assert.equal(summary.todaySalesTotal, 4400);
+  assert.equal(summary.todayNetProfit, 1100);
+  assert.equal(summary.totalCustomerDue, 1400);
+  assert.equal(summary.tallyNetReceivable, 1000);
+  assert.equal(summary.lowStockCount, 1);
+
+  assert.match(summary.promptContext, /Anker 65W GaN/);
+  assert.match(summary.promptContext, /Tariq Mia/);
+  assert.match(summary.promptContext, /নগদ ধার ও চার্জার বাকি/);
+  assert.match(summary.promptContext, /8,500/);
+});
+
+test('parsePlainBackupJson extracts tallyPersons and tallyEntries arrays', () => {
+  const nowMs = Date.now();
+  const state = sampleState(nowMs);
+  const json = JSON.stringify({ schemaVersion: 2, data: state });
+  const parsed = parsePlainBackupJson(json);
+
+  assert.equal(parsed.tallyPersons?.length, 1);
+  assert.equal(parsed.tallyEntries?.length, 2);
+  assert.equal(parsed.tallyEntries?.[0].purpose, 'নগদ ধার ও চার্জার বাকি');
+});
+
+test('parseGeminiSseLine extracts Bengali streaming text and detects App Check errors', () => {
+  const sampleSse =
+    'data: {"candidates":[{"content":{"parts":[{"text":"আজকের নিট লাভ ৳১,১০০।"}]}}]}';
+  assert.equal(parseGeminiSseLine(sampleSse), 'আজকের নিট লাভ ৳১,১০০।');
+  assert.equal(parseGeminiSseLine('data: [DONE]'), '');
+  assert.equal(
+    isAppCheckOrAuthError(
+      new Error('[401 Unauthorized] Firebase App Check token is invalid.')
+    ),
+    true
+  );
+  assert.equal(isAppCheckOrAuthError(new AiSetupRequiredError('setup needed')), true);
+});
