@@ -557,4 +557,51 @@ class TallyKhataAndAiTest {
         val decodedLogo = ImageCompressionHelper.loadBitmapFromUriOrDataUrl(context, sampleLogo)
         assertTrue(decodedLogo != null && decodedLogo.width >= 1 && decodedLogo.height >= 1)
     }
+
+    @Test
+    fun `v1_8_0 event-driven sync skips idle execution when queue empty and triggers when changes exist`() = runTest {
+        val now = 1_760_000_000_000L
+        val qDao = db.syncQueueDao()
+
+        assertEquals(0, qDao.countUnsyncedTotal())
+        assertEquals(false, SyncManager.shouldTriggerSyncOnConnectivity(wasOnline = false, nowOnline = true, hasPendingWork = false))
+        assertEquals(true, SyncManager.shouldTriggerSyncOnConnectivity(wasOnline = false, nowOnline = true, hasPendingWork = true))
+        assertEquals(false, SyncManager.shouldTriggerSyncOnConnectivity(wasOnline = true, nowOnline = false, hasPendingWork = true))
+
+        qDao.insert(
+            SyncQueueEntity(
+                eventUuid = "ev-synced",
+                entityType = "PRODUCTS",
+                entityUuid = "p-synced",
+                operation = "UPSERT",
+                payloadJson = "{}",
+                userId = "u1",
+                status = "SYNCED",
+                createdAt = now,
+                updatedAt = now
+            )
+        )
+        assertEquals(0, qDao.countUnsyncedTotal())
+
+        // Even with Sheets configured, 0 unsynced items and pullRemote=false short-circuits before any HTTP call
+        prefs.setGoogleSheetsConfig("https://script.google.com/macros/s/test/exec", "sheet-1")
+        val idleResult = repo.pushPendingDeltaNow(pullRemote = false)
+        assertEquals(0, idleResult.first)
+        assertEquals(null, idleResult.second)
+
+        qDao.insert(
+            SyncQueueEntity(
+                eventUuid = "ev-pending",
+                entityType = "PRODUCTS",
+                entityUuid = "p-pending",
+                operation = "UPSERT",
+                payloadJson = "{}",
+                userId = "u1",
+                status = "PENDING",
+                createdAt = now,
+                updatedAt = now
+            )
+        )
+        assertEquals(1, qDao.countUnsyncedTotal())
+    }
 }

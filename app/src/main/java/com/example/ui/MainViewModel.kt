@@ -202,7 +202,11 @@ class MainViewModel(val repository: ShopRepository) : ViewModel() {
             val fbUser = repository.firebaseSync.currentUserSummary()
             if (fbUser != null) {
                 repository.prefs.setFirebaseConnected(fbUser.uid, fbUser.email)
-                repository.syncManager.scheduleImmediateSync()
+                val needsSync = repository.db.syncQueueDao().countUnsyncedTotal() > 0 ||
+                    repository.prefs.getSnapshot().firebaseLastSyncTime == 0L
+                if (needsSync) {
+                    repository.syncManager.scheduleImmediateSync()
+                }
             }
             val snapshot = repository.prefs.getSnapshot()
             if (snapshot.driveConnectedEmail.isNotBlank() && snapshot.driveAutoBackupEnabled) {
@@ -228,8 +232,8 @@ class MainViewModel(val repository: ShopRepository) : ViewModel() {
                 .distinctUntilChanged()
                 .collectLatest { (ready, _, _) ->
                     if (ready) {
-                        // ~800ms debounce bundles rapid keystrokes/POS cart steps into a 1s delta push
-                        delay(800L)
+                        // ~350ms debounce bundles rapid keystrokes/POS cart steps into a near-instant delta push
+                        delay(350L)
                         repository.pushPendingDeltaNow(pullRemote = false)
                     }
                 }
@@ -249,11 +253,18 @@ class MainViewModel(val repository: ShopRepository) : ViewModel() {
                         emptyFlow()
                     } else {
                         val deviceId = repository.firebaseSync.deviceSourceId()
-                        // Catch-up push+pull immediately on connect/reconnect, then stream live docChanges()
-                        repository.pushPendingDeltaNow(pullRemote = true)
+                        val lastSync = repository.prefs.getSnapshot().firebaseLastSyncTime
+                        val unsyncedCount = repository.db.syncQueueDao().countUnsyncedTotal()
+                        if (lastSync == 0L) {
+                            // First-time cloud bootstrap: backfill local items and pull initial snapshot
+                            repository.pushPendingDeltaNow(pullRemote = true)
+                        } else if (unsyncedCount > 0) {
+                            // Push pending offline edits immediately; live snapshot listener streams remote changes
+                            repository.pushPendingDeltaNow(pullRemote = false)
+                        }
                         repository.firebaseSync.observeRemoteShopDeltas(deviceId)
                             .map { deltas -> Triple(uid, deviceId, deltas) }
-                            .catch { /* Handled gracefully; periodic WorkManager & next reconnect recover */ }
+                            .catch { /* Live listener auto-recovers on next connectivity change */ }
                     }
                 }
                 .collect { (uid, deviceId, deltaRecords) ->
@@ -314,9 +325,12 @@ class MainViewModel(val repository: ShopRepository) : ViewModel() {
                     _isSessionLocked.value = true
                 }
             }
-            if (repository.firebaseSync.currentUserSummary() != null && isOnline.value) {
+            if (repository.firebaseSync.currentUserSummary() != null &&
+                isOnline.value &&
+                repository.db.syncQueueDao().countUnsyncedTotal() > 0
+            ) {
                 repository.retryFailedSyncs()
-                repository.pushPendingDeltaNow(pullRemote = true)
+                repository.pushPendingDeltaNow(pullRemote = false)
             }
         }
     }

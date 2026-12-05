@@ -83,7 +83,7 @@ class FirebaseSyncRepository(
     }
 
     fun currentUserSummary(): FirebaseUserSummary? {
-        val user = auth.currentUser ?: return null
+        val user = runCatching { auth.currentUser }.getOrNull() ?: return null
         return FirebaseUserSummary(
             uid = user.uid,
             email = user.email.orEmpty(),

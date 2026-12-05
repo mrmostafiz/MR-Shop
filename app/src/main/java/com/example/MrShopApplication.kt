@@ -12,7 +12,12 @@ import com.example.utils.ShopNotificationHelper
 class MrShopApplication : Application() {
     val database: MrShopDatabase by lazy { MrShopDatabase.getInstance(this) }
     val preferences: SecurePreferences by lazy { SecurePreferences(this) }
-    val syncManager: SyncManager by lazy { SyncManager(this) }
+    val syncManager: SyncManager by lazy {
+        SyncManager(this) {
+            database.syncQueueDao().countUnsyncedTotal() > 0 ||
+                (preferences.getSnapshot().let { it.firebaseUid.isNotBlank() && it.firebaseLastSyncTime == 0L })
+        }
+    }
     val driveBackupManager: DriveBackupManager by lazy { DriveBackupManager(this) }
     val firebaseSyncRepository: FirebaseSyncRepository by lazy { FirebaseSyncRepository(this) }
     val repository: ShopRepository by lazy {

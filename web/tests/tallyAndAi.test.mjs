@@ -21,7 +21,7 @@ import {
   localizeInvoiceCustomerName,
   localizePaymentMethod,
 } from '../src/i18n/strings.ts';
-import { mergeCloudDocsIntoState } from '../src/sync/cloudMerge.ts';
+import { decideAutoSync, mergeCloudDocsIntoState } from '../src/sync/cloudMerge.ts';
 import {
   createDefaultAdminAccount,
   hashPassword,
@@ -488,3 +488,73 @@ test('v1.7.0 Apps Script validation rejects /dev URLs and formats HTTP 401/HTML 
   assert.match(formatSheetsHttpError(401, ''), /401/);
   assert.match(formatSheetsHttpError(200, '<!doctype html><html>Sign in</html>'), /401|Anyone/);
 });
+
+test('v1.8.0 event-driven sync skips idle polls when nothing changed and pushes immediately on change while online', () => {
+  const baseInput = {
+    loaded: true,
+    isOnline: true,
+    hasFirebaseUser: true,
+    hasSheetsUrl: false,
+    pendingCount: 0,
+    forceManualSync: false,
+    lastCloudSyncAt: 1_760_000_000_000,
+  };
+
+  // Idle & already synced -> zero sync work
+  assert.deepEqual(decideAutoSync(baseInput), {
+    shouldPush: false,
+    shouldPull: false,
+    shouldRun: false,
+  });
+
+  // Offline with pending edits -> wait until online
+  assert.deepEqual(decideAutoSync({ ...baseInput, isOnline: false, pendingCount: 3 }), {
+    shouldPush: false,
+    shouldPull: false,
+    shouldRun: false,
+  });
+
+  // Online with local change -> immediate delta push only
+  assert.deepEqual(decideAutoSync({ ...baseInput, pendingCount: 2 }), {
+    shouldPush: true,
+    shouldPull: false,
+    shouldRun: true,
+  });
+
+  // First-time bootstrap -> pull initial snapshot
+  assert.deepEqual(decideAutoSync({ ...baseInput, lastCloudSyncAt: 0 }), {
+    shouldPush: false,
+    shouldPull: true,
+    shouldRun: true,
+  });
+
+  // Manual sync button -> explicit check
+  assert.deepEqual(decideAutoSync({ ...baseInput, forceManualSync: true }), {
+    shouldPush: false,
+    shouldPull: true,
+    shouldRun: true,
+  });
+
+  // Zero-churn merge preserves exact state object identity when nothing newer arrives
+  const state = sampleState(Date.now());
+  state.settings.settingsUpdatedAt = 50000;
+  const staleSnap = [
+    {
+      id: 'p1',
+      data: {
+        entityType: 'PRODUCTS',
+        entityUuid: 'p1',
+        operation: 'UPSERT',
+        sourceDevice: 'Android_phone',
+        payloadSummary: JSON.stringify({
+          ...state.products[0],
+          updatedAt: state.products[0].updatedAt - 1000,
+        }),
+      },
+    },
+  ];
+  const merged = mergeCloudDocsIntoState(state, staleSnap, 'uid1');
+  assert.equal(merged.appliedCount, 0);
+  assert.equal(merged.merged, state);
+});
+

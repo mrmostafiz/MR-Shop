@@ -322,8 +322,11 @@ interface SyncQueueDao {
     @Query("UPDATE sync_queue SET status = 'FAILED', retryCount = retryCount + 1, lastError = :error, updatedAt = :now WHERE eventUuid IN (:eventUuids)")
     suspend fun markFailedBatch(eventUuids: List<String>, error: String, now: Long)
 
+    @Query("SELECT COUNT(*) FROM sync_queue WHERE status IN ('PENDING', 'FAILED')")
+    suspend fun countUnsyncedTotal(): Int
+
     @Query("UPDATE sync_queue SET status = 'PENDING', updatedAt = :now WHERE status = 'FAILED'")
-    suspend fun retryAllFailed(now: Long)
+    suspend fun retryAllFailed(now: Long): Int
 
     @Query("UPDATE sync_queue SET status = 'PENDING', updatedAt = :now WHERE status = 'FAILED' AND (lastError LIKE '%401%' OR lastError LIKE '%403%' OR lastError LIKE '%Sheets%')")
     suspend fun retrySheetsAuthFailed(now: Long)

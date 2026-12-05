@@ -30,12 +30,22 @@ import {
 import type { ShopState, SyncQueueEvent } from '../types';
 import { sha256Hex } from '../utils/backup';
 import {
+  decideAutoSync,
   getWebDeviceId,
   mergeCloudDocsIntoState,
+  type AutoSyncDecision,
+  type AutoSyncDecisionInput,
   type CloudRecordSnapshot,
 } from './cloudMerge';
 
-export { getWebDeviceId, mergeCloudDocsIntoState, type CloudRecordSnapshot };
+export {
+  decideAutoSync,
+  getWebDeviceId,
+  mergeCloudDocsIntoState,
+  type AutoSyncDecision,
+  type AutoSyncDecisionInput,
+  type CloudRecordSnapshot,
+};
 
 declare global {
   interface Window {
@@ -160,7 +170,7 @@ export async function updateSyncMetaWeb(
 ): Promise<void> {
   const ref = doc(firestoreDb, 'users', uid, 'sync_meta', 'primary');
   const appVersion =
-    typeof window !== 'undefined' && window.mrShopDesktop?.isDesktop ? '1.7.0-desktop' : '1.7.0-web';
+    typeof window !== 'undefined' && window.mrShopDesktop?.isDesktop ? '1.8.0-desktop' : '1.8.0-web';
   const snap = await getDoc(ref);
   if (snap.exists()) {
     await updateDoc(ref, {
@@ -351,6 +361,12 @@ export async function pullShopRecordsFromFirestore(
   const { merged, appliedCount } = mergeCloudDocsIntoState(current, docs, user.uid, (id) =>
     knownRemoteDocIds.add(id)
   );
+  if (appliedCount === 0 && sinceMs > 0) {
+    return {
+      pulledCount: 0,
+      merged: current,
+    };
+  }
   return {
     pulledCount: appliedCount,
     merged: {

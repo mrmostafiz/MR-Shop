@@ -20,11 +20,21 @@ class SyncWorker(
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
+        val forcePull = inputData.getBoolean(SyncManager.KEY_FORCE_PULL, false)
+
         // Prefer delegating to the process-wide repository if running in-process
         val app = applicationContext as? MrShopApplication
         if (app != null) {
-            val (synced, err) = app.repository.pushPendingDeltaNow(pullRemote = true)
             val settings = app.preferences.getSnapshot()
+            val unsyncedCount = app.database.syncQueueDao().countUnsyncedTotal()
+            val needsBootstrap = settings.firebaseUid.isNotBlank() && settings.firebaseLastSyncTime == 0L
+            if (!forcePull && !needsBootstrap && unsyncedCount == 0) {
+                return Result.success()
+            }
+
+            val (synced, err) = app.repository.pushPendingDeltaNow(
+                pullRemote = forcePull || needsBootstrap
+            )
             val strings = stringsFor(settings.language)
             val isPermanentAuthErr = err != null &&
                 (err.contains("401") || err.contains("403") || err.contains("Anyone") || err.contains("/exec"))
@@ -71,6 +81,10 @@ class SyncWorker(
             syncDao.resetStuckSyncing(System.currentTimeMillis())
             if (firebaseSignedIn) {
                 syncDao.retrySheetsAuthFailed(System.currentTimeMillis())
+            }
+            val needsBootstrap = firebaseSignedIn && settings.firebaseLastSyncTime == 0L
+            if (!forcePull && !needsBootstrap && syncDao.countUnsyncedTotal() == 0) {
+                return@withLock Result.success()
             }
             val sheetsApi = AppsScriptApi()
             var totalSyncedNow = 0
@@ -146,7 +160,7 @@ class SyncWorker(
                 }
             }
 
-            if (firebaseSignedIn && !shouldRetry) {
+            if (firebaseSignedIn && !shouldRetry && (forcePull || needsBootstrap)) {
                 val pullRes = firebaseRepo.pullAndMergeShopRecords(db, settings.firebaseLastSyncTime, prefs)
                 if (pullRes.isSuccess) {
                     totalPulledNow = pullRes.getOrDefault(0)

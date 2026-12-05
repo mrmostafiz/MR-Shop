@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import { createDefaultState, loadShopState, saveShopState } from '../db/storage';
 import {
+  decideAutoSync,
   pullShopRecordsFromFirestore,
   pushSyncQueueToFirestore,
   mergeCloudDocsIntoState,
@@ -1234,9 +1235,31 @@ export function useShopStore() {
 
   const executeDeltaPush = useCallback(async (includePull: boolean) => {
     if (!navigator.onLine) {
-      setSyncNotice('Offline — changes saved locally');
+      if (includePull) {
+        setSyncNotice('Offline — changes saved locally');
+      }
       return;
     }
+
+    const initialSnapshot = stateRef.current;
+    const initialPending = initialSnapshot.syncQueue.filter(
+      (q) => q.status === 'PENDING' || (includePull && q.status === 'FAILED')
+    );
+    const fbSignedIn = Boolean(firebaseAuth.currentUser);
+    const hasSheets = Boolean(initialSnapshot.settings.appsScriptUrl);
+    const preDecision = decideAutoSync({
+      loaded: true,
+      isOnline: navigator.onLine,
+      hasFirebaseUser: fbSignedIn,
+      hasSheetsUrl: hasSheets,
+      pendingCount: initialPending.length,
+      forceManualSync: includePull,
+      lastCloudSyncAt: initialSnapshot.settings.lastCloudSyncAt,
+    });
+    if (!preDecision.shouldRun) {
+      return;
+    }
+
     if (syncInFlightRef.current) {
       resyncRequestedRef.current = true;
       return;
@@ -1246,9 +1269,9 @@ export function useShopStore() {
     setSyncing(true);
     try {
       const snapshot = stateRef.current;
-      const pending = snapshot.syncQueue.filter((q) => q.status === 'PENDING' || (includePull && q.status === 'FAILED'));
-      const fbSignedIn = Boolean(firebaseAuth.currentUser);
-      const hasSheets = Boolean(snapshot.settings.appsScriptUrl);
+      const pending = snapshot.syncQueue.filter(
+        (q) => q.status === 'PENDING' || (includePull && q.status === 'FAILED')
+      );
       const notices: string[] = [];
 
       if (pending.length > 0 && (fbSignedIn || hasSheets)) {
@@ -1324,12 +1347,14 @@ export function useShopStore() {
         if (errMsg) notices.push(errMsg);
       }
 
-      if (includePull && firebaseAuth.currentUser) {
+      if (preDecision.shouldPull && firebaseAuth.currentUser) {
         const pull = await pullShopRecordsFromFirestore(
           stateRef.current,
           stateRef.current.settings.lastCloudSyncAt
         );
-        setState(pull.merged);
+        if (pull.merged !== stateRef.current) {
+          setState(pull.merged);
+        }
         if (pull.pulledCount > 0) {
           notices.push(`↓${pull.pulledCount} cloud`);
         }
@@ -1360,7 +1385,9 @@ export function useShopStore() {
     setSyncing(true);
     try {
       const pull = await pullShopRecordsFromFirestore(stateRef.current, 0);
-      setState(pull.merged);
+      if (pull.merged !== stateRef.current) {
+        setState(pull.merged);
+      }
       setSyncNotice(`Pulled ${pull.pulledCount} records from Firebase`);
     } catch (err) {
       setSyncNotice(err instanceof Error ? err.message : 'Pull failed');
@@ -1369,7 +1396,7 @@ export function useShopStore() {
     }
   }, []);
 
-  // Real-time ~800ms debounced delta push whenever any PENDING mutation enters syncQueue
+  // Immediate ~350ms debounced delta push whenever any PENDING mutation enters syncQueue while online
   const pendingQueuedCount = state.syncQueue.filter((q) => q.status === 'PENDING').length;
   const hasSheetsUrl = Boolean(state.settings.appsScriptUrl);
   useEffect(() => {
@@ -1382,7 +1409,7 @@ export function useShopStore() {
     autoPushTimerRef.current = window.setTimeout(() => {
       autoPushTimerRef.current = null;
       void executeDeltaPush(false);
-    }, 800);
+    }, 350);
 
     return () => {
       if (autoPushTimerRef.current !== null) {
@@ -1393,23 +1420,34 @@ export function useShopStore() {
   }, [loaded, isOnline, pendingQueuedCount, firebaseUser?.uid, hasSheetsUrl, executeDeltaPush]);
 
   // Real-time Firestore onSnapshot docChanges() listener for instant phone -> web updates (< 1s)
+  // Skips unnecessary upfront getDocs pulls when nothing changed locally and already synced before.
   useEffect(() => {
     if (!loaded || !isOnline || !firebaseUser) return;
 
-    void executeDeltaPush(true);
+    const snapshot = stateRef.current;
+    const pendingNow = snapshot.syncQueue.filter((q) => q.status === 'PENDING').length;
+    const decision = decideAutoSync({
+      loaded,
+      isOnline,
+      hasFirebaseUser: true,
+      hasSheetsUrl: Boolean(snapshot.settings.appsScriptUrl),
+      pendingCount: pendingNow,
+      forceManualSync: false,
+      lastCloudSyncAt: snapshot.settings.lastCloudSyncAt,
+    });
+    if (decision.shouldRun) {
+      void executeDeltaPush(decision.shouldPull);
+    }
 
     const unsubscribe = subscribeShopRecordsDelta(
       (changedDocs) => {
-        let applied = 0;
         setState((prev) => {
           const res = mergeCloudDocsIntoState(prev, changedDocs, firebaseUser.uid);
-          applied = res.appliedCount;
-          return applied > 0 ? res.merged : prev;
-        });
-        queueMicrotask(() => {
-          if (applied > 0) {
-            setSyncNotice(`Live synced ↓${applied}`);
+          if (res.appliedCount > 0) {
+            queueMicrotask(() => setSyncNotice(`Live synced ↓${res.appliedCount}`));
+            return res.merged;
           }
+          return prev;
         });
       },
       (err) => {

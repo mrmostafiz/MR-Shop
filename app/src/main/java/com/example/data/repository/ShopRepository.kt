@@ -1196,8 +1196,10 @@ class ShopRepository(
     }
 
     suspend fun retryFailedSyncs() {
-        db.syncQueueDao().retryAllFailed(System.currentTimeMillis())
-        syncManager.scheduleImmediateSync()
+        val retried = db.syncQueueDao().retryAllFailed(System.currentTimeMillis())
+        if (retried > 0) {
+            syncManager.scheduleImmediateSync()
+        }
     }
 
     /**
@@ -1221,13 +1223,19 @@ class ShopRepository(
             }
 
             val syncDao = db.syncQueueDao()
+            val needsBootstrap = firebaseSignedIn && settings.firebaseLastSyncTime == 0L
+            val unsyncedCount = syncDao.countUnsyncedTotal()
+            if (unsyncedCount == 0 && !needsBootstrap && !(pullRemote && firebaseSignedIn)) {
+                return@withLock 0 to null
+            }
+
             val sheetsApi = AppsScriptApi()
             var totalSynced = 0
             var lastError: String? = null
             var sheetsWarning: String? = null
             var skipSheetsThisRun = false
 
-            if (firebaseSignedIn && settings.firebaseLastSyncTime == 0L) {
+            if (needsBootstrap) {
                 val backfill = firebaseSync.backfillLocalRecordsIfNeeded(db, prefs)
                 if (backfill.isSuccess) {
                     val count = backfill.getOrDefault(0)

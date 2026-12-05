@@ -58,6 +58,43 @@ function readServerMs(rawUpdatedAt: unknown): number {
   return 0;
 }
 
+export interface AutoSyncDecisionInput {
+  loaded: boolean;
+  isOnline: boolean;
+  hasFirebaseUser: boolean;
+  hasSheetsUrl: boolean;
+  pendingCount: number;
+  forceManualSync: boolean;
+  lastCloudSyncAt: number;
+}
+
+export interface AutoSyncDecision {
+  shouldPush: boolean;
+  shouldPull: boolean;
+  shouldRun: boolean;
+}
+
+/**
+ * Event-driven sync policy:
+ * - Nothing changed & already initialized => zero push, zero pull.
+ * - Pending local changes while online => immediate push.
+ * - Manual sync or first-ever cloud bootstrap (lastCloudSyncAt === 0) => pull remote state.
+ */
+export function decideAutoSync(input: AutoSyncDecisionInput): AutoSyncDecision {
+  if (!input.loaded || !input.isOnline) {
+    return { shouldPush: false, shouldPull: false, shouldRun: false };
+  }
+  const hasBackend = input.hasFirebaseUser || input.hasSheetsUrl;
+  const shouldPush = hasBackend && input.pendingCount > 0;
+  const shouldPull =
+    input.hasFirebaseUser && (input.forceManualSync || input.lastCloudSyncAt === 0);
+  return {
+    shouldPush,
+    shouldPull,
+    shouldRun: shouldPush || shouldPull,
+  };
+}
+
 /**
  * Pure merge helper used by both initial catch-up pull and real-time onSnapshot deltas.
  * - Ignores self-echoes matching this browser's device ID
@@ -472,6 +509,10 @@ export function mergeCloudDocsIntoState(
       lastEntryAt: maxDate > 0 ? maxDate : person.lastEntryAt,
       updatedAt: Math.max(person.updatedAt, maxDate),
     });
+  }
+
+  if (appliedCount === 0) {
+    return { appliedCount: 0, merged: current };
   }
 
   return {
