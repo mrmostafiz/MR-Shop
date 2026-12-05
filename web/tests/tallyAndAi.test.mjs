@@ -403,11 +403,20 @@ test('v1.6.0 cloud merge applies newer SETTINGS (logo, Facebook URL, invoiceLang
 test('v1.6.0 invoice localization renders full Bangla or English customer & payment labels', () => {
   assert.equal(localizeInvoiceCustomerName('সাধারণ ক্রেতা (Walk-in)', 'bn'), 'সাধারণ ক্রেতা');
   assert.equal(localizeInvoiceCustomerName('সাধারণ ক্রেতা (Walk-in)', 'en'), 'Walk-in Customer');
+  assert.equal(localizeInvoiceCustomerName('সাধারন কাষ্টমার', 'bn'), 'সাধারণ ক্রেতা');
+  assert.equal(localizeInvoiceCustomerName('সাধারন কাষ্টমার', 'en'), 'Walk-in Customer');
+  assert.equal(localizeInvoiceCustomerName('সাধারন ক্রেতা', 'en'), 'Walk-in Customer');
+  assert.equal(localizeInvoiceCustomerName('', 'bn'), 'সাধারণ ক্রেতা');
+  assert.equal(localizeInvoiceCustomerName('', 'en'), 'Walk-in Customer');
   assert.equal(localizeInvoiceCustomerName('Karim Electronics', 'en'), 'Karim Electronics');
-  assert.equal(localizePaymentMethod('CASH', '', 'bn'), 'নগদ');
+  assert.equal(localizePaymentMethod('CASH', '', 'bn'), 'ক্যাশ');
   assert.equal(localizePaymentMethod('CASH', '', 'en'), 'Cash');
+  assert.equal(localizePaymentMethod('NAGAD', '', 'bn'), 'নগদ');
+  assert.equal(localizePaymentMethod('NAGAD', '', 'en'), 'Nagad');
   assert.equal(localizePaymentMethod('BKASH', '', 'bn'), 'বিকাশ');
   assert.equal(localizePaymentMethod('BKASH', '', 'en'), 'bKash');
+  assert.equal(localizePaymentMethod('BANK_TRANSFER', '', 'bn'), 'ব্যাংক');
+  assert.equal(localizePaymentMethod('ROCKET', '', 'bn'), 'রকেট');
 });
 
 test('v1.7.0 passwordHash and accountAuth handle login, password change, PIN login, and staff CRUD', async () => {

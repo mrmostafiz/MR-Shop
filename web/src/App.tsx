@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import {
   BarChart3,
   Bell,
@@ -24,17 +24,30 @@ import { LoginScreen } from './components/LoginScreen';
 import { SidebarAiAssistant } from './components/SidebarAiAssistant';
 import { evaluateInventoryAlerts } from './utils/inventoryAlerts';
 import { getStrings } from './i18n/strings';
-import { AccountsPage } from './pages/AccountsPage';
 import { DashboardPage } from './pages/DashboardPage';
-import { ExpensesPage } from './pages/ExpensesPage';
 import { PosPage } from './pages/PosPage';
-import { ProductsPage } from './pages/ProductsPage';
-import { ReportsPage } from './pages/ReportsPage';
-import { SettingsPage } from './pages/SettingsPage';
-import { StockPage } from './pages/StockPage';
-import { TallyKhataPage } from './pages/TallyKhataPage';
 import { useShopStore } from './state/useShopStore';
 import type { NavTab } from './types';
+
+const ProductsPage = lazy(() =>
+  import('./pages/ProductsPage').then((m) => ({ default: m.ProductsPage }))
+);
+const StockPage = lazy(() => import('./pages/StockPage').then((m) => ({ default: m.StockPage })));
+const AccountsPage = lazy(() =>
+  import('./pages/AccountsPage').then((m) => ({ default: m.AccountsPage }))
+);
+const TallyKhataPage = lazy(() =>
+  import('./pages/TallyKhataPage').then((m) => ({ default: m.TallyKhataPage }))
+);
+const ExpensesPage = lazy(() =>
+  import('./pages/ExpensesPage').then((m) => ({ default: m.ExpensesPage }))
+);
+const ReportsPage = lazy(() =>
+  import('./pages/ReportsPage').then((m) => ({ default: m.ReportsPage }))
+);
+const SettingsPage = lazy(() =>
+  import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage }))
+);
 
 export function App() {
   const store = useShopStore();
@@ -253,99 +266,107 @@ export function App() {
 
         {/* Main Content */}
         <main className="min-w-0 flex-1">
-          {activeTab === 'dashboard' && (
-            <DashboardPage
-              state={store.state}
-              t={t}
-              onNavigate={navigateTo}
-              onOpenAi={() => setAiModalOpen(true)}
-              onDismissLowStockBanner={(sig) =>
-                store.updateSettings({ dismissedLowStockSignature: sig })
-              }
-              onUpdateThresholdSettings={store.updateInventoryThresholdSettings}
-            />
-          )}
-          {activeTab === 'pos' && (
-            <PosPage
-              state={store.state}
-              t={t}
-              onSetInvoiceLanguage={store.setInvoiceLanguage}
-              onCompleteSale={store.completeSale}
-            />
-          )}
-          {activeTab === 'products' && (
-            <ProductsPage
-              state={store.state}
-              t={t}
-              onSaveProduct={store.upsertProduct}
-              onDeleteProduct={store.deleteProduct}
-            />
-          )}
-          {activeTab === 'stock' && (
-            <StockPage
-              state={store.state}
-              t={t}
-              focusProductUuid={stockFocusProductUuid}
-              initialLowStockOnly={stockFocusLowOnly}
-              onConsumedFocus={() => {
-                setStockFocusProductUuid(undefined);
-                setStockFocusLowOnly(false);
-              }}
-              onAdjustStock={store.adjustStock}
-            />
-          )}
-          {activeTab === 'accounts' && (
-            <AccountsPage
-              state={store.state}
-              t={t}
-              onAddCustomer={store.addCustomer}
-              onCollectDue={store.collectCustomerDue}
-              onAddSupplier={store.addSupplier}
-              onPaySupplier={store.paySupplier}
-              onAddCashManual={store.addCashBookManual}
-            />
-          )}
-          {activeTab === 'tally' && (
-            <TallyKhataPage
-              state={store.state}
-              t={t}
-              onUpsertPerson={store.upsertTallyPerson}
-              onDeletePerson={store.deleteTallyPerson}
-              onAddEntry={store.addTallyEntry}
-              onDeleteEntry={store.deleteTallyEntry}
-            />
-          )}
-          {activeTab === 'expenses' && (
-            <ExpensesPage
-              state={store.state}
-              t={t}
-              onAddExpense={store.addExpense}
-              onDeleteExpense={store.deleteExpense}
-            />
-          )}
-          {activeTab === 'reports' && <ReportsPage state={store.state} t={t} />}
-          {activeTab === 'settings' && (
-            <SettingsPage
-              state={store.state}
-              t={t}
-              firebaseUser={store.firebaseUser}
-              currentAccount={store.currentAccount}
-              pendingCount={store.pendingSyncCount}
-              syncing={store.syncing}
-              syncNotice={store.syncNotice}
-              onUpdateSettings={store.updateSettings}
-              onSaveShopProfile={store.saveShopProfile}
-              onUpdateThresholdSettings={store.updateInventoryThresholdSettings}
-              onSyncAll={store.syncAllNow}
-              onPullCloud={store.pullCloudOnly}
-              onRestoreState={store.restoreState}
-              onLockNow={() => setLocked(true)}
-              onLogoutAccount={store.logoutAccount}
-              onChangeOwnPassword={store.changeOwnPassword}
-              onSaveStaffAccount={store.saveStaffAccount}
-              onDeleteStaffAccount={store.deleteStaffAccount}
-            />
-          )}
+          <Suspense
+            fallback={
+              <div className="rounded-2xl border border-gray-200 bg-white p-8 text-center text-xs font-semibold text-gray-500">
+                ...
+              </div>
+            }
+          >
+            {activeTab === 'dashboard' && (
+              <DashboardPage
+                state={store.state}
+                t={t}
+                onNavigate={navigateTo}
+                onOpenAi={() => setAiModalOpen(true)}
+                onDismissLowStockBanner={(sig) =>
+                  store.updateSettings({ dismissedLowStockSignature: sig })
+                }
+                onUpdateThresholdSettings={store.updateInventoryThresholdSettings}
+              />
+            )}
+            {activeTab === 'pos' && (
+              <PosPage
+                state={store.state}
+                t={t}
+                onSetInvoiceLanguage={store.setInvoiceLanguage}
+                onCompleteSale={store.completeSale}
+              />
+            )}
+            {activeTab === 'products' && (
+              <ProductsPage
+                state={store.state}
+                t={t}
+                onSaveProduct={store.upsertProduct}
+                onDeleteProduct={store.deleteProduct}
+              />
+            )}
+            {activeTab === 'stock' && (
+              <StockPage
+                state={store.state}
+                t={t}
+                focusProductUuid={stockFocusProductUuid}
+                initialLowStockOnly={stockFocusLowOnly}
+                onConsumedFocus={() => {
+                  setStockFocusProductUuid(undefined);
+                  setStockFocusLowOnly(false);
+                }}
+                onAdjustStock={store.adjustStock}
+              />
+            )}
+            {activeTab === 'accounts' && (
+              <AccountsPage
+                state={store.state}
+                t={t}
+                onAddCustomer={store.addCustomer}
+                onCollectDue={store.collectCustomerDue}
+                onAddSupplier={store.addSupplier}
+                onPaySupplier={store.paySupplier}
+                onAddCashManual={store.addCashBookManual}
+              />
+            )}
+            {activeTab === 'tally' && (
+              <TallyKhataPage
+                state={store.state}
+                t={t}
+                onUpsertPerson={store.upsertTallyPerson}
+                onDeletePerson={store.deleteTallyPerson}
+                onAddEntry={store.addTallyEntry}
+                onDeleteEntry={store.deleteTallyEntry}
+              />
+            )}
+            {activeTab === 'expenses' && (
+              <ExpensesPage
+                state={store.state}
+                t={t}
+                onAddExpense={store.addExpense}
+                onDeleteExpense={store.deleteExpense}
+              />
+            )}
+            {activeTab === 'reports' && <ReportsPage state={store.state} t={t} />}
+            {activeTab === 'settings' && (
+              <SettingsPage
+                state={store.state}
+                t={t}
+                firebaseUser={store.firebaseUser}
+                currentAccount={store.currentAccount}
+                pendingCount={store.pendingSyncCount}
+                syncing={store.syncing}
+                syncNotice={store.syncNotice}
+                onUpdateSettings={store.updateSettings}
+                onSaveShopProfile={store.saveShopProfile}
+                onUpdateThresholdSettings={store.updateInventoryThresholdSettings}
+                onSyncAll={store.syncAllNow}
+                onPullCloud={store.pullCloudOnly}
+                onRestoreState={store.restoreState}
+                onLockNow={() => setLocked(true)}
+                onLogoutAccount={store.logoutAccount}
+                onChangeOwnPassword={store.changeOwnPassword}
+                onSaveStaffAccount={store.saveStaffAccount}
+                onDeleteStaffAccount={store.deleteStaffAccount}
+              />
+            )}
+          </Suspense>
         </main>
       </div>
 

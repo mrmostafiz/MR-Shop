@@ -171,7 +171,7 @@ class PosViewModel(private val repository: ShopRepository) : ViewModel() {
     }
 
     fun selectCustomer(customer: CustomerEntity?) {
-        _uiState.update { it.copy(selectedCustomer = customer, isManualCustomer = false) }
+        _uiState.update { it.copy(selectedCustomer = customer, isManualCustomer = customer == null) }
     }
 
     fun setManualCustomerMode(enabled: Boolean) {
@@ -194,7 +194,7 @@ class PosViewModel(private val repository: ShopRepository) : ViewModel() {
         _uiState.update { it.copy(completedSale = null, completedSaleItems = emptyList()) }
     }
 
-    fun checkout(actor: UserEntity) {
+    fun checkout(actor: UserEntity, defaultWalkInName: String = "সাধারণ ক্রেতা") {
         val state = _uiState.value
         if (state.cart.isEmpty() || state.isSaving) return
         viewModelScope.launch {
@@ -207,9 +207,10 @@ class PosViewModel(private val repository: ShopRepository) : ViewModel() {
                 paymentMethod = state.paymentMethod,
                 customPaymentMethod = state.customPaymentMethod,
                 selectedCustomer = state.selectedCustomer,
-                manualCustomerName = if (state.isManualCustomer) state.manualCustomerName else "",
-                manualCustomerPhone = if (state.isManualCustomer) state.manualCustomerPhone else "",
-                notes = state.notes
+                manualCustomerName = if (state.selectedCustomer == null) state.manualCustomerName else "",
+                manualCustomerPhone = if (state.selectedCustomer == null) state.manualCustomerPhone else "",
+                notes = state.notes,
+                defaultWalkInName = defaultWalkInName
             )
             result.onSuccess { sale ->
                 val items = repository.getSaleItems(sale.id)

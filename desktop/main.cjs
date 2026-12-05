@@ -138,6 +138,7 @@ async function createMainWindow() {
     height: 820,
     minWidth: 900,
     minHeight: 620,
+    show: false,
     title: 'MR Shop',
     backgroundColor: '#F6F7FA',
     autoHideMenuBar: true,
@@ -148,6 +149,10 @@ async function createMainWindow() {
       nodeIntegration: false,
       sandbox: true,
     },
+  });
+
+  mainWindow.once('ready-to-show', () => {
+    mainWindow?.show();
   });
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {

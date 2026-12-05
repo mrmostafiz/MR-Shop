@@ -12,11 +12,11 @@ enum class DashboardPeriod {
 }
 
 enum class PaymentMethodType(val labelEn: String, val labelBn: String) {
-    CASH("Cash", "নগদ (Cash)"),
-    BKASH("bKash", "বিকাশ (bKash)"),
-    NAGAD("Nagad", "নগদ (Nagad)"),
-    ROCKET("Rocket", "রকেট (Rocket)"),
-    BANK_TRANSFER("Bank Transfer", "ব্যাংক ট্রান্সফার"),
+    CASH("Cash", "ক্যাশ"),
+    BKASH("bKash", "বিকাশ"),
+    NAGAD("Nagad", "নগদ"),
+    ROCKET("Rocket", "রকেট"),
+    BANK_TRANSFER("Bank Transfer", "ব্যাংক"),
     CARD("Card", "কার্ড"),
     OTHER("Other", "অন্যান্য");
 

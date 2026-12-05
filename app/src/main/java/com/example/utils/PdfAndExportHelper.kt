@@ -42,6 +42,9 @@ object PdfAndExportHelper {
             lower == "walk-in customer" ||
             lower == "general customer" ||
             lower.contains("সাধারণ ক্রেতা") ||
+            lower.contains("সাধারন ক্রেতা") ||
+            lower.contains("সাধারণ কাষ্টমার") ||
+            lower.contains("সাধারন কাষ্টমার") ||
             lower.contains("general customer (")
         return if (isWalkIn) {
             if (language == AppLanguage.BANGLA) "সাধারণ ক্রেতা" else "Walk-in Customer"

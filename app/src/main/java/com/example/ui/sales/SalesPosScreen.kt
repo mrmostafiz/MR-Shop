@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -183,6 +184,14 @@ fun SalesPosScreen(
         }
     }
 
+    val quickPickerProducts = remember(activeProducts) {
+        activeProducts.take(30)
+    }
+
+    val savedCustomers = remember(customers) {
+        customers.filter { !it.isDefault }
+    }
+
     val filteredSales = remember(sales, invoiceSearch) {
         val q = invoiceSearch.trim().lowercase()
         if (q.isEmpty()) sales
@@ -327,15 +336,17 @@ fun SalesPosScreen(
                         }
                     }
 
-                    // Compact Quick Product Picker Row
+                    // Compact Quick Product Picker Row (virtualized for smooth scrolling)
                     item {
-                        Row(
+                        LazyRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState())
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            activeProducts.take(20).forEach { p ->
+                            items(
+                                items = quickPickerProducts,
+                                key = { it.id },
+                                contentType = { "quick_product" }
+                            ) { p ->
                                 val price = if (posUiState.isWholesaleMode && p.wholesalePrice > 0) p.wholesalePrice else p.sellingPrice
                                 val lowStock = InventoryAlertHelper.isBelowThreshold(p, settings)
                                 Card(
@@ -529,68 +540,68 @@ fun SalesPosScreen(
                                     verticalArrangement = Arrangement.spacedBy(10.dp),
                                     modifier = Modifier.padding(14.dp)
                                 ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        modifier = Modifier.fillMaxWidth()
+                                    Text(strings.selectCustomer, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+
+                                    ExposedDropdownMenuBox(
+                                        expanded = customerExpanded,
+                                        onExpandedChange = { customerExpanded = !customerExpanded }
                                     ) {
-                                        Text(strings.selectCustomer, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                        TextButton(onClick = { posViewModel.setManualCustomerMode(!posUiState.isManualCustomer) }) {
-                                            Text(if (posUiState.isManualCustomer) strings.selectCustomer else strings.manualCustomerEntry)
+                                        val selectedLabel = posUiState.selectedCustomer?.let { c ->
+                                            if (c.phone.isNotBlank()) "${c.name} (${c.phone})" else c.name
+                                        } ?: strings.walkInManualOption
+                                        OutlinedTextField(
+                                            value = selectedLabel,
+                                            onValueChange = {},
+                                            readOnly = true,
+                                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = customerExpanded) },
+                                            modifier = Modifier
+                                                .menuAnchor()
+                                                .fillMaxWidth()
+                                                .testTag("pos_customer_dropdown")
+                                        )
+                                        ExposedDropdownMenu(
+                                            expanded = customerExpanded,
+                                            onDismissRequest = { customerExpanded = false }
+                                        ) {
+                                            DropdownMenuItem(
+                                                text = { Text(strings.walkInManualOption, fontWeight = FontWeight.SemiBold) },
+                                                onClick = {
+                                                    posViewModel.selectCustomer(null)
+                                                    customerExpanded = false
+                                                }
+                                            )
+                                            savedCustomers.forEach { c ->
+                                                DropdownMenuItem(
+                                                    text = { Text("${c.name}${if (c.phone.isNotBlank()) " (${c.phone})" else ""}") },
+                                                    onClick = {
+                                                        posViewModel.selectCustomer(c)
+                                                        customerExpanded = false
+                                                    }
+                                                )
+                                            }
                                         }
                                     }
 
-                                    if (posUiState.isManualCustomer) {
+                                    if (posUiState.selectedCustomer == null) {
                                         OutlinedTextField(
                                             value = posUiState.manualCustomerName,
                                             onValueChange = { posViewModel.updateManualCustomerName(it) },
                                             label = { Text(strings.customerName) },
+                                            placeholder = { Text(strings.walkInNamePlaceholder) },
                                             singleLine = true,
-                                            modifier = Modifier.fillMaxWidth()
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("pos_walkin_customer_name_input")
                                         )
-                                        OutlinedTextField(
-                                            value = posUiState.manualCustomerPhone,
-                                            onValueChange = { posViewModel.updateManualCustomerPhone(it) },
-                                            label = { Text(strings.phoneNumber) },
-                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                                            singleLine = true,
-                                            modifier = Modifier.fillMaxWidth()
-                                        )
-                                    } else {
-                                        ExposedDropdownMenuBox(
-                                            expanded = customerExpanded,
-                                            onExpandedChange = { customerExpanded = !customerExpanded }
-                                        ) {
+                                        if (posUiState.dueAmount > 0.0) {
                                             OutlinedTextField(
-                                                value = posUiState.selectedCustomer?.name ?: strings.generalCustomer,
-                                                onValueChange = {},
-                                                readOnly = true,
-                                                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = customerExpanded) },
-                                                modifier = Modifier
-                                                    .menuAnchor()
-                                                    .fillMaxWidth()
+                                                value = posUiState.manualCustomerPhone,
+                                                onValueChange = { posViewModel.updateManualCustomerPhone(it) },
+                                                label = { Text(strings.phoneNumber) },
+                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                                                singleLine = true,
+                                                modifier = Modifier.fillMaxWidth()
                                             )
-                                            ExposedDropdownMenu(
-                                                expanded = customerExpanded,
-                                                onDismissRequest = { customerExpanded = false }
-                                            ) {
-                                                DropdownMenuItem(
-                                                    text = { Text(strings.generalCustomer) },
-                                                    onClick = {
-                                                        posViewModel.selectCustomer(null)
-                                                        customerExpanded = false
-                                                    }
-                                                )
-                                                customers.forEach { c ->
-                                                    DropdownMenuItem(
-                                                        text = { Text("${c.name} ${if (c.phone.isNotBlank()) "(${c.phone})" else ""}") },
-                                                        onClick = {
-                                                            posViewModel.selectCustomer(c)
-                                                            customerExpanded = false
-                                                        }
-                                                    )
-                                                }
-                                            }
                                         }
                                     }
 
@@ -696,7 +707,14 @@ fun SalesPosScreen(
                                     }
 
                                     Button(
-                                        onClick = { posViewModel.checkout(user) },
+                                        onClick = {
+                                            val defaultWalkIn = if (settings.invoiceLanguage == AppLanguage.BANGLA) {
+                                                "সাধারণ ক্রেতা"
+                                            } else {
+                                                "Walk-in Customer"
+                                            }
+                                            posViewModel.checkout(user, defaultWalkIn)
+                                        },
                                         enabled = !posUiState.isSaving,
                                         colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),
                                         shape = RoundedCornerShape(14.dp),
@@ -756,7 +774,10 @@ fun SalesPosScreen(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(sale.invoiceNumber, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                                    Text(sale.customerName, style = MaterialTheme.typography.bodyMedium)
+                                    Text(
+                                        PdfAndExportHelper.localizeInvoiceCustomerName(sale.customerName, language),
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
                                     Text(
                                         DateTimeUtils.formatDateTime(sale.saleDate, language),
                                         style = MaterialTheme.typography.labelSmall,

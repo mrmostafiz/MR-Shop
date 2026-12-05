@@ -170,10 +170,26 @@ private fun sortAndExtractBarcodeCandidates(
         .distinct()
 }
 
+private class ZxingScratchBuffers {
+    private var cropBuf = ByteArray(0)
+    private var rotatedBuf = ByteArray(0)
+
+    fun ensureCrop(size: Int): ByteArray {
+        if (cropBuf.size != size) cropBuf = ByteArray(size)
+        return cropBuf
+    }
+
+    fun ensureRotated(size: Int): ByteArray {
+        if (rotatedBuf.size != size) rotatedBuf = ByteArray(size)
+        return rotatedBuf
+    }
+}
+
 private fun decodeWithZxingFallback(
     mediaImage: Image,
     reader: MultiFormatReader,
-    tryRotated: Boolean
+    tryRotated: Boolean,
+    buffers: ZxingScratchBuffers
 ): String? {
     val yPlane = mediaImage.planes.firstOrNull() ?: return null
     val width = mediaImage.width
@@ -191,7 +207,7 @@ private fun decodeWithZxingFallback(
     val buffer = yPlane.buffer.duplicate()
     buffer.rewind()
 
-    val yCrop = ByteArray(cropW * cropH)
+    val yCrop = buffers.ensureCrop(cropW * cropH)
     if (pixelStride == 1) {
         for (row in 0 until cropH) {
             buffer.position((top + row) * rowStride + left)
@@ -224,7 +240,7 @@ private fun decodeWithZxingFallback(
     tryDecode(yCrop, cropW, cropH)?.let { return it }
 
     if (tryRotated) {
-        val rotated = ByteArray(cropW * cropH)
+        val rotated = buffers.ensureRotated(cropW * cropH)
         for (y in 0 until cropH) {
             val rowStart = y * cropW
             val targetCol = cropH - 1 - y
@@ -517,6 +533,7 @@ fun BarcodeScannerDialog(
                 ) {
                     if (hasCameraPermission) {
                         val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
+                        val zxingBuffers = remember { ZxingScratchBuffers() }
                         val zxingReader = remember {
                             MultiFormatReader().apply {
                                 setHints(
@@ -665,7 +682,8 @@ fun BarcodeScannerDialog(
                                                             val zxingCode = decodeWithZxingFallback(
                                                                 mediaImage = mediaImage,
                                                                 reader = zxingReader,
-                                                                tryRotated = (n % 4 == 0)
+                                                                tryRotated = (n % 4 == 0),
+                                                                buffers = zxingBuffers
                                                             )
                                                             if (!zxingCode.isNullOrBlank()) {
                                                                 dispatchDetectedCandidates(listOf(zxingCode), previewView)

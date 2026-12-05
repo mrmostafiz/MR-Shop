@@ -13,7 +13,7 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import { formatBdt, formatDateTime, type WebStrings } from '../i18n/strings';
+import { formatBdt, formatDateTime, localizeInvoiceCustomerName, localizePaymentMethod, type WebStrings } from '../i18n/strings';
 import type { NavTab, ShopState } from '../types';
 import { evaluateInventoryAlerts } from '../utils/inventoryAlerts';
 
@@ -80,30 +80,53 @@ export function DashboardPage({
     const startOfToday = new Date();
     startOfToday.setHours(0, 0, 0, 0);
     const todayMs = startOfToday.getTime();
+    const weekStartMs = todayMs - 6 * 86400_000;
+    const tomorrowMs = todayMs + 86400_000;
 
-    const tSales = state.sales
-      .filter((s) => s.saleDate >= todayMs)
-      .reduce((sum, s) => sum + s.grandTotal, 0);
-    const tGrossProfit = state.sales
-      .filter((s) => s.saleDate >= todayMs)
-      .reduce((sum, s) => sum + s.grossProfit, 0);
-    const tExpenses = state.expenses
-      .filter((e) => e.expenseDate >= todayMs)
-      .reduce((sum, e) => sum + e.amount, 0);
+    let tSales = 0;
+    let tGrossProfit = 0;
+    let tExpenses = 0;
+    const daySalesBucket = new Float64Array(7);
+    const dayExpenseBucket = new Float64Array(7);
 
-    const dueSum = state.customers.reduce((sum, c) => sum + Math.max(0, c.totalDue), 0);
+    for (let i = 0; i < state.sales.length; i++) {
+      const s = state.sales[i];
+      if (s.saleDate >= todayMs) {
+        tSales += s.grandTotal;
+        tGrossProfit += s.grossProfit;
+      }
+      if (s.saleDate >= weekStartMs && s.saleDate < tomorrowMs) {
+        const idx = Math.floor((s.saleDate - weekStartMs) / 86400_000);
+        if (idx >= 0 && idx < 7) daySalesBucket[idx] += s.grandTotal;
+      }
+    }
+
+    for (let i = 0; i < state.expenses.length; i++) {
+      const e = state.expenses[i];
+      if (e.expenseDate >= todayMs) {
+        tExpenses += e.amount;
+      }
+      if (e.expenseDate >= weekStartMs && e.expenseDate < tomorrowMs) {
+        const idx = Math.floor((e.expenseDate - weekStartMs) / 86400_000);
+        if (idx >= 0 && idx < 7) dayExpenseBucket[idx] += e.amount;
+      }
+    }
+
+    let dueSum = 0;
+    for (let i = 0; i < state.customers.length; i++) {
+      const d = state.customers[i].totalDue;
+      if (d > 0) dueSum += d;
+    }
     const cashBal = state.cashBook.length > 0 ? state.cashBook[0].balanceAfter : 0;
 
+    let maxVal = 1;
     const chartDays = Array.from({ length: 7 }, (_, idx) => {
-      const d = new Date(todayMs - (6 - idx) * 86400_000);
-      const start = d.getTime();
-      const end = start + 86400_000;
-      const salesTotal = state.sales
-        .filter((s) => s.saleDate >= start && s.saleDate < end)
-        .reduce((acc, s) => acc + s.grandTotal, 0);
-      const expenseTotal = state.expenses
-        .filter((e) => e.expenseDate >= start && e.expenseDate < end)
-        .reduce((acc, e) => acc + e.amount, 0);
+      const start = weekStartMs + idx * 86400_000;
+      const d = new Date(start);
+      const salesTotal = daySalesBucket[idx];
+      const expenseTotal = dayExpenseBucket[idx];
+      if (salesTotal > maxVal) maxVal = salesTotal;
+      if (expenseTotal > maxVal) maxVal = expenseTotal;
       return {
         dayMs: start,
         label: d.toLocaleDateString(state.settings.language === 'bn' ? 'bn-BD' : 'en-US', {
@@ -113,7 +136,6 @@ export function DashboardPage({
         expenseTotal,
       };
     });
-    const maxVal = Math.max(1, ...chartDays.flatMap((d) => [d.salesTotal, d.expenseTotal]));
 
     return {
       todaySales: tSales,
@@ -491,8 +513,12 @@ export function DashboardPage({
                         {formatDateTime(s.saleDate, state.settings.language)}
                       </p>
                     </td>
-                    <td className="py-2.5 pr-3 font-medium text-gray-800">{s.customerName}</td>
-                    <td className="py-2.5 pr-3 text-gray-600">{s.customPaymentMethod || s.paymentMethod}</td>
+                    <td className="py-2.5 pr-3 font-medium text-gray-800">
+                      {localizeInvoiceCustomerName(s.customerName, state.settings.language)}
+                    </td>
+                    <td className="py-2.5 pr-3 text-gray-600">
+                      {localizePaymentMethod(s.paymentMethod, s.customPaymentMethod, state.settings.language)}
+                    </td>
                     <td className="py-2.5 pr-3 text-right font-mono-num font-bold text-gray-900">
                       {formatBdt(s.grandTotal)}
                     </td>

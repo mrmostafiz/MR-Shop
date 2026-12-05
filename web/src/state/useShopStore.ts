@@ -167,7 +167,7 @@ export function useShopStore() {
     if (!loaded) return;
     const timer = window.setTimeout(() => {
       void saveShopState(state);
-    }, 250);
+    }, 400);
     return () => window.clearTimeout(timer);
   }, [state, loaded]);
 
@@ -317,6 +317,7 @@ export function useShopStore() {
     (params: {
       cart: Array<{ product: Product; quantity: number; unitPrice: number }>;
       customerUuid: string;
+      walkInCustomerName?: string;
       discountAmount: number;
       paidAmount: number;
       paymentMethod: string;
@@ -330,10 +331,16 @@ export function useShopStore() {
         const now = Date.now();
         const saleUuid = uid();
         const invoiceNumber = `INV-${new Date(now).toISOString().slice(2, 10).replace(/-/g, '')}-${String(prev.sales.length + 1).padStart(4, '0')}`;
-        const customer =
-          prev.customers.find((c) => c.uuid === params.customerUuid) ??
-          prev.customers.find((c) => c.isDefault) ??
-          prev.customers[0];
+        const savedCustomer = params.customerUuid
+          ? prev.customers.find((c) => c.uuid === params.customerUuid && !c.isDefault)
+          : undefined;
+        const defaultWalkInCustomer = prev.customers.find((c) => c.isDefault);
+        const invoiceLang = prev.settings.invoiceLanguage ?? prev.settings.language ?? 'bn';
+        const fallbackWalkInName = invoiceLang === 'bn' ? 'সাধারণ ক্রেতা' : 'Walk-in Customer';
+        const resolvedCustomerName = savedCustomer
+          ? savedCustomer.name
+          : params.walkInCustomerName?.trim() || fallbackWalkInName;
+        const resolvedCustomerPhone = savedCustomer?.phone ?? '';
 
         const items: SaleItem[] = params.cart.map((line) => {
           const lineTotal = line.unitPrice * line.quantity;
@@ -363,12 +370,14 @@ export function useShopStore() {
         const totalPurchaseCost = items.reduce((sum, i) => sum + i.purchasePrice * i.quantity, 0);
         const grossProfit = grandTotal - totalPurchaseCost;
 
+        const customerToLink = savedCustomer ?? (due > 0 ? defaultWalkInCustomer : undefined);
+
         const sale: Sale = {
           uuid: saleUuid,
           invoiceNumber,
-          customerUuid: customer?.uuid ?? '',
-          customerName: customer?.name ?? 'Walk-in',
-          customerPhone: customer?.phone ?? '',
+          customerUuid: customerToLink?.uuid ?? '',
+          customerName: resolvedCustomerName,
+          customerPhone: resolvedCustomerPhone,
           subtotal,
           discountAmount: discount,
           grandTotal,
@@ -391,8 +400,9 @@ export function useShopStore() {
 
         let queue = prev.syncQueue;
         const newMovements: StockMovement[] = [];
+        const cartByProductUuid = new Map(params.cart.map((l) => [l.product.uuid, l]));
         const updatedProducts = prev.products.map((prod) => {
-          const cartLine = params.cart.find((l) => l.product.uuid === prod.uuid);
+          const cartLine = cartByProductUuid.get(prod.uuid);
           if (!cartLine) return prod;
           const stockAfter = Math.max(0, prod.currentStock - cartLine.quantity);
           const updated: Product = {
@@ -423,16 +433,16 @@ export function useShopStore() {
         });
 
         let updatedCustomers = prev.customers;
-        if (customer) {
+        if (customerToLink) {
           const updatedCustomer: Customer = {
-            ...customer,
-            totalPurchase: customer.totalPurchase + grandTotal,
-            totalPaid: customer.totalPaid + paid,
-            totalDue: customer.totalDue + due,
+            ...customerToLink,
+            totalPurchase: customerToLink.totalPurchase + grandTotal,
+            totalPaid: customerToLink.totalPaid + paid,
+            totalDue: customerToLink.totalDue + due,
             updatedAt: now,
             syncStatus: 'PENDING',
           };
-          updatedCustomers = prev.customers.map((c) => (c.uuid === customer.uuid ? updatedCustomer : c));
+          updatedCustomers = prev.customers.map((c) => (c.uuid === customerToLink.uuid ? updatedCustomer : c));
           queue = enqueueEvent(queue, 'CUSTOMERS', updatedCustomer.uuid, 'UPSERT', updatedCustomer, prev.settings.operatorName);
         }
 
@@ -444,8 +454,8 @@ export function useShopStore() {
             referenceType: 'SALE',
             referenceUuid: saleUuid,
             partyType: 'CUSTOMER',
-            partyUuid: customer?.uuid ?? '',
-            partyName: customer?.name ?? 'Walk-in',
+            partyUuid: customerToLink?.uuid ?? '',
+            partyName: resolvedCustomerName,
             amount: paid,
             paymentMethod: params.paymentMethod,
             customPaymentMethod: params.customPaymentMethod,
@@ -465,7 +475,7 @@ export function useShopStore() {
             entryType: 'CASH_IN',
             sourceType: 'SALE',
             referenceUuid: saleUuid,
-            description: `${invoiceNumber} (${customer?.name ?? 'Walk-in'})`,
+            description: `${invoiceNumber} (${resolvedCustomerName})`,
             amount: paid,
             balanceAfter: prevBal + paid,
             entryDate: now,

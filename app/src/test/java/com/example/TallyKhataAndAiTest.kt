@@ -17,6 +17,8 @@ import com.example.data.entities.TallyEntryEntity
 import com.example.data.entities.TallyPersonEntity
 import com.example.data.repository.AuthResult
 import com.example.data.repository.ShopRepository
+import com.example.domain.models.PaymentMethodType
+import com.example.domain.models.PosCartItem
 import com.example.sync.SyncManager
 import com.example.sync.api.AppsScriptApi
 import com.example.sync.firebase.FirebaseSyncRepository
@@ -603,5 +605,99 @@ class TallyKhataAndAiTest {
             )
         )
         assertEquals(1, qDao.countUnsyncedTotal())
+    }
+
+    @Test
+    fun `v1_9_0 payment method labels and walk-in manual vs empty default customer resolution work properly`() = runTest {
+        repo.ensureSeeded()
+        val admin = (repo.login("admin", "ChangeMe123!") as AuthResult.Success).user
+
+        assertEquals("ক্যাশ", PaymentMethodType.CASH.label(AppLanguage.BANGLA))
+        assertEquals("Cash", PaymentMethodType.CASH.label(AppLanguage.ENGLISH))
+        assertEquals("নগদ", PaymentMethodType.NAGAD.label(AppLanguage.BANGLA))
+        assertEquals("Nagad", PaymentMethodType.NAGAD.label(AppLanguage.ENGLISH))
+
+        val prod = repo.saveProduct(
+            admin,
+            ProductEntity(
+                uuid = "prod-walkin-1",
+                name = "USB Cable",
+                sku = "USB-1",
+                purchasePrice = 100.0,
+                sellingPrice = 200.0,
+                currentStock = 20,
+                status = "ACTIVE"
+            )
+        ).getOrThrow()
+
+        val initialCustomerCount = db.customerDao().getAll().size
+
+        // 1. Blank walk-in in Bangla defaults to সাধারণ ক্রেতা without adding new CustomerEntity
+        val saleBn = repo.createSaleAtomic(
+            actor = admin,
+            cartItems = listOf(PosCartItem(prod, quantity = 1, unitPrice = 200.0)),
+            invoiceDiscount = 0.0,
+            paidAmount = 200.0,
+            paymentMethod = PaymentMethodType.CASH,
+            customPaymentMethod = "",
+            selectedCustomer = null,
+            manualCustomerName = "",
+            manualCustomerPhone = "",
+            notes = "",
+            defaultWalkInName = "সাধারণ ক্রেতা"
+        ).getOrThrow()
+        assertEquals("সাধারণ ক্রেতা", saleBn.customerName)
+        assertEquals(initialCustomerCount, db.customerDao().getAll().size)
+
+        // 2. Blank walk-in in English defaults to Walk-in Customer
+        val saleEn = repo.createSaleAtomic(
+            actor = admin,
+            cartItems = listOf(PosCartItem(prod, quantity = 1, unitPrice = 200.0)),
+            invoiceDiscount = 0.0,
+            paidAmount = 200.0,
+            paymentMethod = PaymentMethodType.NAGAD,
+            customPaymentMethod = "",
+            selectedCustomer = null,
+            manualCustomerPhone = "",
+            manualCustomerName = "   ",
+            notes = "",
+            defaultWalkInName = "Walk-in Customer"
+        ).getOrThrow()
+        assertEquals("Walk-in Customer", saleEn.customerName)
+
+        // 3. Manual typed walk-in name on full-paid sale records name on invoice without polluting Saved Customers list
+        val saleManualPaid = repo.createSaleAtomic(
+            actor = admin,
+            cartItems = listOf(PosCartItem(prod, quantity = 1, unitPrice = 200.0)),
+            invoiceDiscount = 0.0,
+            paidAmount = 200.0,
+            paymentMethod = PaymentMethodType.CASH,
+            customPaymentMethod = "",
+            selectedCustomer = null,
+            manualCustomerName = "রহিম উদ্দিন",
+            manualCustomerPhone = "",
+            notes = "",
+            defaultWalkInName = "সাধারণ ক্রেতা"
+        ).getOrThrow()
+        assertEquals("রহিম উদ্দিন", saleManualPaid.customerName)
+        assertEquals(initialCustomerCount, db.customerDao().getAll().size)
+
+        // 4. Manual typed name WITH credit due creates tracked CustomerEntity for due collection
+        val saleManualDue = repo.createSaleAtomic(
+            actor = admin,
+            cartItems = listOf(PosCartItem(prod, quantity = 1, unitPrice = 200.0)),
+            invoiceDiscount = 0.0,
+            paidAmount = 50.0,
+            paymentMethod = PaymentMethodType.CASH,
+            customPaymentMethod = "",
+            selectedCustomer = null,
+            manualCustomerName = "জসিম উদ্দিন",
+            manualCustomerPhone = "01711223344",
+            notes = "",
+            defaultWalkInName = "সাধারণ ক্রেতা"
+        ).getOrThrow()
+        assertEquals("জসিম উদ্দিন", saleManualDue.customerName)
+        assertEquals(150.0, saleManualDue.dueAmount, 0.01)
+        assertTrue(db.customerDao().getAll().any { it.name == "জসিম উদ্দিন" && it.totalDue == 150.0 })
     }
 }

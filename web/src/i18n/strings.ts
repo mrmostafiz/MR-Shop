@@ -219,6 +219,8 @@ export interface WebStrings {
   invoicePriceHeader: string;
   invoiceTotalHeader: string;
   walkInCustomerLabel: string;
+  walkInDropdownOption: string;
+  walkInNamePlaceholder: string;
   thankYouInvoiceMsg: string;
   returnedLabel: string;
   loginTitle: string;
@@ -485,6 +487,8 @@ export const bnStrings: WebStrings = {
   invoicePriceHeader: 'দর',
   invoiceTotalHeader: 'মোট',
   walkInCustomerLabel: 'সাধারণ ক্রেতা',
+  walkInDropdownOption: 'সাধারণ ক্রেতা (ম্যানুয়াল নাম)',
+  walkInNamePlaceholder: 'ক্রেতার নাম লিখুন (ফাঁকা = সাধারণ ক্রেতা)',
   thankYouInvoiceMsg: 'কেনাকাটার জন্য ধন্যবাদ!',
   returnedLabel: 'ফেরত',
   loginTitle: 'MR Shop লগইন',
@@ -751,6 +755,8 @@ export const enStrings: WebStrings = {
   invoicePriceHeader: 'Price',
   invoiceTotalHeader: 'Total',
   walkInCustomerLabel: 'Walk-in Customer',
+  walkInDropdownOption: 'Walk-in Customer (Manual)',
+  walkInNamePlaceholder: 'Customer name (blank = Walk-in Customer)',
   thankYouInvoiceMsg: 'Thank you for shopping with us!',
   returnedLabel: 'Returned',
   loginTitle: 'MR Shop Sign In',
@@ -844,6 +850,9 @@ export function localizeInvoiceCustomerName(rawName: string, lang: LanguageCode)
     lower === 'walk-in customer' ||
     lower === 'general customer' ||
     lower.includes('সাধারণ ক্রেতা') ||
+    lower.includes('সাধারন ক্রেতা') ||
+    lower.includes('সাধারণ কাষ্টমার') ||
+    lower.includes('সাধারন কাষ্টমার') ||
     lower.includes('general customer (');
   if (isWalkIn) {
     return lang === 'bn' ? 'সাধারণ ক্রেতা' : 'Walk-in Customer';
@@ -863,11 +872,11 @@ export function localizePaymentMethod(
   if (lang === 'bn') {
     switch (upper) {
       case 'CASH':
-        return 'নগদ';
+        return 'ক্যাশ';
       case 'BKASH':
         return 'বিকাশ';
       case 'NAGAD':
-        return 'নগদ মোবাইল';
+        return 'নগদ';
       case 'ROCKET':
         return 'রকেট';
       case 'BANK':
@@ -879,7 +888,7 @@ export function localizePaymentMethod(
       case 'OTHER':
         return customMethod.trim() || 'অন্যান্য';
       default:
-        return customMethod.trim() || method || 'নগদ';
+        return customMethod.trim() || method || 'ক্যাশ';
     }
   }
   switch (upper) {

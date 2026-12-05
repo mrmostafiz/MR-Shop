@@ -37,8 +37,10 @@ import com.example.utils.PasswordHasher
 import com.example.utils.SecurePreferences
 import com.example.utils.ShopNotificationHelper
 import android.util.Base64
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
@@ -67,7 +69,7 @@ class ShopRepository(
         prefs.settingsFlow
     ) { products, settings ->
         InventoryAlertHelper.evaluate(products, settings).items.map { it.product }
-    }
+    }.flowOn(Dispatchers.Default)
     val customersFlow: Flow<List<CustomerEntity>> = db.customerDao().observeAll()
     val suppliersFlow: Flow<List<SupplierEntity>> = db.supplierDao().observeAll()
     val salesFlow: Flow<List<SaleEntity>> = db.saleDao().observeAllSales()
@@ -638,7 +640,8 @@ class ShopRepository(
         selectedCustomer: CustomerEntity?,
         manualCustomerName: String,
         manualCustomerPhone: String,
-        notes: String
+        notes: String,
+        defaultWalkInName: String = "সাধারণ ক্রেতা"
     ): Result<SaleEntity> {
         if (!hasPermission(actor, AppPermission.CREATE_SALES)) {
             return Result.failure(SecurityException("Permission denied"))
@@ -662,12 +665,14 @@ class ShopRepository(
             val updatedProducts = mutableListOf<ProductEntity>()
 
             db.withTransaction {
-                // Resolve or create customer
+                // Resolve customer: saved dropdown selection OR manual/default walk-in (only save new customer if credit due > 0)
                 var customerEntity: CustomerEntity? = selectedCustomer
-                if (customerEntity == null && manualCustomerName.isNotBlank()) {
+                val cleanManualName = manualCustomerName.trim()
+                val cleanManualPhone = manualCustomerPhone.trim()
+                if (customerEntity == null && cleanManualName.isNotBlank() && dueAmount > 0.0) {
                     val createdCustomer = CustomerEntity(
-                        name = manualCustomerName.trim(),
-                        phone = manualCustomerPhone.trim(),
+                        name = cleanManualName,
+                        phone = cleanManualPhone,
                         createdAt = now,
                         updatedAt = now
                     )
@@ -675,8 +680,9 @@ class ShopRepository(
                     customerEntity = createdCustomer.copy(id = cid)
                     enqueueSync("CUSTOMERS", customerEntity.uuid, "UPSERT", SyncPayloadMapper.customerToJson(customerEntity), actor.uuid)
                 }
-                val finalCustomerName = customerEntity?.name ?: "General Customer (সাধারণ ক্রেতা)"
-                val finalCustomerPhone = customerEntity?.phone ?: manualCustomerPhone.trim()
+                val finalCustomerName = customerEntity?.name
+                    ?: cleanManualName.ifEmpty { defaultWalkInName }
+                val finalCustomerPhone = customerEntity?.phone ?: cleanManualPhone
 
                 val saleUuid = UUID.randomUUID().toString()
                 val invoiceNumber = DateTimeUtils.generateInvoiceNumber()

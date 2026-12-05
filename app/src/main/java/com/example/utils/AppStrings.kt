@@ -133,6 +133,8 @@ interface AppStrings {
     val grossProfit: String
     val selectCustomer: String
     val generalCustomer: String
+    val walkInManualOption: String
+    val walkInNamePlaceholder: String
     val manualCustomerEntry: String
     val customerName: String
     val phoneNumber: String
@@ -538,6 +540,8 @@ object BanglaStrings : AppStrings {
     override val grossProfit = "মোট লাভ"
     override val selectCustomer = "ক্রেতা নির্বাচন"
     override val generalCustomer = "সাধারণ ক্রেতা"
+    override val walkInManualOption = "সাধারণ ক্রেতা (ম্যানুয়াল নাম)"
+    override val walkInNamePlaceholder = "ক্রেতার নাম লিখুন (ফাঁকা = সাধারণ ক্রেতা)"
     override val manualCustomerEntry = "নতুন / ম্যানুয়াল ক্রেতা"
     override val customerName = "ক্রেতার নাম"
     override val phoneNumber = "মোবাইল নম্বর"
@@ -931,6 +935,8 @@ object EnglishStrings : AppStrings {
     override val grossProfit = "Gross Profit"
     override val selectCustomer = "Select Customer"
     override val generalCustomer = "General Customer"
+    override val walkInManualOption = "Walk-in Customer (Manual)"
+    override val walkInNamePlaceholder = "Customer name (blank = Walk-in Customer)"
     override val manualCustomerEntry = "Manual Customer Entry"
     override val customerName = "Customer Name"
     override val phoneNumber = "Phone Number"

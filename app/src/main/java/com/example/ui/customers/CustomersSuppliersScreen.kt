@@ -58,6 +58,7 @@ import com.example.data.entities.SupplierEntity
 import com.example.data.entities.UserEntity
 import com.example.data.repository.ShopRepository
 import com.example.domain.models.SyncSummary
+import com.example.utils.PdfAndExportHelper
 import com.example.ui.components.MrShopYellowHeader
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.DueAmber
@@ -169,7 +170,11 @@ fun CustomersSuppliersScreen(
                                 modifier = Modifier.padding(14.dp)
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(cust.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        PdfAndExportHelper.localizeInvoiceCustomerName(cust.name, language),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
                                     if (cust.phone.isNotBlank()) Text(cust.phone, style = MaterialTheme.typography.bodySmall)
                                     if (cust.address.isNotBlank()) Text(cust.address, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     Spacer(modifier = Modifier.height(4.dp))

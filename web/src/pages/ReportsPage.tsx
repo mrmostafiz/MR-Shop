@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Download, Printer } from 'lucide-react';
 import { downloadCsv } from '../db/storage';
-import { formatBdt, type WebStrings } from '../i18n/strings';
+import { formatBdt, localizePaymentMethod, type WebStrings } from '../i18n/strings';
 import type { ShopState } from '../types';
 
 interface Props {
@@ -27,8 +27,14 @@ export function ReportsPage({ state, t }: Props) {
     return 0;
   }, [range]);
 
-  const sales = state.sales.filter((s) => s.saleDate >= cutoff);
-  const expenses = state.expenses.filter((e) => e.expenseDate >= cutoff);
+  const sales = useMemo(
+    () => state.sales.filter((s) => s.saleDate >= cutoff),
+    [state.sales, cutoff]
+  );
+  const expenses = useMemo(
+    () => state.expenses.filter((e) => e.expenseDate >= cutoff),
+    [state.expenses, cutoff]
+  );
 
   const totalSales = sales.reduce((acc, s) => acc + s.grandTotal, 0);
   const totalCogs = sales.reduce((acc, s) => acc + s.totalPurchaseCost, 0);
@@ -41,11 +47,15 @@ export function ReportsPage({ state, t }: Props) {
   const byMethod = useMemo(() => {
     const map = new Map<string, number>();
     sales.forEach((s) => {
-      const m = s.customPaymentMethod || s.paymentMethod || 'CASH';
-      map.set(m, (map.get(m) ?? 0) + s.paidAmount);
+      const label = localizePaymentMethod(
+        s.paymentMethod || 'CASH',
+        s.customPaymentMethod,
+        state.settings.language
+      );
+      map.set(label, (map.get(label) ?? 0) + s.paidAmount);
     });
     return Array.from(map.entries());
-  }, [sales]);
+  }, [sales, state.settings.language]);
 
   function handleExportSalesCsv() {
     downloadCsv(

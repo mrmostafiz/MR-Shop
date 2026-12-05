@@ -10,11 +10,13 @@ import com.example.domain.models.DashboardMetrics
 import com.example.domain.models.DashboardPeriod
 import com.example.domain.models.InventoryAlertHelper
 import com.example.utils.DateTimeUtils
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import java.util.Calendar
 
@@ -95,7 +97,9 @@ class DashboardViewModel(repository: ShopRepository) : ViewModel() {
             lowStockProducts = lowStock,
             inventoryAlertSummary = alertSummary
         )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), DashboardMetrics())
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), DashboardMetrics())
 
     fun selectPeriod(period: DashboardPeriod) {
         _filter.value = _filter.value.copy(period = period)
@@ -126,35 +130,54 @@ class DashboardViewModel(repository: ShopRepository) : ViewModel() {
         sales: List<com.example.data.entities.SaleEntity>,
         expenses: List<com.example.data.entities.ExpenseEntity>
     ): List<ChartPoint> {
-        val cal = Calendar.getInstance()
-        cal.timeInMillis = startMs
-        cal.set(Calendar.HOUR_OF_DAY, 0)
-        cal.set(Calendar.MINUTE, 0)
-        cal.set(Calendar.SECOND, 0)
-        cal.set(Calendar.MILLISECOND, 0)
-
-        val points = mutableListOf<ChartPoint>()
-        var safety = 0
-        while (cal.timeInMillis <= endMs && safety < 31) {
-            val dayStart = cal.timeInMillis
-            val dayEnd = dayStart + 24 * 60 * 60 * 1000L - 1
-            val daySales = sales.filter { it.saleDate in dayStart..dayEnd }
-            val dayExpenses = expenses.filter { it.expenseDate in dayStart..dayEnd }
-            val s = daySales.sumOf { it.grandTotal }
-            val e = dayExpenses.sumOf { it.amount }
-            val gp = daySales.sumOf { it.grossProfit }
-            points.add(
-                ChartPoint(
-                    label = DateTimeUtils.formatShortDate(dayStart),
-                    sales = s,
-                    expenses = e,
-                    profit = gp - e
-                )
-            )
-            cal.add(Calendar.DAY_OF_YEAR, 1)
-            safety++
+        val dayMillis = 24 * 60 * 60 * 1000L
+        val cal = Calendar.getInstance().apply {
+            timeInMillis = startMs
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
         }
-        return points
+
+        val dayStarts = LongArray(31)
+        var dayCount = 0
+        while (cal.timeInMillis <= endMs && dayCount < 31) {
+            dayStarts[dayCount++] = cal.timeInMillis
+            cal.add(Calendar.DAY_OF_YEAR, 1)
+        }
+        if (dayCount == 0) return emptyList()
+
+        val rangeStart = dayStarts[0]
+        val salesBuckets = DoubleArray(dayCount)
+        val gpBuckets = DoubleArray(dayCount)
+        val expBuckets = DoubleArray(dayCount)
+
+        for (s in sales) {
+            var idx = ((s.saleDate - rangeStart) / dayMillis).toInt()
+            if (idx in 0 until dayCount) {
+                while (idx + 1 < dayCount && s.saleDate >= dayStarts[idx + 1]) idx++
+                while (idx > 0 && s.saleDate < dayStarts[idx]) idx--
+                salesBuckets[idx] += s.grandTotal
+                gpBuckets[idx] += s.grossProfit
+            }
+        }
+        for (e in expenses) {
+            var idx = ((e.expenseDate - rangeStart) / dayMillis).toInt()
+            if (idx in 0 until dayCount) {
+                while (idx + 1 < dayCount && e.expenseDate >= dayStarts[idx + 1]) idx++
+                while (idx > 0 && e.expenseDate < dayStarts[idx]) idx--
+                expBuckets[idx] += e.amount
+            }
+        }
+
+        return List(dayCount) { i ->
+            ChartPoint(
+                label = DateTimeUtils.formatShortDate(dayStarts[i]),
+                sales = salesBuckets[i],
+                expenses = expBuckets[i],
+                profit = gpBuckets[i] - expBuckets[i]
+            )
+        }
     }
 
     class Factory(private val repository: ShopRepository) : ViewModelProvider.Factory {

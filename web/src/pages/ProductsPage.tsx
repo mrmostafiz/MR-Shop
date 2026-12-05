@@ -1,6 +1,5 @@
-import { useMemo, useState } from 'react';
+import { Suspense, lazy, useDeferredValue, useMemo, useState } from 'react';
 import { Camera, Download, Edit3, Plus, Search, Trash2, X } from 'lucide-react';
-import { BarcodeScannerModal } from '../components/BarcodeScannerModal';
 import { downloadCsv } from '../db/storage';
 import { formatBdt, type WebStrings } from '../i18n/strings';
 import type { Product, ShopState } from '../types';
@@ -37,8 +36,14 @@ const emptyForm = {
   serialOrImei: '',
 };
 
+const LazyBarcodeScannerModal = lazy(() =>
+  import('../components/BarcodeScannerModal').then((m) => ({ default: m.BarcodeScannerModal }))
+);
+
 export function ProductsPage({ state, t, onSaveProduct, onDeleteProduct }: Props) {
   const [search, setSearch] = useState('');
+  const deferredSearch = useDeferredValue(search);
+  const [visibleLimit, setVisibleLimit] = useState(60);
   const [categoryFilter, setCategoryFilter] = useState('ALL');
   const [modalOpen, setModalOpen] = useState(false);
   const [form, setForm] = useState(emptyForm);
@@ -53,7 +58,7 @@ export function ProductsPage({ state, t, onSaveProduct, onDeleteProduct }: Props
   }, [state.products]);
 
   const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = deferredSearch.trim().toLowerCase();
     return state.products.filter((p) => {
       if (categoryFilter !== 'ALL' && p.category !== categoryFilter) return false;
       if (!q) return true;
@@ -65,7 +70,9 @@ export function ProductsPage({ state, t, onSaveProduct, onDeleteProduct }: Props
         p.brand.toLowerCase().includes(q)
       );
     });
-  }, [state.products, search, categoryFilter]);
+  }, [state.products, deferredSearch, categoryFilter]);
+
+  const visibleProducts = useMemo(() => filtered.slice(0, visibleLimit), [filtered, visibleLimit]);
 
   function openNew(prefillBarcode = '') {
     setForm({
@@ -169,7 +176,10 @@ export function ProductsPage({ state, t, onSaveProduct, onDeleteProduct }: Props
             <input
               type="text"
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setVisibleLimit(60);
+              }}
               placeholder={t.searchProductsOrBarcode}
               className="w-full rounded-xl border border-gray-200 bg-gray-50 py-2 pl-9 pr-3 text-sm focus:border-[#1565C0] focus:bg-white focus:outline-none"
             />
@@ -228,7 +238,7 @@ export function ProductsPage({ state, t, onSaveProduct, onDeleteProduct }: Props
             </tr>
           </thead>
           <tbody>
-            {filtered.map((p) => (
+            {visibleProducts.map((p) => (
               <tr key={p.uuid} className="border-b border-gray-100 hover:bg-gray-50/70">
                 <td className="px-4 py-3">
                   <p className="font-bold text-[#0D2B5C]">{p.name}</p>
@@ -287,6 +297,15 @@ export function ProductsPage({ state, t, onSaveProduct, onDeleteProduct }: Props
           </tbody>
         </table>
       </div>
+      {filtered.length > visibleProducts.length && (
+        <button
+          type="button"
+          onClick={() => setVisibleLimit((v) => v + 60)}
+          className="w-full rounded-xl border border-gray-200 bg-white py-2 text-xs font-bold text-[#1565C0] hover:bg-gray-50"
+        >
+          +{Math.min(60, filtered.length - visibleProducts.length)} ({filtered.length - visibleProducts.length} more)
+        </button>
+      )}
 
       {modalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
@@ -452,14 +471,16 @@ export function ProductsPage({ state, t, onSaveProduct, onDeleteProduct }: Props
       )}
 
       {scannerMode && (
-        <BarcodeScannerModal
-          title={t.cameraScan}
-          t={t}
-          continuousDefault={false}
-          onDetected={(code) => handleBarcodeCandidatesScanned([code])}
-          onCandidatesDetected={(codes) => handleBarcodeCandidatesScanned(codes)}
-          onClose={() => setScannerMode(null)}
-        />
+        <Suspense fallback={null}>
+          <LazyBarcodeScannerModal
+            title={t.cameraScan}
+            t={t}
+            continuousDefault={false}
+            onDetected={(code) => handleBarcodeCandidatesScanned([code])}
+            onCandidatesDetected={(codes) => handleBarcodeCandidatesScanned(codes)}
+            onClose={() => setScannerMode(null)}
+          />
+        </Suspense>
       )}
     </div>
   );

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { BookOpen, Plus, Truck, Users } from 'lucide-react';
-import { formatBdt, formatDateTime, type WebStrings } from '../i18n/strings';
+import { formatBdt, formatDateTime, localizeInvoiceCustomerName, type WebStrings } from '../i18n/strings';
 import type { ShopState } from '../types';
 
 interface Props {
@@ -143,7 +143,7 @@ export function AccountsPage({
               >
                 {state.customers.map((c) => (
                   <option key={c.uuid} value={c.uuid}>
-                    {c.name} (Due: {formatBdt(c.totalDue)})
+                    {localizeInvoiceCustomerName(c.name, state.settings.language)} (Due: {formatBdt(c.totalDue)})
                   </option>
                 ))}
               </select>
@@ -172,7 +172,9 @@ export function AccountsPage({
                 className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-gray-100 bg-gray-50/70 px-4 py-3 text-xs"
               >
                 <div>
-                  <p className="font-bold text-[#0D2B5C]">{c.name}</p>
+                  <p className="font-bold text-[#0D2B5C]">
+                    {localizeInvoiceCustomerName(c.name, state.settings.language)}
+                  </p>
                   <p className="text-[11px] text-gray-500">
                     {[c.phone, c.address].filter(Boolean).join(' • ') || 'Walk-in / Default'}
                   </p>

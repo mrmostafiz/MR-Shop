@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Receipt, Trash2 } from 'lucide-react';
-import { formatBdt, formatDateTime, type WebStrings } from '../i18n/strings';
+import { formatBdt, formatDateTime, localizePaymentMethod, type WebStrings } from '../i18n/strings';
 import type { ShopState } from '../types';
 
 interface Props {
@@ -24,8 +24,16 @@ export function ExpensesPage({ state, t, onAddExpense, onDeleteExpense }: Props)
   const [amount, setAmount] = useState('');
   const [method, setMethod] = useState('CASH');
   const [description, setDescription] = useState('');
+  const [visibleLimit, setVisibleLimit] = useState(60);
 
-  const totalExpenses = state.expenses.reduce((sum, e) => sum + e.amount, 0);
+  const totalExpenses = useMemo(
+    () => state.expenses.reduce((sum, e) => sum + e.amount, 0),
+    [state.expenses]
+  );
+  const visibleExpenses = useMemo(
+    () => state.expenses.slice(0, visibleLimit),
+    [state.expenses, visibleLimit]
+  );
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -102,10 +110,11 @@ export function ExpensesPage({ state, t, onAddExpense, onDeleteExpense }: Props)
               onChange={(e) => setMethod(e.target.value)}
               className="w-full rounded-xl border border-gray-300 px-3 py-2"
             >
-              <option value="CASH">Cash</option>
-              <option value="BKASH">bKash</option>
-              <option value="NAGAD">Nagad</option>
-              <option value="BANK">Bank</option>
+              <option value="CASH">{localizePaymentMethod('CASH', '', state.settings.language)}</option>
+              <option value="BKASH">{localizePaymentMethod('BKASH', '', state.settings.language)}</option>
+              <option value="NAGAD">{localizePaymentMethod('NAGAD', '', state.settings.language)}</option>
+              <option value="ROCKET">{localizePaymentMethod('ROCKET', '', state.settings.language)}</option>
+              <option value="BANK">{localizePaymentMethod('BANK', '', state.settings.language)}</option>
             </select>
           </div>
         </div>
@@ -129,7 +138,7 @@ export function ExpensesPage({ state, t, onAddExpense, onDeleteExpense }: Props)
 
       <div className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm lg:col-span-8 space-y-2.5">
         <h2 className="text-sm font-extrabold text-[#0D2B5C]">{t.navExpenses}</h2>
-        {state.expenses.map((exp) => (
+        {visibleExpenses.map((exp) => (
           <div
             key={exp.uuid}
             className="flex items-center justify-between rounded-xl border border-gray-100 bg-gray-50/70 px-4 py-3 text-xs"
@@ -137,7 +146,7 @@ export function ExpensesPage({ state, t, onAddExpense, onDeleteExpense }: Props)
             <div>
               <p className="font-bold text-gray-900">{exp.title}</p>
               <p className="text-[11px] text-gray-500">
-                {exp.category} • {exp.paymentMethod} •{' '}
+                {exp.category} • {localizePaymentMethod(exp.paymentMethod, '', state.settings.language)} •{' '}
                 {formatDateTime(exp.expenseDate, state.settings.language)}
               </p>
             </div>
@@ -154,6 +163,15 @@ export function ExpensesPage({ state, t, onAddExpense, onDeleteExpense }: Props)
             </div>
           </div>
         ))}
+        {state.expenses.length > visibleExpenses.length && (
+          <button
+            type="button"
+            onClick={() => setVisibleLimit((v) => v + 60)}
+            className="w-full rounded-xl border border-gray-200 bg-white py-2 text-xs font-bold text-[#1565C0] hover:bg-gray-50"
+          >
+            +{Math.min(60, state.expenses.length - visibleExpenses.length)} ({state.expenses.length - visibleExpenses.length} more)
+          </button>
+        )}
         {state.expenses.length === 0 && (
           <p className="py-8 text-center text-xs text-gray-500">No expenses recorded yet.</p>
         )}

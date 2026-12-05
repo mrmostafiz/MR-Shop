@@ -55,7 +55,31 @@ export function SidebarAiAssistant({
   const [aiMode, setAiMode] = useState<'GEMINI_KEY' | 'FIREBASE_AI'>(() => getActiveWebAiMode());
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
 
-  const summary = useMemo(() => buildBusinessContext(state), [state]);
+  const todayKpis = useMemo(() => {
+    const start = new Date();
+    start.setHours(0, 0, 0, 0);
+    const todayMs = start.getTime();
+    let salesTotal = 0;
+    let grossProfit = 0;
+    let expenseTotal = 0;
+    for (let i = 0; i < state.sales.length; i++) {
+      const s = state.sales[i];
+      if (s.saleDate >= todayMs) {
+        salesTotal += s.grandTotal;
+        grossProfit += s.grossProfit;
+      }
+    }
+    for (let i = 0; i < state.expenses.length; i++) {
+      const e = state.expenses[i];
+      if (e.expenseDate >= todayMs) expenseTotal += e.amount;
+    }
+    return { todaySalesTotal: salesTotal, todayNetProfit: grossProfit - expenseTotal };
+  }, [state.sales, state.expenses]);
+
+  const modalSummary = useMemo(
+    () => (modalOpen ? buildBusinessContext(state) : null),
+    [modalOpen, state]
+  );
 
   const latestReply = useMemo(() => {
     if (streamingText) return streamingText;
@@ -122,9 +146,10 @@ export function SidebarAiAssistant({
     setIsGenerating(true);
 
     try {
+      const liveContext = (modalSummary ?? buildBusinessContext(state)).promptContext;
       const reply = await askBusinessAiStreaming({
         question: clean,
-        liveContext: summary.promptContext,
+        liveContext,
         history: historySnapshot,
         language: state.settings.language,
         onPartialText: (acc) => {
@@ -306,13 +331,13 @@ export function SidebarAiAssistant({
             <div className="rounded-xl bg-blue-50/80 px-2 py-1.5">
               <p className="text-[9px] font-semibold text-gray-500">{t.aiTodaySalesShort}</p>
               <p className="font-mono-num truncate font-extrabold text-[#1565C0]">
-                {formatBdt(summary.todaySalesTotal)}
+                {formatBdt(todayKpis.todaySalesTotal)}
               </p>
             </div>
             <div className="rounded-xl bg-emerald-50/80 px-2 py-1.5">
               <p className="text-[9px] font-semibold text-gray-500">{t.aiTodayProfitShort}</p>
               <p className="font-mono-num truncate font-extrabold text-[#059669]">
-                {formatBdt(summary.todayNetProfit)}
+                {formatBdt(todayKpis.todayNetProfit)}
               </p>
             </div>
           </div>
@@ -458,38 +483,40 @@ export function SidebarAiAssistant({
               </div>
 
               {/* 5 Live Metric Pills */}
-              <div className="grid grid-cols-2 gap-2 border-b border-gray-100 bg-gray-50/80 px-4 py-3 text-[11px] sm:grid-cols-5">
-                <div className="rounded-xl bg-white p-2 border border-gray-200/70">
-                  <p className="text-[10px] text-gray-500">{t.aiTodaySalesShort}</p>
-                  <p className="font-mono-num font-extrabold text-[#1565C0]">
-                    {formatBdt(summary.todaySalesTotal)}
-                  </p>
+              {modalSummary && (
+                <div className="grid grid-cols-2 gap-2 border-b border-gray-100 bg-gray-50/80 px-4 py-3 text-[11px] sm:grid-cols-5">
+                  <div className="rounded-xl bg-white p-2 border border-gray-200/70">
+                    <p className="text-[10px] text-gray-500">{t.aiTodaySalesShort}</p>
+                    <p className="font-mono-num font-extrabold text-[#1565C0]">
+                      {formatBdt(modalSummary.todaySalesTotal)}
+                    </p>
+                  </div>
+                  <div className="rounded-xl bg-white p-2 border border-gray-200/70">
+                    <p className="text-[10px] text-gray-500">{t.aiTodayProfitShort}</p>
+                    <p className="font-mono-num font-extrabold text-[#059669]">
+                      {formatBdt(modalSummary.todayNetProfit)}
+                    </p>
+                  </div>
+                  <div className="rounded-xl bg-white p-2 border border-gray-200/70">
+                    <p className="text-[10px] text-gray-500">{t.aiDueShort}</p>
+                    <p className="font-mono-num font-extrabold text-[#DC2626]">
+                      {formatBdt(modalSummary.totalCustomerDue)}
+                    </p>
+                  </div>
+                  <div className="rounded-xl bg-white p-2 border border-gray-200/70">
+                    <p className="text-[10px] text-gray-500">{t.aiTallyShort}</p>
+                    <p className="font-mono-num font-extrabold text-[#0D2B5C]">
+                      {formatBdt(Math.abs(modalSummary.tallyNetReceivable))}
+                    </p>
+                  </div>
+                  <div className="rounded-xl bg-white p-2 border border-gray-200/70">
+                    <p className="text-[10px] text-gray-500">{t.aiLowStockShort}</p>
+                    <p className="font-mono-num font-extrabold text-[#D97706]">
+                      {modalSummary.lowStockCount}
+                    </p>
+                  </div>
                 </div>
-                <div className="rounded-xl bg-white p-2 border border-gray-200/70">
-                  <p className="text-[10px] text-gray-500">{t.aiTodayProfitShort}</p>
-                  <p className="font-mono-num font-extrabold text-[#059669]">
-                    {formatBdt(summary.todayNetProfit)}
-                  </p>
-                </div>
-                <div className="rounded-xl bg-white p-2 border border-gray-200/70">
-                  <p className="text-[10px] text-gray-500">{t.aiDueShort}</p>
-                  <p className="font-mono-num font-extrabold text-[#DC2626]">
-                    {formatBdt(summary.totalCustomerDue)}
-                  </p>
-                </div>
-                <div className="rounded-xl bg-white p-2 border border-gray-200/70">
-                  <p className="text-[10px] text-gray-500">{t.aiTallyShort}</p>
-                  <p className="font-mono-num font-extrabold text-[#0D2B5C]">
-                    {formatBdt(Math.abs(summary.tallyNetReceivable))}
-                  </p>
-                </div>
-                <div className="rounded-xl bg-white p-2 border border-gray-200/70">
-                  <p className="text-[10px] text-gray-500">{t.aiLowStockShort}</p>
-                  <p className="font-mono-num font-extrabold text-[#D97706]">
-                    {summary.lowStockCount}
-                  </p>
-                </div>
-              </div>
+              )}
 
               {/* Conversation History */}
               <div ref={chatScrollRef} className="flex-1 space-y-3 overflow-y-auto p-4 text-xs">

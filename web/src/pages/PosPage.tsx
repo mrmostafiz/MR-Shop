@@ -1,6 +1,5 @@
-import { useMemo, useState } from 'react';
+import { Suspense, lazy, useDeferredValue, useMemo, useState } from 'react';
 import { Languages, Camera, Minus, Plus, Printer, Search, ShoppingCart, Trash2 } from 'lucide-react';
-import { BarcodeScannerModal } from '../components/BarcodeScannerModal';
 import { InvoiceModal } from '../components/InvoiceModal';
 import {
   formatBdt,
@@ -18,6 +17,10 @@ import {
   normalizeBarcodeInput,
 } from '../utils/barcodeMatch';
 
+const LazyBarcodeScannerModal = lazy(() =>
+  import('../components/BarcodeScannerModal').then((m) => ({ default: m.BarcodeScannerModal }))
+);
+
 interface Props {
   state: ShopState;
   t: WebStrings;
@@ -25,6 +28,7 @@ interface Props {
   onCompleteSale: (params: {
     cart: Array<{ product: Product; quantity: number; unitPrice: number }>;
     customerUuid: string;
+    walkInCustomerName?: string;
     discountAmount: number;
     paidAmount: number;
     paymentMethod: string;
@@ -35,10 +39,13 @@ interface Props {
 
 export function PosPage({ state, t, onSetInvoiceLanguage, onCompleteSale }: Props) {
   const [search, setSearch] = useState('');
+  const deferredSearch = useDeferredValue(search);
+  const [visibleLimit, setVisibleLimit] = useState(60);
   const [wholesaleMode, setWholesaleMode] = useState(false);
   const [cart, setCart] = useState<Array<{ product: Product; quantity: number; unitPrice: number }>>([]);
   const [qtyDrafts, setQtyDrafts] = useState<Record<string, string>>({});
-  const [customerUuid, setCustomerUuid] = useState(state.customers[0]?.uuid ?? '');
+  const [customerUuid, setCustomerUuid] = useState('');
+  const [walkInName, setWalkInName] = useState('');
   const [discountInput, setDiscountInput] = useState('0');
   const [paidInput, setPaidInput] = useState('');
   const [paymentMethod, setPaymentMethod] = useState('CASH');
@@ -48,8 +55,13 @@ export function PosPage({ state, t, onSetInvoiceLanguage, onCompleteSale }: Prop
   const [scanFeedback, setScanFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [activeInvoice, setActiveInvoice] = useState<Sale | null>(null);
 
+  const savedCustomers = useMemo(
+    () => state.customers.filter((c) => !c.isDefault),
+    [state.customers]
+  );
+
   const activeProducts = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = deferredSearch.trim().toLowerCase();
     return state.products.filter((p) => {
       if (p.status !== 'ACTIVE') return false;
       if (!q) return true;
@@ -60,14 +72,19 @@ export function PosPage({ state, t, onSetInvoiceLanguage, onCompleteSale }: Prop
         p.brand.toLowerCase().includes(q)
       );
     });
-  }, [state.products, search]);
+  }, [state.products, deferredSearch]);
 
-  const effectiveCustomerUuid = useMemo(() => {
-    if (customerUuid && state.customers.some((c) => c.uuid === customerUuid)) {
+  const visibleProducts = useMemo(
+    () => activeProducts.slice(0, visibleLimit),
+    [activeProducts, visibleLimit]
+  );
+
+  const effectiveSavedCustomerUuid = useMemo(() => {
+    if (customerUuid && savedCustomers.some((c) => c.uuid === customerUuid)) {
       return customerUuid;
     }
-    return state.customers.find((c) => c.isDefault)?.uuid ?? state.customers[0]?.uuid ?? '';
-  }, [customerUuid, state.customers]);
+    return '';
+  }, [customerUuid, savedCustomers]);
 
   const subtotal = cart.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0);
   const discount = Math.max(0, Math.min(subtotal, Number(discountInput) || 0));
@@ -136,7 +153,8 @@ export function PosPage({ state, t, onSetInvoiceLanguage, onCompleteSale }: Prop
     if (cart.length === 0) return;
     const sale = onCompleteSale({
       cart,
-      customerUuid: effectiveCustomerUuid,
+      customerUuid: effectiveSavedCustomerUuid,
+      walkInCustomerName: effectiveSavedCustomerUuid ? undefined : walkInName,
       discountAmount: discount,
       paidAmount,
       paymentMethod,
@@ -146,6 +164,8 @@ export function PosPage({ state, t, onSetInvoiceLanguage, onCompleteSale }: Prop
     if (sale) {
       setCart([]);
       setQtyDrafts({});
+      setCustomerUuid('');
+      setWalkInName('');
       setDiscountInput('0');
       setPaidInput('');
       setNotes('');
@@ -164,7 +184,10 @@ export function PosPage({ state, t, onSetInvoiceLanguage, onCompleteSale }: Prop
               <input
                 type="text"
                 value={search}
-                onChange={(e) => setSearch(e.target.value)}
+                onChange={(e) => {
+                  setSearch(e.target.value);
+                  setVisibleLimit(60);
+                }}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && search.trim()) {
                     const exact = findProductByScan(state.products, search, true);
@@ -204,7 +227,7 @@ export function PosPage({ state, t, onSetInvoiceLanguage, onCompleteSale }: Prop
           </div>
 
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-            {activeProducts.map((p) => {
+            {visibleProducts.map((p) => {
               const displayPrice =
                 wholesaleMode && p.wholesalePrice > 0 ? p.wholesalePrice : p.sellingPrice;
               const outOfStock = p.currentStock <= 0;
@@ -254,6 +277,15 @@ export function PosPage({ state, t, onSetInvoiceLanguage, onCompleteSale }: Prop
               );
             })}
           </div>
+          {activeProducts.length > visibleProducts.length && (
+            <button
+              type="button"
+              onClick={() => setVisibleLimit((v) => v + 60)}
+              className="w-full rounded-xl border border-gray-200 bg-white py-2 text-xs font-bold text-[#1565C0] hover:bg-gray-50"
+            >
+              +{Math.min(60, activeProducts.length - visibleProducts.length)} ({activeProducts.length - visibleProducts.length} more)
+            </button>
+          )}
           {activeProducts.length === 0 && (
             <div className="rounded-2xl border border-dashed border-gray-300 bg-white p-8 text-center text-xs text-gray-500">
               {state.products.length === 0
@@ -386,19 +418,29 @@ export function PosPage({ state, t, onSetInvoiceLanguage, onCompleteSale }: Prop
           )}
 
           <div className="mt-4 space-y-3 border-t border-gray-200 pt-4 text-xs">
-            <div>
-              <label className="mb-1 block font-semibold text-gray-600">{t.customer}</label>
+            <div className="space-y-2">
+              <label className="block font-semibold text-gray-600">{t.customer}</label>
               <select
-                value={effectiveCustomerUuid}
+                value={effectiveSavedCustomerUuid}
                 onChange={(e) => setCustomerUuid(e.target.value)}
                 className="w-full rounded-xl border border-gray-300 px-3 py-2 text-xs focus:border-[#1565C0] focus:outline-none"
               >
-                {state.customers.map((c) => (
+                <option value="">{t.walkInDropdownOption}</option>
+                {savedCustomers.map((c) => (
                   <option key={c.uuid} value={c.uuid}>
                     {c.name} {c.phone ? `(${c.phone})` : ''}
                   </option>
                 ))}
               </select>
+              {!effectiveSavedCustomerUuid && (
+                <input
+                  type="text"
+                  value={walkInName}
+                  onChange={(e) => setWalkInName(e.target.value)}
+                  placeholder={t.walkInNamePlaceholder}
+                  className="w-full rounded-xl border border-gray-300 px-3 py-2 text-xs focus:border-[#1565C0] focus:outline-none"
+                />
+              )}
             </div>
 
             <div className="grid grid-cols-2 gap-3">
@@ -558,20 +600,22 @@ export function PosPage({ state, t, onSetInvoiceLanguage, onCompleteSale }: Prop
       )}
 
       {scannerOpen && (
-        <BarcodeScannerModal
-          title={t.cameraScan}
-          t={t}
-          continuousDefault
-          cartCount={cart.reduce((sum, item) => sum + item.quantity, 0)}
-          cartTotalFormatted={formatBdt(grandTotal)}
-          lastFeedback={scanFeedback}
-          onDetected={(code, keepOpen) => handleBarcodeMatchCandidates([code], keepOpen)}
-          onCandidatesDetected={handleBarcodeMatchCandidates}
-          onClose={() => {
-            setScannerOpen(false);
-            setScanFeedback(null);
-          }}
-        />
+        <Suspense fallback={null}>
+          <LazyBarcodeScannerModal
+            title={t.cameraScan}
+            t={t}
+            continuousDefault
+            cartCount={cart.reduce((sum, item) => sum + item.quantity, 0)}
+            cartTotalFormatted={formatBdt(grandTotal)}
+            lastFeedback={scanFeedback}
+            onDetected={(code, keepOpen) => handleBarcodeMatchCandidates([code], keepOpen)}
+            onCandidatesDetected={handleBarcodeMatchCandidates}
+            onClose={() => {
+              setScannerOpen(false);
+              setScanFeedback(null);
+            }}
+          />
+        </Suspense>
       )}
 
       {activeInvoice && (
