@@ -6,10 +6,12 @@ import {
   Boxes,
   Languages,
   LayoutDashboard,
+  LogOut,
   Package,
   Receipt,
   RefreshCw,
   Settings,
+  ShieldAlert,
   ShoppingCart,
   Sparkles,
   Users,
@@ -18,6 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import { LockOverlay } from './components/LockOverlay';
+import { LoginScreen } from './components/LoginScreen';
 import { SidebarAiAssistant } from './components/SidebarAiAssistant';
 import { evaluateInventoryAlerts } from './utils/inventoryAlerts';
 import { getStrings } from './i18n/strings';
@@ -41,6 +44,7 @@ export function App() {
   const [aiModalOpen, setAiModalOpen] = useState(false);
   const [stockFocusProductUuid, setStockFocusProductUuid] = useState<string | undefined>(undefined);
   const [stockFocusLowOnly, setStockFocusLowOnly] = useState(false);
+  const [pwBannerDismissed, setPwBannerDismissed] = useState(false);
 
   function navigateTo(tab: NavTab, focusProductUuid?: string, showLowStock?: boolean) {
     setStockFocusProductUuid(focusProductUuid);
@@ -72,6 +76,34 @@ export function App() {
     { id: 'reports', label: t.navReports, icon: BarChart3 },
     { id: 'settings', label: t.navSettings, icon: Settings },
   ];
+
+  if (!store.loaded) {
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center bg-[#FFC400] px-4 text-center">
+        <div className="flex h-20 w-20 items-center justify-center rounded-3xl bg-white p-2 shadow-xl">
+          <img src="/icon.svg" alt="MR Shop" className="h-full w-full object-contain" />
+        </div>
+        <h1 className="mt-4 text-2xl font-extrabold text-[#0D2B5C]">{t.appName}</h1>
+        <p className="mt-1 text-xs font-semibold text-[#0D2B5C]/75">{t.tagline}</p>
+      </div>
+    );
+  }
+
+  if (!store.currentAccount) {
+    return (
+      <LoginScreen
+        shopName={store.state.settings.shopName}
+        shopLogoData={store.state.settings.shopLogoData}
+        language={lang}
+        isOnline={store.isOnline}
+        accounts={store.state.accounts ?? []}
+        t={t}
+        onToggleLanguage={() => store.updateSettings({ language: lang === 'bn' ? 'en' : 'bn' })}
+        onLoginPassword={store.loginWithPassword}
+        onLoginPin={store.loginWithPin}
+      />
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[#F6F7FA] pb-20 lg:pb-6">
@@ -139,9 +171,50 @@ export function App() {
                 </span>
               )}
             </button>
+
+            <button
+              type="button"
+              onClick={store.logoutAccount}
+              aria-label={t.logoutAccountLabel}
+              title={`${store.currentAccount.fullName} — ${t.logoutAccountLabel}`}
+              className="inline-flex items-center gap-1 rounded-xl bg-white/90 px-2.5 py-1.5 text-xs font-bold text-[#0D2B5C] hover:bg-red-50 hover:text-[#E02424]"
+            >
+              <span className="hidden md:inline max-w-[100px] truncate">
+                {store.currentAccount.username}
+              </span>
+              <LogOut className="h-3.5 w-3.5" />
+            </button>
           </div>
         </div>
       </header>
+
+      {store.currentAccount.mustChangePassword && !pwBannerDismissed && (
+        <div className="no-print border-b border-amber-200 bg-amber-50 px-4 py-2 text-xs">
+          <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 font-semibold text-amber-900">
+              <ShieldAlert className="h-4 w-4 shrink-0 text-[#D97706]" />
+              <span>{t.defaultPasswordWarningBanner}</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => navigateTo('settings')}
+                className="rounded-lg bg-[#FFC400] px-2.5 py-1 font-extrabold text-[#0D2B5C] hover:bg-[#E5AE00]"
+              >
+                {t.changeNowLabel}
+              </button>
+              <button
+                type="button"
+                onClick={() => setPwBannerDismissed(true)}
+                aria-label={t.dismissWarning}
+                className="rounded-lg p-1 text-amber-800 hover:bg-amber-100"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <div className="mx-auto flex max-w-7xl gap-5 px-4 pt-5">
         {/* Desktop Sidebar */}
@@ -256,6 +329,7 @@ export function App() {
               state={store.state}
               t={t}
               firebaseUser={store.firebaseUser}
+              currentAccount={store.currentAccount}
               pendingCount={store.pendingSyncCount}
               syncing={store.syncing}
               syncNotice={store.syncNotice}
@@ -266,6 +340,10 @@ export function App() {
               onPullCloud={store.pullCloudOnly}
               onRestoreState={store.restoreState}
               onLockNow={() => setLocked(true)}
+              onLogoutAccount={store.logoutAccount}
+              onChangeOwnPassword={store.changeOwnPassword}
+              onSaveStaffAccount={store.saveStaffAccount}
+              onDeleteStaffAccount={store.deleteStaffAccount}
             />
           )}
         </main>

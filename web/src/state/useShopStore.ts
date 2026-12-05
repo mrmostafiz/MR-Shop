@@ -11,6 +11,7 @@ import {
 } from '../sync/firebase';
 import { syncBatchToAppsScript } from '../sync/appsScript';
 import type {
+  AccountRole,
   CashBookEntry,
   Customer,
   EntityType,
@@ -20,6 +21,7 @@ import type {
   Product,
   Sale,
   SaleItem,
+  ShopAccount,
   ShopSettings,
   ShopState,
   StockMovement,
@@ -28,6 +30,16 @@ import type {
   TallyEntry,
   TallyPerson,
 } from '../types';
+import {
+  authenticateByPassword,
+  authenticateByPin,
+  removeStaffAccountFromList,
+  updateAccountPassword,
+  upsertStaffAccountList,
+} from '../utils/accountAuth';
+
+const SESSION_USER_KEY = 'mr_shop_session_user_uuid';
+const REMEMBER_USER_KEY = 'mr_shop_remember_user_uuid';
 
 function uid(): string {
   return crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
@@ -108,6 +120,7 @@ export function useShopStore() {
   const [firebaseUser, setFirebaseUser] = useState<User | null>(() => firebaseAuth.currentUser);
   const [syncing, setSyncing] = useState(false);
   const [syncNotice, setSyncNotice] = useState<string>('');
+  const [currentAccountUuid, setCurrentAccountUuid] = useState<string | null>(null);
   const stateRef = useRef(state);
   stateRef.current = state;
 
@@ -121,7 +134,30 @@ export function useShopStore() {
 
   useEffect(() => {
     loadShopState().then((initial) => {
-      setState(initial);
+      let savedUuid: string | null = null;
+      try {
+        savedUuid =
+          window.sessionStorage.getItem(SESSION_USER_KEY) ??
+          window.localStorage.getItem(REMEMBER_USER_KEY);
+      } catch {
+        savedUuid = null;
+      }
+      const matched = (initial.accounts ?? []).find(
+        (a) => a.uuid === savedUuid && a.isActive
+      );
+      if (matched) {
+        setCurrentAccountUuid(matched.uuid);
+        setState({
+          ...initial,
+          settings: {
+            ...initial.settings,
+            operatorName: matched.fullName || matched.username,
+          },
+        });
+      } else {
+        setCurrentAccountUuid(null);
+        setState(initial);
+      }
       setLoaded(true);
     });
   }, []);
@@ -1067,6 +1103,7 @@ export function useShopStore() {
       cashBook: incoming.cashBook ?? prev.cashBook,
       tallyPersons: incoming.tallyPersons ?? prev.tallyPersons,
       tallyEntries: incoming.tallyEntries ?? prev.tallyEntries,
+      accounts: prev.accounts,
       settings: incoming.settings
         ? {
             ...prev.settings,
@@ -1084,6 +1121,116 @@ export function useShopStore() {
         : prev.settings,
     }));
   }, []);
+
+  const persistLoginSession = useCallback((account: ShopAccount, rememberMe: boolean) => {
+    try {
+      window.sessionStorage.setItem(SESSION_USER_KEY, account.uuid);
+      if (rememberMe) {
+        window.localStorage.setItem(REMEMBER_USER_KEY, account.uuid);
+      } else {
+        window.localStorage.removeItem(REMEMBER_USER_KEY);
+      }
+    } catch {
+      // ignore storage failure
+    }
+    setCurrentAccountUuid(account.uuid);
+    setState((prev) => ({
+      ...prev,
+      settings: {
+        ...prev.settings,
+        operatorName: account.fullName || account.username,
+      },
+    }));
+  }, []);
+
+  const loginWithPassword = useCallback(
+    async (username: string, password: string, rememberMe: boolean) => {
+      const accounts = stateRef.current.accounts ?? [];
+      const res = await authenticateByPassword(accounts, username, password);
+      if (!res.ok) return { ok: false, error: res.error };
+      persistLoginSession(res.account, rememberMe);
+      return { ok: true };
+    },
+    [persistLoginSession]
+  );
+
+  const loginWithPin = useCallback(
+    async (username: string, pin: string, rememberMe: boolean) => {
+      const accounts = stateRef.current.accounts ?? [];
+      const res = await authenticateByPin(accounts, username, pin);
+      if (!res.ok) return { ok: false, error: res.error };
+      persistLoginSession(res.account, rememberMe);
+      return { ok: true };
+    },
+    [persistLoginSession]
+  );
+
+  const logoutAccount = useCallback(() => {
+    try {
+      window.sessionStorage.removeItem(SESSION_USER_KEY);
+      window.localStorage.removeItem(REMEMBER_USER_KEY);
+    } catch {
+      // ignore
+    }
+    setCurrentAccountUuid(null);
+  }, []);
+
+  const changeOwnPassword = useCallback(
+    async (currentPassword: string, newPassword: string, optionalNewPin?: string) => {
+      if (!currentAccountUuid) return { ok: false, error: 'NOT_FOUND' };
+      const accounts = stateRef.current.accounts ?? [];
+      const res = await updateAccountPassword(
+        accounts,
+        currentAccountUuid,
+        currentPassword,
+        newPassword,
+        optionalNewPin
+      );
+      if (!res.ok) return { ok: false, error: res.error };
+      setState((prev) => ({ ...prev, accounts: res.accounts }));
+      return { ok: true };
+    },
+    [currentAccountUuid]
+  );
+
+  const saveStaffAccount = useCallback(
+    async (input: {
+      uuid?: string;
+      username: string;
+      fullName: string;
+      role: AccountRole;
+      password?: string;
+      pin?: string;
+      isActive: boolean;
+    }) => {
+      const actor = currentAccountUuid ?? '';
+      const accounts = stateRef.current.accounts ?? [];
+      const res = await upsertStaffAccountList(accounts, actor, input, uid);
+      if (!res.ok) return { ok: false, error: res.error };
+      setState((prev) => ({
+        ...prev,
+        accounts: res.accounts,
+        settings:
+          res.updated && res.updated.uuid === actor
+            ? { ...prev.settings, operatorName: res.updated.fullName || res.updated.username }
+            : prev.settings,
+      }));
+      return { ok: true };
+    },
+    [currentAccountUuid]
+  );
+
+  const deleteStaffAccount = useCallback(
+    (targetUuid: string) => {
+      const actor = currentAccountUuid ?? '';
+      const accounts = stateRef.current.accounts ?? [];
+      const res = removeStaffAccountFromList(accounts, actor, targetUuid);
+      if (!res.ok) return { ok: false, error: res.error };
+      setState((prev) => ({ ...prev, accounts: res.accounts }));
+      return { ok: true };
+    },
+    [currentAccountUuid]
+  );
 
   const executeDeltaPush = useCallback(async (includePull: boolean) => {
     if (!navigator.onLine) {
@@ -1138,19 +1285,22 @@ export function useShopStore() {
           }
         }
 
+        const primaryOk = fbSignedIn ? fbOk : gsOk;
         const acceptedAll = new Set(
-          batch.map((b) => b.eventUuid).filter((id) => fbAccepted.has(id) && gsAccepted.has(id))
+          fbSignedIn
+            ? batch.map((b) => b.eventUuid).filter((id) => fbAccepted.has(id))
+            : batch.map((b) => b.eventUuid).filter((id) => gsAccepted.has(id))
         );
         const acceptedEntityUuids = new Set(
           batch.filter((b) => acceptedAll.has(b.eventUuid)).map((b) => b.entityUuid)
         );
-        const errMsg = [fbError, gsError].filter(Boolean).join(' | ');
+        const errMsg = [fbError, gsError].filter(Boolean).join(' • ');
 
         setState((prev) => {
           const updatedQueue = prev.syncQueue
             .filter((q) => !acceptedAll.has(q.eventUuid))
             .map((q) =>
-              batchUuids.has(q.eventUuid) && (!fbOk || !gsOk)
+              batchUuids.has(q.eventUuid) && !primaryOk
                 ? {
                     ...q,
                     status: 'FAILED' as const,
@@ -1270,11 +1420,15 @@ export function useShopStore() {
     return () => unsubscribe();
   }, [loaded, isOnline, firebaseUser?.uid, executeDeltaPush]);
 
+  const currentAccount =
+    (state.accounts ?? []).find((a) => a.uuid === currentAccountUuid && a.isActive) ?? null;
+
   return {
     state,
     loaded,
     isOnline,
     firebaseUser,
+    currentAccount,
     syncing,
     syncNotice,
     setSyncNotice,
@@ -1299,6 +1453,12 @@ export function useShopStore() {
     setInvoiceLanguage,
     updateInventoryThresholdSettings,
     restoreState,
+    loginWithPassword,
+    loginWithPin,
+    logoutAccount,
+    changeOwnPassword,
+    saveStaffAccount,
+    deleteStaffAccount,
     syncAllNow,
     pullCloudOnly,
   };

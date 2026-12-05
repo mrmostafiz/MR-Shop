@@ -221,6 +221,49 @@ export interface WebStrings {
   walkInCustomerLabel: string;
   thankYouInvoiceMsg: string;
   returnedLabel: string;
+  loginTitle: string;
+  loginSubtitle: string;
+  usernameLabel: string;
+  passwordLabel: string;
+  passwordModeLabel: string;
+  pinModeLabel: string;
+  signInButton: string;
+  keepSignedInLabel: string;
+  forgotPasswordLabel: string;
+  forgotPasswordHelpMsg: string;
+  defaultAdminHintTitle: string;
+  defaultAdminHintCreds: string;
+  fillDefaultAdminLabel: string;
+  invalidCredentialsMsg: string;
+  accountDisabledMsg: string;
+  defaultPasswordWarningBanner: string;
+  changeNowLabel: string;
+  accountSecurityTitle: string;
+  signedInAsLabel: string;
+  logoutAccountLabel: string;
+  changePasswordTitle: string;
+  currentPasswordLabel: string;
+  newPasswordLabel: string;
+  confirmPasswordLabel: string;
+  optionalPinLabel: string;
+  updatePasswordButton: string;
+  passwordUpdatedMsg: string;
+  passwordMismatchMsg: string;
+  passwordTooShortMsg: string;
+  staffAccountsTitle: string;
+  addStaffAccountLabel: string;
+  editStaffAccountLabel: string;
+  fullNameLabel: string;
+  roleLabel: string;
+  roleAdminLabel: string;
+  roleManagerLabel: string;
+  roleCashierLabel: string;
+  activeStatusLabel: string;
+  disabledStatusLabel: string;
+  usernameRequiredMsg: string;
+  usernameTakenMsg: string;
+  cannotDeleteSelfMsg: string;
+  staffSavedMsg: string;
 }
 
 export const bnStrings: WebStrings = {
@@ -444,6 +487,49 @@ export const bnStrings: WebStrings = {
   walkInCustomerLabel: 'সাধারণ ক্রেতা',
   thankYouInvoiceMsg: 'কেনাকাটার জন্য ধন্যবাদ!',
   returnedLabel: 'ফেরত',
+  loginTitle: 'MR Shop লগইন',
+  loginSubtitle: 'আপনার দোকান ম্যানেজমেন্ট অ্যাকাউন্টে প্রবেশ করুন',
+  usernameLabel: 'ইউজারনেম',
+  passwordLabel: 'পাসওয়ার্ড',
+  passwordModeLabel: 'পাসওয়ার্ড',
+  pinModeLabel: 'কুইক PIN',
+  signInButton: 'লগইন করুন',
+  keepSignedInLabel: 'লগইন ধরে রাখুন (Keep signed in)',
+  forgotPasswordLabel: 'পাসওয়ার্ড ভুলে গেছেন?',
+  forgotPasswordHelpMsg: 'স্টাফ অ্যাকাউন্টের পাসওয়ার্ড ভুলে গেলে অ্যাডমিনিস্ট্রেটর "সেটিংস ও সিঙ্ক > অ্যাকাউন্ট ও নিরাপত্তা" থেকে নতুন পাসওয়ার্ড সেট করে দিতে পারবেন।',
+  defaultAdminHintTitle: 'প্রথমবার লগইন তথ্য',
+  defaultAdminHintCreds: 'ইউজারনেম: admin • পাসওয়ার্ড: ChangeMe123!',
+  fillDefaultAdminLabel: 'বসান',
+  invalidCredentialsMsg: 'ইউজারনেম বা পাসওয়ার্ড/PIN সঠিক নয়।',
+  accountDisabledMsg: 'এই অ্যাকাউন্টটি নিষ্ক্রিয় করা হয়েছে।',
+  defaultPasswordWarningBanner: 'নিরাপত্তার জন্য ডিফল্ট অ্যাডমিন পাসওয়ার্ডটি পরিবর্তন করুন।',
+  changeNowLabel: 'পরিবর্তন করুন',
+  accountSecurityTitle: 'অ্যাকাউন্ট ও নিরাপত্তা (লগইন)',
+  signedInAsLabel: 'লগইন করা অ্যাকাউন্ট',
+  logoutAccountLabel: 'লগ আউট',
+  changePasswordTitle: 'পাসওয়ার্ড ও কুইক PIN পরিবর্তন',
+  currentPasswordLabel: 'বর্তমান পাসওয়ার্ড',
+  newPasswordLabel: 'নতুন পাসওয়ার্ড (কমপক্ষে ৬ অক্ষর)',
+  confirmPasswordLabel: 'নতুন পাসওয়ার্ড নিশ্চিত করুন',
+  optionalPinLabel: 'কুইক PIN (ঐচ্ছিক, ৪-৮ ডিজিট)',
+  updatePasswordButton: 'পাসওয়ার্ড আপডেট করুন',
+  passwordUpdatedMsg: 'পাসওয়ার্ড সফলভাবে পরিবর্তন হয়েছে।',
+  passwordMismatchMsg: 'নতুন পাসওয়ার্ড দুটি মেলেনি।',
+  passwordTooShortMsg: 'পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে।',
+  staffAccountsTitle: 'স্টাফ অ্যাকাউন্ট ব্যবস্থাপনা',
+  addStaffAccountLabel: 'নতুন অ্যাকাউন্ট যোগ করুন',
+  editStaffAccountLabel: 'অ্যাকাউন্ট সম্পাদনা',
+  fullNameLabel: 'পূর্ণ নাম',
+  roleLabel: 'পদবি / ভূমিকা',
+  roleAdminLabel: 'অ্যাডমিনিস্ট্রেটর',
+  roleManagerLabel: 'ম্যানেজার',
+  roleCashierLabel: 'ক্যাশিয়ার',
+  activeStatusLabel: 'সক্রিয়',
+  disabledStatusLabel: 'নিষ্ক্রিয়',
+  usernameRequiredMsg: 'ইউজারনেম ও নাম আবশ্যক।',
+  usernameTakenMsg: 'এই ইউজারনেমটি আগে থেকেই আছে।',
+  cannotDeleteSelfMsg: 'বর্তমানে লগইন করা অ্যাকাউন্ট মুছা যাবে না।',
+  staffSavedMsg: 'অ্যাকাউন্ট সংরক্ষিত হয়েছে।',
 };
 
 export const enStrings: WebStrings = {
@@ -667,6 +753,49 @@ export const enStrings: WebStrings = {
   walkInCustomerLabel: 'Walk-in Customer',
   thankYouInvoiceMsg: 'Thank you for shopping with us!',
   returnedLabel: 'Returned',
+  loginTitle: 'MR Shop Sign In',
+  loginSubtitle: 'Sign in to manage your shop, sales & Tally Khata',
+  usernameLabel: 'Username',
+  passwordLabel: 'Password',
+  passwordModeLabel: 'Password',
+  pinModeLabel: 'Quick PIN',
+  signInButton: 'Sign In',
+  keepSignedInLabel: 'Keep me signed in',
+  forgotPasswordLabel: 'Forgot password?',
+  forgotPasswordHelpMsg: 'If a staff password is forgotten, an Administrator can reset it under Settings & Sync > Account & Security.',
+  defaultAdminHintTitle: 'First-time Default Admin',
+  defaultAdminHintCreds: 'Username: admin • Password: ChangeMe123!',
+  fillDefaultAdminLabel: 'Fill',
+  invalidCredentialsMsg: 'Invalid username or password/PIN.',
+  accountDisabledMsg: 'This account has been disabled.',
+  defaultPasswordWarningBanner: 'For security, please change the default administrator password.',
+  changeNowLabel: 'Change Now',
+  accountSecurityTitle: 'Account & Security (App Login)',
+  signedInAsLabel: 'Signed in as',
+  logoutAccountLabel: 'Log Out',
+  changePasswordTitle: 'Change Password & Quick PIN',
+  currentPasswordLabel: 'Current Password',
+  newPasswordLabel: 'New Password (min 6 chars)',
+  confirmPasswordLabel: 'Confirm New Password',
+  optionalPinLabel: 'Quick PIN (Optional, 4-8 digits)',
+  updatePasswordButton: 'Update Password',
+  passwordUpdatedMsg: 'Password updated successfully.',
+  passwordMismatchMsg: 'New passwords do not match.',
+  passwordTooShortMsg: 'Password must be at least 6 characters.',
+  staffAccountsTitle: 'Staff Account Management',
+  addStaffAccountLabel: 'Add Staff Account',
+  editStaffAccountLabel: 'Edit Account',
+  fullNameLabel: 'Full Name',
+  roleLabel: 'Role',
+  roleAdminLabel: 'Administrator',
+  roleManagerLabel: 'Manager',
+  roleCashierLabel: 'Cashier',
+  activeStatusLabel: 'Active',
+  disabledStatusLabel: 'Disabled',
+  usernameRequiredMsg: 'Username and full name are required.',
+  usernameTakenMsg: 'Username is already taken.',
+  cannotDeleteSelfMsg: 'Cannot delete the currently signed-in account.',
+  staffSavedMsg: 'Account saved.',
 };
 
 export function getStrings(lang: LanguageCode): WebStrings {

@@ -1214,10 +1214,18 @@ class ShopRepository(
             // Recover any rows left in SYNCING if process was killed mid-batch
             db.syncQueueDao().resetStuckSyncing(System.currentTimeMillis())
 
+            // Recover items that were previously marked FAILED solely by a Google Sheets 401/403 error
+            // now that Firebase Cloud sync runs independently.
+            if (firebaseSignedIn) {
+                db.syncQueueDao().retrySheetsAuthFailed(System.currentTimeMillis())
+            }
+
             val syncDao = db.syncQueueDao()
             val sheetsApi = AppsScriptApi()
             var totalSynced = 0
             var lastError: String? = null
+            var sheetsWarning: String? = null
+            var skipSheetsThisRun = false
 
             if (firebaseSignedIn && settings.firebaseLastSyncTime == 0L) {
                 val backfill = firebaseSync.backfillLocalRecordsIfNeeded(db, prefs)
@@ -1237,21 +1245,6 @@ class ShopRepository(
                 val batchUuids = batch.map { it.eventUuid }
                 syncDao.updateStatusBatch(batchUuids, "SYNCING", System.currentTimeMillis())
 
-                var sheetsOk = !sheetsConfigured
-                var sheetsAccepted = batchUuids
-                var sheetsError = ""
-
-                if (sheetsConfigured) {
-                    val res = sheetsApi.syncBatch(
-                        webAppUrl = settings.appsScriptUrl,
-                        spreadsheetId = settings.spreadsheetId,
-                        events = batch
-                    )
-                    sheetsOk = res.success
-                    sheetsAccepted = res.acceptedEventUuids.ifEmpty { batchUuids }
-                    sheetsError = res.errorMessage
-                }
-
                 var firebaseOk = !firebaseSignedIn
                 var firebaseAccepted = batchUuids
                 var firebaseError = ""
@@ -1267,26 +1260,59 @@ class ShopRepository(
                     }
                 }
 
-                if (sheetsOk && firebaseOk) {
-                    val acceptedBoth = batchUuids.filter { it in sheetsAccepted && it in firebaseAccepted }
-                    if (acceptedBoth.isNotEmpty()) {
-                        syncDao.updateStatusBatch(acceptedBoth, "SYNCED", System.currentTimeMillis())
-                        totalSynced += acceptedBoth.size
+                var sheetsOk = !sheetsConfigured || skipSheetsThisRun
+                var sheetsAccepted = batchUuids
+                var sheetsError = ""
+
+                if (sheetsConfigured && !skipSheetsThisRun) {
+                    val res = sheetsApi.syncBatch(
+                        webAppUrl = settings.appsScriptUrl,
+                        spreadsheetId = settings.spreadsheetId,
+                        events = batch
+                    )
+                    sheetsOk = res.success
+                    sheetsAccepted = res.acceptedEventUuids.ifEmpty { batchUuids }
+                    sheetsError = res.errorMessage
+                    if (!sheetsOk && (sheetsError.contains("401") || sheetsError.contains("403"))) {
+                        // Do not keep hammering an unauthorized Apps Script endpoint on subsequent batches
+                        skipSheetsThisRun = true
                     }
-                    val rejected = batchUuids.filterNot { it in acceptedBoth }
-                    if (rejected.isNotEmpty()) {
-                        syncDao.markFailedBatch(rejected, "Partial destination rejection", System.currentTimeMillis())
+                }
+
+                if (firebaseSignedIn && firebaseOk) {
+                    // Firebase succeeded: commit Firebase-synced events so optional Sheets errors
+                    // never clog the cloud sync queue or block pulling changes from PC.
+                    if (firebaseAccepted.isNotEmpty()) {
+                        syncDao.updateStatusBatch(firebaseAccepted, "SYNCED", System.currentTimeMillis())
+                        totalSynced += firebaseAccepted.size
+                    }
+                    val fbRejected = batchUuids.filterNot { it in firebaseAccepted }
+                    if (fbRejected.isNotEmpty()) {
+                        syncDao.markFailedBatch(fbRejected, "Partial Firebase rejection", System.currentTimeMillis())
+                    }
+                    if (sheetsConfigured && !sheetsOk && sheetsError.isNotBlank()) {
+                        sheetsWarning = sheetsError
+                        prefs.recordSyncStatus(System.currentTimeMillis(), sheetsError)
+                    }
+                } else if (!firebaseSignedIn && sheetsOk) {
+                    if (sheetsAccepted.isNotEmpty()) {
+                        syncDao.updateStatusBatch(sheetsAccepted, "SYNCED", System.currentTimeMillis())
+                        totalSynced += sheetsAccepted.size
+                    }
+                    val gsRejected = batchUuids.filterNot { it in sheetsAccepted }
+                    if (gsRejected.isNotEmpty()) {
+                        syncDao.markFailedBatch(gsRejected, "Partial Sheets rejection", System.currentTimeMillis())
                     }
                 } else {
                     val combinedErr = listOfNotNull(
-                        sheetsError.takeIf { !sheetsOk && it.isNotBlank() },
-                        firebaseError.takeIf { !firebaseOk && it.isNotBlank() }
+                        firebaseError.takeIf { !firebaseOk && it.isNotBlank() },
+                        sheetsError.takeIf { !sheetsOk && it.isNotBlank() }
                     ).joinToString(" | ").ifBlank { "Sync failed" }
                     syncDao.markFailedBatch(batchUuids, combinedErr, System.currentTimeMillis())
                     if (firebaseSignedIn && !firebaseOk) {
                         prefs.recordFirebaseSync(System.currentTimeMillis(), "FAILED: $firebaseError")
                     }
-                    if (sheetsConfigured && !sheetsOk) {
+                    if (sheetsConfigured && !sheetsOk && sheetsError.isNotBlank()) {
                         prefs.recordSyncStatus(System.currentTimeMillis(), sheetsError)
                     }
                     lastError = combinedErr
@@ -1311,7 +1337,7 @@ class ShopRepository(
 
             if (totalSynced > 0 || pulled > 0) {
                 val now = System.currentTimeMillis()
-                if (sheetsConfigured && totalSynced > 0) {
+                if (sheetsConfigured && totalSynced > 0 && sheetsWarning == null) {
                     prefs.recordSyncStatus(now, "Synced: $totalSynced")
                 }
                 if (firebaseSignedIn) {
@@ -1322,7 +1348,8 @@ class ShopRepository(
                 prefs.recordFirebaseSync(System.currentTimeMillis(), "Connected & up to date")
             }
 
-            totalSynced to lastError
+            val returnedErr = lastError ?: sheetsWarning
+            totalSynced to returnedErr
         }
     }
 

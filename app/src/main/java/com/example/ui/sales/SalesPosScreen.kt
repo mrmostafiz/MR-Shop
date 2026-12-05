@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -1014,170 +1015,174 @@ fun InvoicePreviewDialog(
             }
         },
         text = {
-            Box(
+            Column(
+                verticalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(400.dp)
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState())
             ) {
-                if (shopLogoBitmap != null) {
-                    Image(
-                        bitmap = shopLogoBitmap.asImageBitmap(),
-                        contentDescription = null,
-                        contentScale = ContentScale.Fit,
+                // 3-Column Header: Left = Shop Logo, Center = Shop Details, Right = Facebook Page QR
+                Surface(color = BrandYellowSoft, shape = RoundedCornerShape(10.dp)) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier
-                            .align(Alignment.Center)
-                            .size(175.dp)
-                            .alpha(0.08f)
-                    )
-                }
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .verticalScroll(rememberScrollState())
-                ) {
-                    // 3-Column Header: Left = Shop Logo, Center = Shop Details, Right = Facebook Page QR
-                    Surface(color = BrandYellowSoft, shape = RoundedCornerShape(10.dp)) {
-                        Column(
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(10.dp)
+                            .fillMaxWidth()
+                            .padding(10.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.fillMaxWidth()
+                            if (shopLogoBitmap != null) {
+                                Image(
+                                    bitmap = shopLogoBitmap.asImageBitmap(),
+                                    contentDescription = settings.shopName,
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier
+                                        .size(50.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(Color.White)
+                                        .padding(2.dp)
+                                )
+                            }
+                            Column(
+                                horizontalAlignment = if (shopLogoBitmap != null || fbQrBitmap != null) {
+                                    Alignment.CenterHorizontally
+                                } else {
+                                    Alignment.Start
+                                },
+                                modifier = Modifier.weight(1f)
                             ) {
-                                if (shopLogoBitmap != null) {
-                                    Image(
-                                        bitmap = shopLogoBitmap.asImageBitmap(),
-                                        contentDescription = settings.shopName,
-                                        contentScale = ContentScale.Fit,
-                                        modifier = Modifier
-                                            .size(50.dp)
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(Color.White)
-                                            .padding(2.dp)
-                                    )
-                                }
-                                Column(
-                                    horizontalAlignment = if (shopLogoBitmap != null || fbQrBitmap != null) {
-                                        Alignment.CenterHorizontally
-                                    } else {
-                                        Alignment.Start
-                                    },
-                                    modifier = Modifier.weight(1f)
-                                ) {
+                                Text(
+                                    settings.shopName,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = NavyInk,
+                                    textAlign = if (shopLogoBitmap != null || fbQrBitmap != null) TextAlign.Center else TextAlign.Start
+                                )
+                                if (settings.shopAddress.isNotBlank()) {
                                     Text(
-                                        settings.shopName,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.ExtraBold,
+                                        settings.shopAddress,
+                                        style = MaterialTheme.typography.labelSmall,
                                         color = NavyInk,
                                         textAlign = if (shopLogoBitmap != null || fbQrBitmap != null) TextAlign.Center else TextAlign.Start
                                     )
-                                    if (settings.shopAddress.isNotBlank()) {
-                                        Text(
-                                            settings.shopAddress,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = NavyInk,
-                                            textAlign = if (shopLogoBitmap != null || fbQrBitmap != null) TextAlign.Center else TextAlign.Start
-                                        )
-                                    }
-                                    if (settings.shopPhone.isNotBlank()) {
-                                        Text(
-                                            "${invStrings.phoneNumber}: ${settings.shopPhone}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = NavyInk,
-                                            textAlign = if (shopLogoBitmap != null || fbQrBitmap != null) TextAlign.Center else TextAlign.Start
-                                        )
-                                    }
                                 }
-                                if (fbQrBitmap != null) {
-                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                        Image(
-                                            bitmap = fbQrBitmap.asImageBitmap(),
-                                            contentDescription = invStrings.facebookPageQrLabel,
-                                            modifier = Modifier
-                                                .size(50.dp)
-                                                .clip(RoundedCornerShape(6.dp))
-                                                .background(Color.White)
-                                                .padding(2.dp)
-                                        )
-                                        Text(
-                                            invStrings.facebookPageQrLabel,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = NavyInk
-                                        )
-                                    }
+                                if (settings.shopPhone.isNotBlank()) {
+                                    Text(
+                                        "${invStrings.phoneNumber}: ${settings.shopPhone}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = NavyInk,
+                                        textAlign = if (shopLogoBitmap != null || fbQrBitmap != null) TextAlign.Center else TextAlign.Start
+                                    )
                                 }
                             }
-                            HorizontalDivider(color = NavyInk.copy(alpha = 0.15f))
-                            val localizedCustomer = PdfAndExportHelper.localizeInvoiceCustomerName(sale.customerName, invoiceLang)
-                            val methodLabel = if (sale.paymentMethod == PaymentMethodType.OTHER.name && sale.customPaymentMethod.isNotBlank()) {
-                                sale.customPaymentMethod
-                            } else {
-                                PaymentMethodType.fromName(sale.paymentMethod).label(invoiceLang)
-                            }
-                            Text("${invStrings.customerName}: $localizedCustomer", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold, color = NavyInk)
-                            Text("${invStrings.dateAndTime}: ${DateTimeUtils.formatDateTime(sale.saleDate, invoiceLang)}", style = MaterialTheme.typography.labelSmall, color = NavyInk)
-                            Text("${invStrings.paymentMethod}: $methodLabel", style = MaterialTheme.typography.labelSmall, color = NavyInk)
-                        }
-                    }
-
-                    HorizontalDivider()
-                    items.forEach { item ->
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(item.productName, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
-                                Text(
-                                    "${item.quantity} x ${CurrencyFormatter.formatBdt(item.unitPrice)}" +
-                                        if (item.warrantyPeriod.isNotBlank()) " • ${item.warrantyPeriod}" else "",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                if (item.returnedQuantity > 0) {
-                                    Text("${invStrings.returnedLabel}: ${item.returnedQuantity}", style = MaterialTheme.typography.labelSmall, color = ExpenseCoral)
-                                }
-                            }
-                            Text(CurrencyFormatter.formatBdt(item.lineTotal), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
-                            if (canProcessReturn && item.quantity > item.returnedQuantity) {
-                                IconButton(onClick = { onReturnItem(item) }, modifier = Modifier.size(32.dp)) {
-                                    Icon(Icons.Default.Replay, contentDescription = strings.returnItems, modifier = Modifier.size(16.dp))
+                            if (fbQrBitmap != null) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Image(
+                                        bitmap = fbQrBitmap.asImageBitmap(),
+                                        contentDescription = invStrings.facebookPageQrLabel,
+                                        modifier = Modifier
+                                            .size(50.dp)
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(Color.White)
+                                            .padding(2.dp)
+                                    )
+                                    Text(
+                                        invStrings.facebookPageQrLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = NavyInk
+                                    )
                                 }
                             }
                         }
-                        HorizontalDivider()
+                        HorizontalDivider(color = NavyInk.copy(alpha = 0.15f))
+                        val localizedCustomer = PdfAndExportHelper.localizeInvoiceCustomerName(sale.customerName, invoiceLang)
+                        val methodLabel = if (sale.paymentMethod == PaymentMethodType.OTHER.name && sale.customPaymentMethod.isNotBlank()) {
+                            sale.customPaymentMethod
+                        } else {
+                            PaymentMethodType.fromName(sale.paymentMethod).label(invoiceLang)
+                        }
+                        Text("${invStrings.customerName}: $localizedCustomer", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold, color = NavyInk)
+                        Text("${invStrings.dateAndTime}: ${DateTimeUtils.formatDateTime(sale.saleDate, invoiceLang)}", style = MaterialTheme.typography.labelSmall, color = NavyInk)
+                        Text("${invStrings.paymentMethod}: $methodLabel", style = MaterialTheme.typography.labelSmall, color = NavyInk)
                     }
+                }
 
-                    SummaryLine(invStrings.subtotal, CurrencyFormatter.formatBdt(sale.subtotal))
-                    SummaryLine(invStrings.discount, CurrencyFormatter.formatBdt(sale.discountAmount))
-                    SummaryLine(invStrings.grandTotal, CurrencyFormatter.formatBdt(sale.grandTotal), bold = true, color = PrimaryBlue)
-                    SummaryLine(invStrings.invoicePaidLabel, CurrencyFormatter.formatBdt(sale.paidAmount), color = ProfitEmerald)
-                    SummaryLine(invStrings.dueAmount, CurrencyFormatter.formatBdt(sale.dueAmount), color = DueAmber)
-
-                    val rawFooter = settings.invoiceFooter.trim()
-                    val localizedFooter = if (
-                        rawFooter.isBlank() ||
-                        rawFooter.contains("ধন্যবাদ! আবার আসবেন। / Thank you", ignoreCase = true)
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    if (shopLogoBitmap != null) {
+                        Image(
+                            bitmap = shopLogoBitmap.asImageBitmap(),
+                            contentDescription = null,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .padding(vertical = 8.dp)
+                                .size(190.dp)
+                                .alpha(0.22f)
+                        )
+                    }
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        invStrings.thankYouInvoiceMsg
-                    } else {
-                        rawFooter
-                    }
-                    Text(
-                        localizedFooter,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
-                    )
+                        HorizontalDivider()
+                        items.forEach { item ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(item.productName, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        "${item.quantity} x ${CurrencyFormatter.formatBdt(item.unitPrice)}" +
+                                            if (item.warrantyPeriod.isNotBlank()) " • ${item.warrantyPeriod}" else "",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    if (item.returnedQuantity > 0) {
+                                        Text("${invStrings.returnedLabel}: ${item.returnedQuantity}", style = MaterialTheme.typography.labelSmall, color = ExpenseCoral)
+                                    }
+                                }
+                                Text(CurrencyFormatter.formatBdt(item.lineTotal), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
+                                if (canProcessReturn && item.quantity > item.returnedQuantity) {
+                                    IconButton(onClick = { onReturnItem(item) }, modifier = Modifier.size(32.dp)) {
+                                        Icon(Icons.Default.Replay, contentDescription = strings.returnItems, modifier = Modifier.size(16.dp))
+                                    }
+                                }
+                            }
+                            HorizontalDivider()
+                        }
 
-                    Spacer(modifier = Modifier.height(6.dp))
+                        SummaryLine(invStrings.subtotal, CurrencyFormatter.formatBdt(sale.subtotal))
+                        SummaryLine(invStrings.discount, CurrencyFormatter.formatBdt(sale.discountAmount))
+                        SummaryLine(invStrings.grandTotal, CurrencyFormatter.formatBdt(sale.grandTotal), bold = true, color = PrimaryBlue)
+                        SummaryLine(invStrings.invoicePaidLabel, CurrencyFormatter.formatBdt(sale.paidAmount), color = ProfitEmerald)
+                        SummaryLine(invStrings.dueAmount, CurrencyFormatter.formatBdt(sale.dueAmount), color = DueAmber)
+
+                        val rawFooter = settings.invoiceFooter.trim()
+                        val localizedFooter = if (
+                            rawFooter.isBlank() ||
+                            rawFooter.contains("ধন্যবাদ! আবার আসবেন। / Thank you", ignoreCase = true)
+                        ) {
+                            invStrings.thankYouInvoiceMsg
+                        } else {
+                            rawFooter
+                        }
+                        Text(
+                            localizedFooter,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxWidth()
@@ -1219,7 +1224,6 @@ fun InvoicePreviewDialog(
                             Text(strings.sharePdf, style = MaterialTheme.typography.labelSmall)
                         }
                     }
-                }
             }
         },
         confirmButton = {

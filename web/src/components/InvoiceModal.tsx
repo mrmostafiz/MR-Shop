@@ -99,18 +99,6 @@ export function InvoiceModal({
         </div>
 
         <div id="mr-invoice-printable" className="relative overflow-hidden rounded-xl bg-white text-sm">
-          {/* Centered Shop Logo Watermark */}
-          {hasLogo && (
-            <div className="pointer-events-none absolute inset-0 z-0 flex items-center justify-center">
-              <img
-                src={settings.shopLogoData}
-                alt=""
-                aria-hidden="true"
-                className="max-h-56 max-w-56 object-contain opacity-[0.08] select-none"
-              />
-            </div>
-          )}
-
           <div className="relative z-10 space-y-4">
             {/* 3-Column Header: Left = Logo, Center = Shop Details, Right = Facebook Page QR */}
             <div className="grid grid-cols-[72px_1fr_72px] items-center gap-3 border-b-2 border-[#FFC400] pb-3">
@@ -152,81 +140,97 @@ export function InvoiceModal({
               </div>
             </div>
 
-            <div className="flex justify-between gap-3 text-xs text-gray-600">
-              <div>
-                <p className="font-semibold text-gray-900">{customerDisplay}</p>
-                {sale.customerPhone && <p>{sale.customerPhone}</p>}
-              </div>
-              <div className="text-right">
-                <p className="font-mono-num font-semibold text-gray-900">{sale.invoiceNumber}</p>
-                <p>{formatDateTime(sale.saleDate, invoiceLang)}</p>
-              </div>
-            </div>
-
-            <table className="w-full border-collapse text-xs">
-              <thead>
-                <tr className="border-y border-gray-300 bg-gray-50/90 text-left text-[#0D2B5C]">
-                  <th className="py-2 pr-2">{invT.invoiceItemHeader}</th>
-                  <th className="py-2 text-center">{invT.invoiceQtyHeader}</th>
-                  <th className="py-2 text-right">{invT.invoicePriceHeader}</th>
-                  <th className="py-2 text-right">{invT.invoiceTotalHeader}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {sale.items.map((item) => (
-                  <tr key={item.uuid} className="border-b border-gray-100">
-                    <td className="py-2 pr-2">
-                      <div className="font-medium text-gray-900">{item.productName}</div>
-                      {(item.warrantyPeriod || item.serialOrImei) && (
-                        <div className="text-[11px] text-gray-500">
-                          {[item.warrantyPeriod, item.serialOrImei].filter(Boolean).join(' • ')}
-                        </div>
-                      )}
-                    </td>
-                    <td className="py-2 text-center font-mono-num">{item.quantity}</td>
-                    <td className="py-2 text-right font-mono-num">{formatBdt(item.unitPrice)}</td>
-                    <td className="py-2 text-right font-mono-num font-semibold">
-                      {formatBdt(item.lineTotal)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-
-            <div className="space-y-1 border-t border-gray-300 pt-3 text-xs">
-              <div className="flex justify-between">
-                <span className="text-gray-600">{invT.invoiceSubtotalLabel}</span>
-                <span className="font-mono-num">{formatBdt(sale.subtotal)}</span>
-              </div>
-              {sale.discountAmount > 0 && (
-                <div className="flex justify-between text-emerald-700">
-                  <span>{invT.invoiceDiscountLabel}</span>
-                  <span className="font-mono-num">-{formatBdt(sale.discountAmount)}</span>
+            {/* Body with centered Shop Logo Watermark clearly visible behind line items & totals */}
+            <div className="relative space-y-4">
+              {hasLogo && (
+                <div className="pointer-events-none absolute inset-0 z-0 flex items-center justify-center">
+                  <img
+                    src={settings.shopLogoData}
+                    alt=""
+                    aria-hidden="true"
+                    className="max-h-64 max-w-64 sm:max-h-72 sm:max-w-72 object-contain opacity-[0.20] print:opacity-[0.22] select-none"
+                  />
                 </div>
               )}
-              <div className="flex justify-between text-base font-bold text-[#0D2B5C]">
-                <span>{invT.invoiceGrandTotalLabel}</span>
-                <span className="font-mono-num">{formatBdt(sale.grandTotal)}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-gray-600">
-                  {invT.invoicePaidLabel} ({paymentDisplay})
-                </span>
-                <span className="font-mono-num font-semibold text-emerald-700">
-                  {formatBdt(sale.paidAmount)}
-                </span>
-              </div>
-              {sale.dueAmount > 0 && (
-                <div className="flex justify-between font-semibold text-amber-700">
-                  <span>{invT.invoiceDueLabel}</span>
-                  <span className="font-mono-num">{formatBdt(sale.dueAmount)}</span>
-                </div>
-              )}
-            </div>
 
-            <p className="pt-2 text-center text-[11px] font-medium text-gray-500">
-              {invT.thankYouInvoiceMsg}
-            </p>
+              <div className="relative z-10 space-y-4">
+                <div className="flex justify-between gap-3 text-xs text-gray-600">
+                  <div>
+                    <p className="font-semibold text-gray-900">{customerDisplay}</p>
+                    {sale.customerPhone && <p>{sale.customerPhone}</p>}
+                  </div>
+                  <div className="text-right">
+                    <p className="font-mono-num font-semibold text-gray-900">{sale.invoiceNumber}</p>
+                    <p>{formatDateTime(sale.saleDate, invoiceLang)}</p>
+                  </div>
+                </div>
+
+                <table className="w-full border-collapse text-xs">
+                  <thead>
+                    <tr className="border-y border-gray-300 bg-gray-50/75 text-left text-[#0D2B5C]">
+                      <th className="py-2 pr-2">{invT.invoiceItemHeader}</th>
+                      <th className="py-2 text-center">{invT.invoiceQtyHeader}</th>
+                      <th className="py-2 text-right">{invT.invoicePriceHeader}</th>
+                      <th className="py-2 text-right">{invT.invoiceTotalHeader}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {sale.items.map((item) => (
+                      <tr key={item.uuid} className="border-b border-gray-200/70">
+                        <td className="py-2 pr-2">
+                          <div className="font-medium text-gray-900">{item.productName}</div>
+                          {(item.warrantyPeriod || item.serialOrImei) && (
+                            <div className="text-[11px] text-gray-500">
+                              {[item.warrantyPeriod, item.serialOrImei].filter(Boolean).join(' • ')}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-2 text-center font-mono-num">{item.quantity}</td>
+                        <td className="py-2 text-right font-mono-num">{formatBdt(item.unitPrice)}</td>
+                        <td className="py-2 text-right font-mono-num font-semibold">
+                          {formatBdt(item.lineTotal)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+
+                <div className="space-y-1 border-t border-gray-300 pt-3 text-xs">
+                  <div className="flex justify-between">
+                    <span className="text-gray-600">{invT.invoiceSubtotalLabel}</span>
+                    <span className="font-mono-num">{formatBdt(sale.subtotal)}</span>
+                  </div>
+                  {sale.discountAmount > 0 && (
+                    <div className="flex justify-between text-emerald-700">
+                      <span>{invT.invoiceDiscountLabel}</span>
+                      <span className="font-mono-num">-{formatBdt(sale.discountAmount)}</span>
+                    </div>
+                  )}
+                  <div className="flex justify-between text-base font-bold text-[#0D2B5C]">
+                    <span>{invT.invoiceGrandTotalLabel}</span>
+                    <span className="font-mono-num">{formatBdt(sale.grandTotal)}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-gray-600">
+                      {invT.invoicePaidLabel} ({paymentDisplay})
+                    </span>
+                    <span className="font-mono-num font-semibold text-emerald-700">
+                      {formatBdt(sale.paidAmount)}
+                    </span>
+                  </div>
+                  {sale.dueAmount > 0 && (
+                    <div className="flex justify-between font-semibold text-amber-700">
+                      <span>{invT.invoiceDueLabel}</span>
+                      <span className="font-mono-num">{formatBdt(sale.dueAmount)}</span>
+                    </div>
+                  )}
+                </div>
+
+                <p className="pt-2 text-center text-[11px] font-medium text-gray-500">
+                  {invT.thankYouInvoiceMsg}
+                </p>
+              </div>
+            </div>
           </div>
         </div>
       </div>

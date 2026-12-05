@@ -22,6 +22,19 @@ import {
   localizePaymentMethod,
 } from '../src/i18n/strings.ts';
 import { mergeCloudDocsIntoState } from '../src/sync/cloudMerge.ts';
+import {
+  createDefaultAdminAccount,
+  hashPassword,
+  verifyPassword,
+} from '../src/utils/passwordHash.ts';
+import {
+  authenticateByPassword,
+  authenticateByPin,
+  removeStaffAccountFromList,
+  updateAccountPassword,
+  upsertStaffAccountList,
+} from '../src/utils/accountAuth.ts';
+import { formatSheetsHttpError, pingAppsScript } from '../src/sync/appsScript.ts';
 
 function sampleState(nowMs) {
   return {
@@ -395,4 +408,83 @@ test('v1.6.0 invoice localization renders full Bangla or English customer & paym
   assert.equal(localizePaymentMethod('CASH', '', 'en'), 'Cash');
   assert.equal(localizePaymentMethod('BKASH', '', 'bn'), 'বিকাশ');
   assert.equal(localizePaymentMethod('BKASH', '', 'en'), 'bKash');
+});
+
+test('v1.7.0 passwordHash and accountAuth handle login, password change, PIN login, and staff CRUD', async () => {
+  const hash = await hashPassword('Secret@123');
+  assert.equal(hash.includes(':'), true);
+  assert.equal(await verifyPassword('Secret@123', hash), true);
+  assert.equal(await verifyPassword('WrongPass', hash), false);
+
+  const admin = await createDefaultAdminAccount();
+  assert.equal(admin.username, 'admin');
+  assert.equal(admin.mustChangePassword, true);
+
+  const loginOk = await authenticateByPassword([admin], 'ADMIN', 'ChangeMe123!');
+  assert.equal(loginOk.ok, true);
+  const loginBad = await authenticateByPassword([admin], 'admin', 'badpass');
+  assert.deepEqual(loginBad, { ok: false, error: 'INVALID' });
+
+  const pwChangeRes = await updateAccountPassword(
+    [admin],
+    admin.uuid,
+    'ChangeMe123!',
+    'NewAdmin@2026',
+    '4321'
+  );
+  assert.equal(pwChangeRes.ok, true);
+  if (!pwChangeRes.ok) throw new Error('Expected password change to succeed');
+  assert.equal(pwChangeRes.updated?.mustChangePassword, false);
+
+  const pinLoginOk = await authenticateByPin(pwChangeRes.accounts, 'admin', '4321');
+  assert.equal(pinLoginOk.ok, true);
+
+  const addStaffRes = await upsertStaffAccountList(
+    pwChangeRes.accounts,
+    admin.uuid,
+    {
+      username: 'cashier1',
+      fullName: 'Karim Cashier',
+      role: 'CASHIER',
+      password: 'StaffPass99',
+      pin: '1122',
+      isActive: true,
+    },
+    () => 'staff-1'
+  );
+  assert.equal(addStaffRes.ok, true);
+  if (!addStaffRes.ok) throw new Error('Expected staff creation to succeed');
+  assert.equal(addStaffRes.accounts.length, 2);
+
+  const disableSelf = await upsertStaffAccountList(
+    addStaffRes.accounts,
+    admin.uuid,
+    {
+      uuid: admin.uuid,
+      username: 'admin',
+      fullName: 'Shop Administrator',
+      role: 'ADMINISTRATOR',
+      isActive: false,
+    },
+    () => 'unused'
+  );
+  assert.deepEqual(disableSelf, { ok: false, error: 'CANNOT_DISABLE_SELF' });
+
+  const deleteSelf = removeStaffAccountFromList(addStaffRes.accounts, admin.uuid, admin.uuid);
+  assert.deepEqual(deleteSelf, { ok: false, error: 'CANNOT_DELETE_SELF' });
+
+  const deleteStaff = removeStaffAccountFromList(addStaffRes.accounts, admin.uuid, 'staff-1');
+  assert.equal(deleteStaff.ok, true);
+  if (deleteStaff.ok) {
+    assert.equal(deleteStaff.accounts.length, 1);
+  }
+});
+
+test('v1.7.0 Apps Script validation rejects /dev URLs and formats HTTP 401/HTML auth errors', async () => {
+  const devRes = await pingAppsScript('https://script.google.com/macros/s/abc/dev', '');
+  assert.equal(devRes.success, false);
+  assert.match(devRes.message, /\/exec/);
+
+  assert.match(formatSheetsHttpError(401, ''), /401/);
+  assert.match(formatSheetsHttpError(200, '<!doctype html><html>Sign in</html>'), /401|Anyone/);
 });

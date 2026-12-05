@@ -32,27 +32,64 @@ class AppsScriptApi(
         .followSslRedirects(true)
         .build()
 ) {
-    private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
+    private val textPlainMediaType = "text/plain; charset=utf-8".toMediaType()
+
+    private fun validateWebAppUrl(webAppUrl: String): String? {
+        val trimmed = webAppUrl.trim()
+        if (trimmed.isBlank() || !trimmed.startsWith("https://")) {
+            return "Invalid Apps Script HTTPS URL"
+        }
+        if (trimmed.endsWith("/dev") || trimmed.contains("/dev?")) {
+            return "Use the deployed /exec URL instead of /dev"
+        }
+        return null
+    }
+
+    private fun formatHttpError(code: Int, redirectedHost: String?, bodyStr: String): String {
+        if (redirectedHost != null && redirectedHost.contains("accounts.google.com", ignoreCase = true)) {
+            return "Google Sheets HTTP 401 — Apps Script Deploy-এ 'Who has access: Anyone' সেট করুন"
+        }
+        if (code == 401 || code == 403) {
+            return "Google Sheets HTTP $code — Apps Script 'Who has access: Anyone' সেট করুন অথবা Sheets ডিসকানেক্ট করুন"
+        }
+        val trimmedBody = bodyStr.trimStart()
+        if (trimmedBody.startsWith("<!DOCTYPE", ignoreCase = true) || trimmedBody.startsWith("<html", ignoreCase = true)) {
+            return "Google Sheets HTTP $code — HTML response (Apps Script 'Anyone' অ্যাক্সেস চেক করুন)"
+        }
+        return "HTTP $code"
+    }
 
     suspend fun ping(webAppUrl: String, spreadsheetId: String): PingResult =
         withContext(Dispatchers.IO) {
-            if (webAppUrl.isBlank() || !webAppUrl.startsWith("https://")) {
-                return@withContext PingResult(false, "Invalid Apps Script HTTPS URL")
+            val cleanUrl = webAppUrl.trim()
+            val validationError = validateWebAppUrl(cleanUrl)
+            if (validationError != null) {
+                return@withContext PingResult(false, validationError)
             }
             try {
                 val payload = JSONObject().apply {
                     put("action", "ping")
-                    if (spreadsheetId.isNotBlank()) put("spreadsheetId", spreadsheetId)
+                    if (spreadsheetId.isNotBlank()) put("spreadsheetId", spreadsheetId.trim())
                 }
                 val request = Request.Builder()
-                    .url(webAppUrl)
-                    .post(payload.toString().toRequestBody(jsonMediaType))
+                    .url(cleanUrl)
+                    .post(payload.toString().toRequestBody(textPlainMediaType))
                     .build()
 
                 client.newCall(request).execute().use { response ->
                     val bodyStr = response.body?.string().orEmpty()
+                    val finalHost = response.request.url.host
+                    if (finalHost.contains("accounts.google.com", ignoreCase = true)) {
+                        return@withContext PingResult(
+                            false,
+                            formatHttpError(401, finalHost, bodyStr)
+                        )
+                    }
                     if (!response.isSuccessful) {
-                        return@withContext PingResult(false, "HTTP ${response.code}: $bodyStr")
+                        return@withContext PingResult(
+                            false,
+                            formatHttpError(response.code, finalHost, bodyStr)
+                        )
                     }
                     val json = runCatching { JSONObject(bodyStr) }.getOrNull()
                     if (json != null && json.optBoolean("ok", false)) {
@@ -63,7 +100,7 @@ class AppsScriptApi(
                         )
                     } else {
                         val err = json?.optString("error", "Unexpected response from Apps Script")
-                            ?: "Non-JSON response (verify Web App 'Anyone' access)"
+                            ?: formatHttpError(response.code, finalHost, bodyStr)
                         PingResult(false, err)
                     }
                 }
@@ -78,8 +115,10 @@ class AppsScriptApi(
         events: List<SyncQueueEntity>
     ): BatchSyncResult = withContext(Dispatchers.IO) {
         if (events.isEmpty()) return@withContext BatchSyncResult(true, emptyList())
-        if (webAppUrl.isBlank()) {
-            return@withContext BatchSyncResult(false, errorMessage = "Google Sheets not configured")
+        val cleanUrl = webAppUrl.trim()
+        val validationError = validateWebAppUrl(cleanUrl)
+        if (validationError != null) {
+            return@withContext BatchSyncResult(false, errorMessage = validationError)
         }
         try {
             val eventsArray = JSONArray()
@@ -97,21 +136,34 @@ class AppsScriptApi(
             }
             val body = JSONObject().apply {
                 put("action", "syncBatch")
-                if (spreadsheetId.isNotBlank()) put("spreadsheetId", spreadsheetId)
+                if (spreadsheetId.isNotBlank()) put("spreadsheetId", spreadsheetId.trim())
                 put("events", eventsArray)
             }
             val request = Request.Builder()
-                .url(webAppUrl)
-                .post(body.toString().toRequestBody(jsonMediaType))
+                .url(cleanUrl)
+                .post(body.toString().toRequestBody(textPlainMediaType))
                 .build()
 
             client.newCall(request).execute().use { response ->
                 val raw = response.body?.string().orEmpty()
+                val finalHost = response.request.url.host
+                if (finalHost.contains("accounts.google.com", ignoreCase = true)) {
+                    return@withContext BatchSyncResult(
+                        false,
+                        errorMessage = formatHttpError(401, finalHost, raw)
+                    )
+                }
                 if (!response.isSuccessful) {
-                    return@withContext BatchSyncResult(false, errorMessage = "HTTP ${response.code}")
+                    return@withContext BatchSyncResult(
+                        false,
+                        errorMessage = formatHttpError(response.code, finalHost, raw)
+                    )
                 }
                 val json = runCatching { JSONObject(raw) }.getOrNull()
-                    ?: return@withContext BatchSyncResult(false, errorMessage = "Invalid server response")
+                    ?: return@withContext BatchSyncResult(
+                        false,
+                        errorMessage = formatHttpError(response.code, finalHost, raw)
+                    )
                 if (!json.optBoolean("ok", false)) {
                     return@withContext BatchSyncResult(
                         false,

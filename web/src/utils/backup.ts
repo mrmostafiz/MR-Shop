@@ -1,4 +1,5 @@
 import type { ShopState } from '../types';
+import { sha256HexSafe } from './passwordHash.ts';
 
 export async function sha256Hex(bytes: Uint8Array): Promise<string> {
   const copy = new Uint8Array(bytes.byteLength);
@@ -10,15 +11,23 @@ export async function sha256Hex(bytes: Uint8Array): Promise<string> {
 }
 
 export async function hashPin(pin: string): Promise<string> {
-  return sha256Hex(new TextEncoder().encode(`mrshop_pin_v1:${pin}`));
+  return sha256HexSafe(`mrshop_pin_v1:${pin}`);
 }
 
 export function exportStateAsJson(state: ShopState): void {
+  const sanitizedAccounts = (state.accounts ?? []).map((a) => ({
+    ...a,
+    passwordHash: '',
+    pinHash: '',
+  }));
   const payload = {
     schemaVersion: 2,
     exportedAt: Date.now(),
     source: 'MR_SHOP_WEB',
-    data: state,
+    data: {
+      ...state,
+      accounts: sanitizedAccounts,
+    },
   };
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);

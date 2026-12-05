@@ -1,4 +1,5 @@
-import type { ShopState } from '../types';
+import type { ShopAccount, ShopState } from '../types';
+import { createDefaultAdminAccount } from '../utils/passwordHash';
 
 const DB_NAME = 'mr_shop_web_db';
 const DB_VERSION = 1;
@@ -34,6 +35,7 @@ export function createDefaultState(): ShopState {
     tallyPersons: [],
     tallyEntries: [],
     syncQueue: [],
+    accounts: [],
     settings: {
       shopName: 'MR Shop Electronics',
       shopPhone: '',
@@ -71,20 +73,44 @@ function openDatabase(): Promise<IDBDatabase> {
   });
 }
 
+async function normalizeAccounts(rawAccounts: unknown): Promise<ShopAccount[]> {
+  if (Array.isArray(rawAccounts) && rawAccounts.length > 0) {
+    return (rawAccounts as ShopAccount[]).map((acc) => ({
+      ...acc,
+      username: String(acc.username ?? '').trim() || 'admin',
+      fullName: String(acc.fullName ?? 'Shop Administrator'),
+      role:
+        acc.role === 'MANAGER' || acc.role === 'CASHIER'
+          ? acc.role
+          : 'ADMINISTRATOR',
+      passwordHash: String(acc.passwordHash ?? ''),
+      pinHash: String(acc.pinHash ?? ''),
+      mustChangePassword: Boolean(acc.mustChangePassword),
+      isActive: acc.isActive !== false,
+      createdAt: Number(acc.createdAt ?? Date.now()),
+      updatedAt: Number(acc.updatedAt ?? Date.now()),
+    }));
+  }
+  return [await createDefaultAdminAccount()];
+}
+
 export async function loadShopState(): Promise<ShopState> {
+  const defaultAdmin = await createDefaultAdminAccount();
   try {
     const db = await openDatabase();
     return await new Promise<ShopState>((resolve) => {
       const tx = db.transaction(STORE_NAME, 'readonly');
       const store = tx.objectStore(STORE_NAME);
       const getReq = store.get(STATE_KEY);
-      getReq.onsuccess = () => {
+      getReq.onsuccess = async () => {
         const raw = getReq.result as Partial<ShopState> | undefined;
         if (!raw) {
-          resolve(createDefaultState());
+          const def = createDefaultState();
+          resolve({ ...def, accounts: [defaultAdmin] });
           return;
         }
         const defaults = createDefaultState();
+        const accounts = await normalizeAccounts(raw.accounts);
         resolve({
           products: Array.isArray(raw.products) ? raw.products : defaults.products,
           customers:
@@ -110,13 +136,14 @@ export async function loadShopState(): Promise<ShopState> {
             : defaults.tallyPersons,
           tallyEntries: Array.isArray(raw.tallyEntries) ? raw.tallyEntries : defaults.tallyEntries,
           syncQueue: Array.isArray(raw.syncQueue) ? raw.syncQueue : defaults.syncQueue,
+          accounts,
           settings: { ...defaults.settings, ...(raw.settings ?? {}) },
         });
       };
-      getReq.onerror = () => resolve(createDefaultState());
+      getReq.onerror = () => resolve({ ...createDefaultState(), accounts: [defaultAdmin] });
     });
   } catch {
-    return createDefaultState();
+    return { ...createDefaultState(), accounts: [defaultAdmin] };
   }
 }
 

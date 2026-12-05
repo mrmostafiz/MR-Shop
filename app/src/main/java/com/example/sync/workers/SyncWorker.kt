@@ -26,16 +26,19 @@ class SyncWorker(
             val (synced, err) = app.repository.pushPendingDeltaNow(pullRemote = true)
             val settings = app.preferences.getSnapshot()
             val strings = stringsFor(settings.language)
+            val isPermanentAuthErr = err != null &&
+                (err.contains("401") || err.contains("403") || err.contains("Anyone") || err.contains("/exec"))
             if (err != null) {
                 if (settings.notifySyncStatus) {
                     ShopNotificationHelper.notifyOnce(
                         context = applicationContext,
-                        dedupKey = "sync_failed",
+                        dedupKey = if (isPermanentAuthErr) "sync_sheets_auth_error" else "sync_failed",
                         title = strings.failedSync,
                         message = err
                     )
                 }
-                return Result.retry()
+                // Never spin WorkManager retries forever on a permanent 401/403 Sheets config error
+                return if (isPermanentAuthErr) Result.success() else Result.retry()
             }
             if (synced > 0 && settings.notifySyncStatus) {
                 val dest = when {
@@ -66,10 +69,14 @@ class SyncWorker(
             if (!sheetsConfigured && !firebaseSignedIn) return@withLock Result.success()
 
             syncDao.resetStuckSyncing(System.currentTimeMillis())
+            if (firebaseSignedIn) {
+                syncDao.retrySheetsAuthFailed(System.currentTimeMillis())
+            }
             val sheetsApi = AppsScriptApi()
             var totalSyncedNow = 0
             var totalPulledNow = 0
             var shouldRetry = false
+            var skipSheets = false
 
             if (firebaseSignedIn && settings.firebaseLastSyncTime == 0L) {
                 val backfill = firebaseRepo.backfillLocalRecordsIfNeeded(db)
@@ -87,16 +94,6 @@ class SyncWorker(
                 val batchUuids = batch.map { it.eventUuid }
                 syncDao.updateStatusBatch(batchUuids, "SYNCING", System.currentTimeMillis())
 
-                var sheetsOk = !sheetsConfigured
-                var sheetsAccepted = batchUuids
-                var sheetsError = ""
-                if (sheetsConfigured) {
-                    val res = sheetsApi.syncBatch(settings.appsScriptUrl, settings.spreadsheetId, batch)
-                    sheetsOk = res.success
-                    sheetsAccepted = res.acceptedEventUuids.ifEmpty { batchUuids }
-                    sheetsError = res.errorMessage
-                }
-
                 var firebaseOk = !firebaseSignedIn
                 var firebaseAccepted = batchUuids
                 var firebaseError = ""
@@ -111,29 +108,46 @@ class SyncWorker(
                     }
                 }
 
-                if (sheetsOk && firebaseOk) {
-                    val acceptedBoth = batchUuids.filter { it in sheetsAccepted && it in firebaseAccepted }
-                    if (acceptedBoth.isNotEmpty()) {
-                        syncDao.updateStatusBatch(acceptedBoth, "SYNCED", System.currentTimeMillis())
-                        totalSyncedNow += acceptedBoth.size
+                var sheetsOk = !sheetsConfigured || skipSheets
+                var sheetsAccepted = batchUuids
+                var sheetsError = ""
+                if (sheetsConfigured && !skipSheets) {
+                    val res = sheetsApi.syncBatch(settings.appsScriptUrl, settings.spreadsheetId, batch)
+                    sheetsOk = res.success
+                    sheetsAccepted = res.acceptedEventUuids.ifEmpty { batchUuids }
+                    sheetsError = res.errorMessage
+                    if (!sheetsOk && (sheetsError.contains("401") || sheetsError.contains("403"))) {
+                        skipSheets = true
                     }
-                    val rejected = batchUuids.filterNot { it in acceptedBoth }
-                    if (rejected.isNotEmpty()) {
-                        syncDao.markFailedBatch(rejected, "Partial destination rejection", System.currentTimeMillis())
+                }
+
+                if (firebaseSignedIn && firebaseOk) {
+                    if (firebaseAccepted.isNotEmpty()) {
+                        syncDao.updateStatusBatch(firebaseAccepted, "SYNCED", System.currentTimeMillis())
+                        totalSyncedNow += firebaseAccepted.size
+                    }
+                    if (!sheetsOk && sheetsError.isNotBlank()) {
+                        prefs.recordSyncStatus(System.currentTimeMillis(), sheetsError)
+                    }
+                } else if (!firebaseSignedIn && sheetsOk) {
+                    if (sheetsAccepted.isNotEmpty()) {
+                        syncDao.updateStatusBatch(sheetsAccepted, "SYNCED", System.currentTimeMillis())
+                        totalSyncedNow += sheetsAccepted.size
                     }
                 } else {
                     val combinedErr = listOfNotNull(
-                        sheetsError.takeIf { !sheetsOk && it.isNotBlank() },
-                        firebaseError.takeIf { !firebaseOk && it.isNotBlank() }
+                        firebaseError.takeIf { !firebaseOk && it.isNotBlank() },
+                        sheetsError.takeIf { !sheetsOk && it.isNotBlank() }
                     ).joinToString(" | ").ifBlank { "Sync failed" }
                     syncDao.markFailedBatch(batchUuids, combinedErr, System.currentTimeMillis())
-                    shouldRetry = true
+                    val isPermanentAuthErr = combinedErr.contains("401") || combinedErr.contains("403")
+                    shouldRetry = !isPermanentAuthErr
                     break
                 }
             }
 
             if (firebaseSignedIn && !shouldRetry) {
-                val pullRes = firebaseRepo.pullAndMergeShopRecords(db, settings.firebaseLastSyncTime)
+                val pullRes = firebaseRepo.pullAndMergeShopRecords(db, settings.firebaseLastSyncTime, prefs)
                 if (pullRes.isSuccess) {
                     totalPulledNow = pullRes.getOrDefault(0)
                 } else {

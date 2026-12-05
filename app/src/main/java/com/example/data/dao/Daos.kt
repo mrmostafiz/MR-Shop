@@ -325,6 +325,9 @@ interface SyncQueueDao {
     @Query("UPDATE sync_queue SET status = 'PENDING', updatedAt = :now WHERE status = 'FAILED'")
     suspend fun retryAllFailed(now: Long)
 
+    @Query("UPDATE sync_queue SET status = 'PENDING', updatedAt = :now WHERE status = 'FAILED' AND (lastError LIKE '%401%' OR lastError LIKE '%403%' OR lastError LIKE '%Sheets%')")
+    suspend fun retrySheetsAuthFailed(now: Long)
+
     @Query("SELECT COUNT(*) FROM sync_queue WHERE entityUuid = :entityUuid AND status IN ('PENDING', 'SYNCING', 'FAILED')")
     suspend fun countUnsyncedForEntity(entityUuid: String): Int
 

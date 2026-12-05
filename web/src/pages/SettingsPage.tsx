@@ -1,6 +1,23 @@
 import { useEffect, useState } from 'react';
 import type { User } from 'firebase/auth';
-import { Cloud, DatabaseBackup, FileSpreadsheet, ImagePlus, Lock, ShieldCheck, SlidersHorizontal, Sparkles, Store, Trash2 } from 'lucide-react';
+import {
+  Cloud,
+  DatabaseBackup,
+  FileSpreadsheet,
+  ImagePlus,
+  KeyRound,
+  Lock,
+  LogOut,
+  Pencil,
+  ShieldCheck,
+  SlidersHorizontal,
+  Sparkles,
+  Store,
+  Trash2,
+  UserCheck,
+  UserPlus,
+  Users,
+} from 'lucide-react';
 import { signInWithGoogleWeb, signOutFirebaseWeb } from '../sync/firebase';
 import { clearWebAiConfig, getWebAiConfig, saveWebAiConfig } from '../ai/businessAi';
 import { pingAppsScript } from '../sync/appsScript';
@@ -11,7 +28,7 @@ import {
   parsePlainBackupJson,
 } from '../utils/backup';
 import { formatDateTime, type WebStrings } from '../i18n/strings';
-import type { LanguageCode, ShopSettings, ShopState } from '../types';
+import type { AccountRole, LanguageCode, ShopAccount, ShopSettings, ShopState } from '../types';
 
 const LOGO_MAX_CHARS = 22000;
 
@@ -61,6 +78,7 @@ interface Props {
   state: ShopState;
   t: WebStrings;
   firebaseUser: User | null;
+  currentAccount: ShopAccount | null;
   pendingCount: number;
   syncing: boolean;
   syncNotice: string;
@@ -83,12 +101,29 @@ interface Props {
   onPullCloud: () => void;
   onRestoreState: (incoming: Partial<ShopState>) => void;
   onLockNow: () => void;
+  onLogoutAccount: () => void;
+  onChangeOwnPassword: (
+    currentPassword: string,
+    newPassword: string,
+    optionalNewPin?: string
+  ) => Promise<{ ok: boolean; error?: string }>;
+  onSaveStaffAccount: (input: {
+    uuid?: string;
+    username: string;
+    fullName: string;
+    role: AccountRole;
+    password?: string;
+    pin?: string;
+    isActive: boolean;
+  }) => Promise<{ ok: boolean; error?: string }>;
+  onDeleteStaffAccount: (uuid: string) => { ok: boolean; error?: string };
 }
 
 export function SettingsPage({
   state,
   t,
   firebaseUser,
+  currentAccount,
   pendingCount,
   syncing,
   syncNotice,
@@ -99,6 +134,10 @@ export function SettingsPage({
   onPullCloud,
   onRestoreState,
   onLockNow,
+  onLogoutAccount,
+  onChangeOwnPassword,
+  onSaveStaffAccount,
+  onDeleteStaffAccount,
 }: Props) {
   const [shopName, setShopName] = useState(state.settings.shopName);
   const [shopPhone, setShopPhone] = useState(state.settings.shopPhone);
@@ -126,6 +165,24 @@ export function SettingsPage({
   const [aiDebugToken, setAiDebugToken] = useState(() => getWebAiConfig().appCheckDebugToken);
   const [aiSiteKey, setAiSiteKey] = useState(() => getWebAiConfig().recaptchaSiteKey);
   const [aiSavedMsg, setAiSavedMsg] = useState('');
+
+  // Account & Password state
+  const [curPw, setCurPw] = useState('');
+  const [nextPw, setNextPw] = useState('');
+  const [confirmPw, setConfirmPw] = useState('');
+  const [nextAccPin, setNextAccPin] = useState('');
+  const [pwMsg, setPwMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  // Staff Account Form state (Admin only)
+  const [staffEditorOpen, setStaffEditorOpen] = useState(false);
+  const [editingStaffUuid, setEditingStaffUuid] = useState<string | undefined>(undefined);
+  const [staffUsername, setStaffUsername] = useState('');
+  const [staffFullName, setStaffFullName] = useState('');
+  const [staffRole, setStaffRole] = useState<AccountRole>('CASHIER');
+  const [staffPassword, setStaffPassword] = useState('');
+  const [staffPin, setStaffPin] = useState('');
+  const [staffActive, setStaffActive] = useState(true);
+  const [staffMsg, setStaffMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   useEffect(() => {
     setShopName(state.settings.shopName);
@@ -211,8 +268,367 @@ export function SettingsPage({
     setNewPin('');
   }
 
+  function roleLabel(role: AccountRole): string {
+    if (role === 'ADMINISTRATOR') return t.roleAdminLabel;
+    if (role === 'MANAGER') return t.roleManagerLabel;
+    return t.roleCashierLabel;
+  }
+
+  async function handleChangePasswordSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setPwMsg(null);
+    if (nextPw.length < 6) {
+      setPwMsg({ ok: false, text: t.passwordTooShortMsg });
+      return;
+    }
+    if (nextPw !== confirmPw) {
+      setPwMsg({ ok: false, text: t.passwordMismatchMsg });
+      return;
+    }
+    const res = await onChangeOwnPassword(curPw, nextPw, nextAccPin);
+    if (!res.ok) {
+      const msg =
+        res.error === 'INVALID_CURRENT_PASSWORD'
+          ? t.invalidCredentialsMsg
+          : res.error === 'PASSWORD_TOO_SHORT'
+            ? t.passwordTooShortMsg
+            : res.error || t.invalidCredentialsMsg;
+      setPwMsg({ ok: false, text: msg });
+      return;
+    }
+    setCurPw('');
+    setNextPw('');
+    setConfirmPw('');
+    setNextAccPin('');
+    setPwMsg({ ok: true, text: t.passwordUpdatedMsg });
+  }
+
+  function openNewStaffEditor() {
+    setEditingStaffUuid(undefined);
+    setStaffUsername('');
+    setStaffFullName('');
+    setStaffRole('CASHIER');
+    setStaffPassword('');
+    setStaffPin('');
+    setStaffActive(true);
+    setStaffMsg(null);
+    setStaffEditorOpen(true);
+  }
+
+  function openEditStaffEditor(acc: ShopAccount) {
+    setEditingStaffUuid(acc.uuid);
+    setStaffUsername(acc.username);
+    setStaffFullName(acc.fullName);
+    setStaffRole(acc.role);
+    setStaffPassword('');
+    setStaffPin('');
+    setStaffActive(acc.isActive);
+    setStaffMsg(null);
+    setStaffEditorOpen(true);
+  }
+
+  async function handleSaveStaff(e: React.FormEvent) {
+    e.preventDefault();
+    setStaffMsg(null);
+    const res = await onSaveStaffAccount({
+      uuid: editingStaffUuid,
+      username: staffUsername,
+      fullName: staffFullName,
+      role: staffRole,
+      password: staffPassword,
+      pin: staffPin,
+      isActive: staffActive,
+    });
+    if (!res.ok) {
+      const errMap: Record<string, string> = {
+        USERNAME_REQUIRED: t.usernameRequiredMsg,
+        USERNAME_TAKEN: t.usernameTakenMsg,
+        PASSWORD_TOO_SHORT: t.passwordTooShortMsg,
+        CANNOT_DISABLE_SELF: t.cannotDeleteSelfMsg,
+      };
+      setStaffMsg({ ok: false, text: errMap[res.error ?? ''] || res.error || 'Error' });
+      return;
+    }
+    setStaffEditorOpen(false);
+    setStaffMsg({ ok: true, text: t.staffSavedMsg });
+  }
+
   return (
     <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+      {/* Account & Security (Web & PC Login) */}
+      <div className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm space-y-4 text-xs lg:col-span-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-100 pb-3">
+          <div className="flex items-center gap-2">
+            <UserCheck className="h-5 w-5 text-[#1565C0]" />
+            <h2 className="text-sm font-extrabold text-[#0D2B5C]">{t.accountSecurityTitle}</h2>
+          </div>
+          {currentAccount && (
+            <button
+              type="button"
+              onClick={onLogoutAccount}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-red-50 px-3.5 py-2 font-bold text-[#E02424] hover:bg-red-100"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              <span>{t.logoutAccountLabel}</span>
+            </button>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+          {/* Active account & Change Password */}
+          <div className="space-y-3">
+            {currentAccount && (
+              <div className="flex items-center justify-between rounded-xl bg-blue-50/70 px-3.5 py-3">
+                <div>
+                  <p className="text-[11px] font-semibold text-gray-500">{t.signedInAsLabel}</p>
+                  <p className="text-sm font-extrabold text-[#0D2B5C]">
+                    {currentAccount.fullName}{' '}
+                    <span className="font-mono-num text-xs font-semibold text-[#1565C0]">
+                      @{currentAccount.username}
+                    </span>
+                  </p>
+                </div>
+                <span className="rounded-full bg-[#1565C0] px-2.5 py-1 text-[10px] font-extrabold text-white">
+                  {roleLabel(currentAccount.role)}
+                </span>
+              </div>
+            )}
+
+            <form onSubmit={handleChangePasswordSubmit} className="space-y-2.5 rounded-xl border border-gray-100 bg-gray-50/50 p-3.5">
+              <div className="flex items-center gap-1.5 font-bold text-[#0D2B5C]">
+                <KeyRound className="h-4 w-4 text-[#1565C0]" />
+                <span>{t.changePasswordTitle}</span>
+              </div>
+              <input
+                type="password"
+                required
+                placeholder={t.currentPasswordLabel}
+                value={curPw}
+                onChange={(e) => setCurPw(e.target.value)}
+                className="w-full rounded-xl border border-gray-300 bg-white px-3 py-2"
+              />
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  placeholder={t.newPasswordLabel}
+                  value={nextPw}
+                  onChange={(e) => setNextPw(e.target.value)}
+                  className="w-full rounded-xl border border-gray-300 bg-white px-3 py-2"
+                />
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  placeholder={t.confirmPasswordLabel}
+                  value={confirmPw}
+                  onChange={(e) => setConfirmPw(e.target.value)}
+                  className="w-full rounded-xl border border-gray-300 bg-white px-3 py-2"
+                />
+              </div>
+              <input
+                type="password"
+                inputMode="numeric"
+                maxLength={8}
+                placeholder={t.optionalPinLabel}
+                value={nextAccPin}
+                onChange={(e) => setNextAccPin(e.target.value)}
+                className="w-full rounded-xl border border-gray-300 bg-white px-3 py-2 font-mono-num"
+              />
+              <div className="flex items-center gap-2">
+                <button
+                  type="submit"
+                  className="rounded-xl bg-[#1565C0] px-4 py-2 font-bold text-white hover:bg-[#0D2B5C]"
+                >
+                  {t.updatePasswordButton}
+                </button>
+                {pwMsg && (
+                  <span
+                    className={`font-semibold ${
+                      pwMsg.ok ? 'text-emerald-700' : 'text-[#E02424]'
+                    }`}
+                  >
+                    {pwMsg.text}
+                  </span>
+                )}
+              </div>
+            </form>
+          </div>
+
+          {/* Staff Accounts (Administrator) */}
+          <div className="space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-1.5 font-bold text-[#0D2B5C]">
+                <Users className="h-4 w-4 text-[#1565C0]" />
+                <span>{t.staffAccountsTitle}</span>
+              </div>
+              {currentAccount?.role === 'ADMINISTRATOR' && (
+                <button
+                  type="button"
+                  onClick={openNewStaffEditor}
+                  className="inline-flex items-center gap-1 rounded-xl bg-[#FFC400] px-3 py-1.5 font-extrabold text-[#0D2B5C] hover:bg-[#E5AE00]"
+                >
+                  <UserPlus className="h-3.5 w-3.5" />
+                  <span>{t.addStaffAccountLabel}</span>
+                </button>
+              )}
+            </div>
+
+            <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+              {(state.accounts ?? []).map((acc) => {
+                const isSelf = acc.uuid === currentAccount?.uuid;
+                return (
+                  <div
+                    key={acc.uuid}
+                    className="flex items-center justify-between gap-2 rounded-xl border border-gray-200 bg-white px-3 py-2.5"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="truncate font-bold text-[#0D2B5C]">{acc.fullName}</span>
+                        <span className="font-mono-num text-[11px] text-gray-500">
+                          @{acc.username}
+                        </span>
+                        <span className="rounded-md bg-blue-50 px-1.5 py-0.5 text-[10px] font-bold text-[#1565C0]">
+                          {roleLabel(acc.role)}
+                        </span>
+                        <span
+                          className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
+                            acc.isActive
+                              ? 'bg-emerald-50 text-emerald-700'
+                              : 'bg-red-50 text-red-700'
+                          }`}
+                        >
+                          {acc.isActive ? t.activeStatusLabel : t.disabledStatusLabel}
+                        </span>
+                      </div>
+                    </div>
+                    {currentAccount?.role === 'ADMINISTRATOR' && (
+                      <div className="flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => openEditStaffEditor(acc)}
+                          className="rounded-lg bg-gray-100 p-1.5 text-gray-700 hover:bg-blue-50 hover:text-[#1565C0]"
+                          title={t.edit}
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                        {!isSelf && (
+                          <button
+                            type="button"
+                            onClick={() => onDeleteStaffAccount(acc.uuid)}
+                            className="rounded-lg bg-red-50 p-1.5 text-red-600 hover:bg-red-100"
+                            title={t.delete}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            {staffMsg && !staffEditorOpen && (
+              <p
+                className={`rounded-lg px-3 py-1.5 font-semibold ${
+                  staffMsg.ok ? 'bg-emerald-50 text-emerald-800' : 'bg-red-50 text-red-700'
+                }`}
+              >
+                {staffMsg.text}
+              </p>
+            )}
+
+            {staffEditorOpen && currentAccount?.role === 'ADMINISTRATOR' && (
+              <form
+                onSubmit={handleSaveStaff}
+                className="space-y-2.5 rounded-xl border border-blue-200 bg-blue-50/40 p-3.5"
+              >
+                <p className="font-extrabold text-[#0D2B5C]">
+                  {editingStaffUuid ? t.editStaffAccountLabel : t.addStaffAccountLabel}
+                </p>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <input
+                    required
+                    placeholder={t.usernameLabel}
+                    value={staffUsername}
+                    onChange={(e) => setStaffUsername(e.target.value)}
+                    className="rounded-xl border border-gray-300 bg-white px-3 py-2"
+                  />
+                  <input
+                    required
+                    placeholder={t.fullNameLabel}
+                    value={staffFullName}
+                    onChange={(e) => setStaffFullName(e.target.value)}
+                    className="rounded-xl border border-gray-300 bg-white px-3 py-2"
+                  />
+                </div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  <select
+                    value={staffRole}
+                    onChange={(e) => setStaffRole(e.target.value as AccountRole)}
+                    className="rounded-xl border border-gray-300 bg-white px-3 py-2"
+                  >
+                    <option value="ADMINISTRATOR">{t.roleAdminLabel}</option>
+                    <option value="MANAGER">{t.roleManagerLabel}</option>
+                    <option value="CASHIER">{t.roleCashierLabel}</option>
+                  </select>
+                  <input
+                    type="password"
+                    required={!editingStaffUuid}
+                    placeholder={
+                      editingStaffUuid ? `${t.passwordLabel} (blank = keep)` : t.newPasswordLabel
+                    }
+                    value={staffPassword}
+                    onChange={(e) => setStaffPassword(e.target.value)}
+                    className="rounded-xl border border-gray-300 bg-white px-3 py-2"
+                  />
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    maxLength={8}
+                    placeholder={t.optionalPinLabel}
+                    value={staffPin}
+                    onChange={(e) => setStaffPin(e.target.value)}
+                    className="rounded-xl border border-gray-300 bg-white px-3 py-2 font-mono-num"
+                  />
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="inline-flex cursor-pointer items-center gap-2 font-semibold text-gray-700">
+                    <input
+                      type="checkbox"
+                      checked={staffActive}
+                      onChange={(e) => setStaffActive(e.target.checked)}
+                      className="h-4 w-4 accent-[#1565C0]"
+                    />
+                    <span>{t.activeStatusLabel}</span>
+                  </label>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setStaffEditorOpen(false)}
+                      className="rounded-xl border border-gray-300 bg-white px-3 py-1.5 font-bold text-gray-700"
+                    >
+                      {t.cancel}
+                    </button>
+                    <button
+                      type="submit"
+                      className="rounded-xl bg-[#1565C0] px-4 py-1.5 font-bold text-white"
+                    >
+                      {t.save}
+                    </button>
+                  </div>
+                </div>
+                {staffMsg && (
+                  <p className="font-semibold text-[#E02424]">{staffMsg.text}</p>
+                )}
+              </form>
+            )}
+          </div>
+        </div>
+      </div>
+
       {/* Firebase Cloud Sync */}
       <div className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm space-y-3 text-xs">
         <div className="flex items-center gap-2 border-b border-gray-100 pb-3">
@@ -318,6 +734,24 @@ export function SettingsPage({
           >
             {t.testConnection}
           </button>
+          {state.settings.appsScriptUrl && (
+            <button
+              type="button"
+              onClick={() => {
+                setAppsScriptUrl('');
+                setSpreadsheetId('');
+                onUpdateSettings({ appsScriptUrl: '', spreadsheetId: '' });
+                setPingMessage(
+                  state.settings.language === 'bn'
+                    ? 'Google Sheets সংযোগ বিচ্ছিন্ন করা হয়েছে।'
+                    : 'Google Sheets disconnected.'
+                );
+              }}
+              className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2 font-bold text-[#E02424] hover:bg-red-100"
+            >
+              {state.settings.language === 'bn' ? 'ডিসকানেক্ট' : 'Disconnect'}
+            </button>
+          )}
         </div>
         {pingMessage && <p className="rounded-lg bg-gray-100 px-3 py-2 text-gray-700">{pingMessage}</p>}
       </div>

@@ -104,21 +104,26 @@ object PdfAndExportHelper {
             color = Color.parseColor("#D1D5DB")
             strokeWidth = 1f
         }
-        val tableHeaderBg = Paint().apply { color = Color.parseColor("#EFF6FF") }
+        val tableHeaderBg = Paint().apply { color = Color.argb(175, 239, 246, 255) }
 
         val logoBitmap = rememberLogoBitmapOrNull(context, settings.shopLogoUri)
         val qrBitmap = ImageCompressionHelper.generateQrBitmap(settings.facebookPageUrl, 240)
 
-        // Centered Shop Logo Watermark behind body
+        // 3-Column Header: Left = Shop Logo, Center = Shop Info, Right = Facebook Page QR
+        val headerHeight = 108f
+
+        // Centered Shop Logo Watermark behind body (clear ~22% opacity in white body space)
         if (logoBitmap != null && !logoBitmap.isRecycled) {
-            val wmMax = 240f
+            val wmMax = 300f
             val ratio = minOf(wmMax / logoBitmap.width.toFloat(), wmMax / logoBitmap.height.toFloat())
             val wmW = logoBitmap.width * ratio
             val wmH = logoBitmap.height * ratio
+            val bodyTop = headerHeight + 16f
+            val bodyBottom = pageHeight - 64f
             val cx = (pageWidth - wmW) / 2f
-            val cy = (pageHeight * 0.54f) - (wmH / 2f)
+            val cy = bodyTop + ((bodyBottom - bodyTop) - wmH) / 2f
             val wmPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-                alpha = 22
+                alpha = 56
             }
             canvas.drawBitmap(
                 logoBitmap,
@@ -127,9 +132,6 @@ object PdfAndExportHelper {
                 wmPaint
             )
         }
-
-        // 3-Column Header: Left = Shop Logo, Center = Shop Info, Right = Facebook Page QR
-        val headerHeight = 108f
         canvas.drawRect(0f, 0f, pageWidth.toFloat(), headerHeight, headerBg)
 
         if (logoBitmap != null && !logoBitmap.isRecycled) {

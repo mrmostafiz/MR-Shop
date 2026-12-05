@@ -378,6 +378,37 @@ fun ProfileSettingsScreen(
                         } else strings.neverSynced
                         Text("${strings.lastSync}: $lastSyncText", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
+                        val hasSheetsError = settings.appsScriptUrl.isNotBlank() && (
+                            settings.lastSyncMessage.contains("401") ||
+                                settings.lastSyncMessage.contains("403") ||
+                                settings.lastSyncMessage.contains("HTTP", ignoreCase = true) ||
+                                settings.lastSyncMessage.contains("Anyone", ignoreCase = true) ||
+                                settings.lastSyncMessage.contains("failed", ignoreCase = true)
+                            )
+                        if (hasSheetsError) {
+                            Surface(
+                                color = ExpenseCoralSoft,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.padding(10.dp)
+                                ) {
+                                    Text(
+                                        text = settings.lastSyncMessage,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = ExpenseCoral,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    TextButton(onClick = onDisconnectSheets) {
+                                        Text(strings.disconnect, color = ExpenseCoral, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
+
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                             Button(
                                 onClick = onSyncNow,

@@ -6,18 +6,41 @@ export interface PingResult {
   spreadsheetName?: string;
 }
 
+export function formatSheetsHttpError(status: number, bodyText: string): string {
+  if (status === 401 || status === 403) {
+    return `Google Sheets HTTP ${status} — Apps Script Deploy-এ 'Who has access: Anyone' সেট করুন`;
+  }
+  const trimmed = bodyText.trimStart();
+  if (/^<!doctype|^<html/i.test(trimmed)) {
+    return `Google Sheets HTTP ${status || 401} — Apps Script 'Who has access: Anyone' চেক করুন`;
+  }
+  return `Google Sheets HTTP ${status}`;
+}
+
 export async function pingAppsScript(webAppUrl: string, spreadsheetId: string): Promise<PingResult> {
-  if (!webAppUrl || !webAppUrl.startsWith('https://')) {
+  const cleanUrl = webAppUrl.trim();
+  if (!cleanUrl || !cleanUrl.startsWith('https://')) {
     return { success: false, message: 'Invalid Apps Script HTTPS URL' };
   }
+  if (/\/dev(\?|$)/.test(cleanUrl)) {
+    return { success: false, message: 'Use deployed /exec URL instead of /dev' };
+  }
   try {
-    const res = await fetch(webAppUrl, {
+    const res = await fetch(cleanUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify({ action: 'ping', spreadsheetId }),
+      body: JSON.stringify({ action: 'ping', spreadsheetId: spreadsheetId.trim() }),
     });
     const text = await res.text();
-    const json = JSON.parse(text) as { ok?: boolean; message?: string; spreadsheetName?: string; error?: string };
+    if (!res.ok) {
+      return { success: false, message: formatSheetsHttpError(res.status, text) };
+    }
+    let json: { ok?: boolean; message?: string; spreadsheetName?: string; error?: string };
+    try {
+      json = JSON.parse(text);
+    } catch {
+      return { success: false, message: formatSheetsHttpError(res.status, text) };
+    }
     if (json.ok) {
       return {
         success: true,
@@ -40,12 +63,13 @@ export async function syncBatchToAppsScript(
   events: SyncQueueEvent[]
 ): Promise<{ success: boolean; acceptedUuids: string[]; error?: string }> {
   if (events.length === 0) return { success: true, acceptedUuids: [] };
-  if (!webAppUrl) return { success: false, acceptedUuids: [], error: 'Apps Script URL not configured' };
+  const cleanUrl = webAppUrl.trim();
+  if (!cleanUrl) return { success: false, acceptedUuids: [], error: 'Apps Script URL not configured' };
 
   try {
     const payload = {
       action: 'syncBatch',
-      spreadsheetId,
+      spreadsheetId: spreadsheetId.trim(),
       events: events.map((ev) => ({
         eventUuid: ev.eventUuid,
         entityType: ev.entityType,
@@ -57,13 +81,29 @@ export async function syncBatchToAppsScript(
         updatedAt: ev.updatedAt,
       })),
     };
-    const res = await fetch(webAppUrl, {
+    const res = await fetch(cleanUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
       body: JSON.stringify(payload),
     });
     const text = await res.text();
-    const json = JSON.parse(text) as { ok?: boolean; acceptedUuids?: string[]; error?: string };
+    if (!res.ok) {
+      return {
+        success: false,
+        acceptedUuids: [],
+        error: formatSheetsHttpError(res.status, text),
+      };
+    }
+    let json: { ok?: boolean; acceptedUuids?: string[]; error?: string };
+    try {
+      json = JSON.parse(text);
+    } catch {
+      return {
+        success: false,
+        acceptedUuids: [],
+        error: formatSheetsHttpError(res.status, text),
+      };
+    }
     if (!json.ok) {
       return { success: false, acceptedUuids: [], error: json.error || 'Sync rejected by Apps Script' };
     }

@@ -672,7 +672,11 @@ class MainViewModel(val repository: ShopRepository) : ViewModel() {
     fun disconnectGoogleSheets() {
         viewModelScope.launch {
             repository.prefs.disconnectGoogleSheets()
+            repository.retryFailedSyncs()
             _connectionTestResult.value = null
+            if (settings.value.firebaseUid.isNotBlank()) {
+                repository.pushPendingDeltaNow(pullRemote = true)
+            }
         }
     }
 

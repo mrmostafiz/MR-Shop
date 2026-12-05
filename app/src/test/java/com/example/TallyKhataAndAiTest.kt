@@ -12,11 +12,13 @@ import com.example.data.entities.ProductEntity
 import com.example.data.entities.SaleEntity
 import com.example.data.entities.SaleItemEntity
 import com.example.data.entities.SupplierEntity
+import com.example.data.entities.SyncQueueEntity
 import com.example.data.entities.TallyEntryEntity
 import com.example.data.entities.TallyPersonEntity
 import com.example.data.repository.AuthResult
 import com.example.data.repository.ShopRepository
 import com.example.sync.SyncManager
+import com.example.sync.api.AppsScriptApi
 import com.example.sync.firebase.FirebaseSyncRepository
 import com.example.sync.firebase.ShopRecordCloud
 import com.example.sync.queue.SyncPayloadMapper
@@ -499,5 +501,60 @@ class TallyKhataAndAiTest {
         assertEquals(3, posVm.uiState.value.cart.single().quantity)
         posVm.setQuantity(42L, 9, allowNegativeStock = true)
         assertEquals(9, posVm.uiState.value.cart.single().quantity)
+    }
+
+    @Test
+    fun `v1_7_0 syncQueue retrySheetsAuthFailed recovers 401 errors, AppsScriptApi validates URLs, and watermark PDF renders cleanly`() = runTest {
+        val now = 1_760_000_000_000L
+        val qDao = db.syncQueueDao()
+        qDao.insert(
+            SyncQueueEntity(
+                eventUuid = "ev-401",
+                entityType = "PRODUCTS",
+                entityUuid = "p1",
+                operation = "UPSERT",
+                payloadJson = "{}",
+                userId = "u1",
+                status = "FAILED",
+                retryCount = 3,
+                lastError = "HTTP 401",
+                createdAt = now,
+                updatedAt = now
+            )
+        )
+        qDao.insert(
+            SyncQueueEntity(
+                eventUuid = "ev-other",
+                entityType = "PRODUCTS",
+                entityUuid = "p2",
+                operation = "UPSERT",
+                payloadJson = "{}",
+                userId = "u1",
+                status = "FAILED",
+                retryCount = 1,
+                lastError = "Timeout",
+                createdAt = now,
+                updatedAt = now
+            )
+        )
+
+        qDao.retrySheetsAuthFailed(now + 1000L)
+        val batch = qDao.getPendingBatch(10)
+        assertEquals(2, batch.size)
+        assertEquals("PENDING", batch.first { it.eventUuid == "ev-401" }.status)
+        assertEquals("FAILED", batch.first { it.eventUuid == "ev-other" }.status)
+
+        val api = AppsScriptApi()
+        val devPing = api.ping("https://script.google.com/macros/s/test/dev", "")
+        assertEquals(false, devPing.success)
+        assertTrue(devPing.message.contains("/exec"))
+
+        val badScheme = api.ping("http://example.com/exec", "")
+        assertEquals(false, badScheme.success)
+
+        // Verify shop logo data URL decodes cleanly for centered invoice watermark rendering
+        val sampleLogo = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+        val decodedLogo = ImageCompressionHelper.loadBitmapFromUriOrDataUrl(context, sampleLogo)
+        assertTrue(decodedLogo != null && decodedLogo.width >= 1 && decodedLogo.height >= 1)
     }
 }

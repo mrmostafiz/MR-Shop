@@ -250,6 +250,21 @@ export interface ShopSettings {
   dismissedLowStockSignature: string;
 }
 
+export type AccountRole = 'ADMINISTRATOR' | 'MANAGER' | 'CASHIER';
+
+export interface ShopAccount {
+  uuid: string;
+  username: string;
+  fullName: string;
+  role: AccountRole;
+  passwordHash: string;
+  pinHash: string;
+  mustChangePassword: boolean;
+  isActive: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
 export interface ShopState {
   products: Product[];
   customers: Customer[];
@@ -262,5 +277,6 @@ export interface ShopState {
   tallyPersons: TallyPerson[];
   tallyEntries: TallyEntry[];
   syncQueue: SyncQueueEvent[];
+  accounts?: ShopAccount[];
   settings: ShopSettings;
 }
