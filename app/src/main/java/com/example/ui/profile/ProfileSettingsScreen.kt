@@ -707,8 +707,8 @@ fun ProfileSettingsScreen(
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                         singleLine = true
                     )
-                    if (!pinError.isNullOrBlank()) {
-                        Text(pinError!!, color = ExpenseCoral, style = MaterialTheme.typography.bodySmall)
+                    pinError?.takeIf { it.isNotBlank() }?.let { msg ->
+                        Text(msg, color = ExpenseCoral, style = MaterialTheme.typography.bodySmall)
                     }
                 }
             },
@@ -1030,7 +1030,7 @@ fun ProfileSettingsScreen(
                     OutlinedTextField(value = curPass, onValueChange = { curPass = it; err = null }, label = { Text(strings.currentPassword) }, visualTransformation = PasswordVisualTransformation(), singleLine = true)
                     OutlinedTextField(value = newPass, onValueChange = { newPass = it; err = null }, label = { Text(strings.newPassword) }, visualTransformation = PasswordVisualTransformation(), singleLine = true)
                     OutlinedTextField(value = confPass, onValueChange = { confPass = it; err = null }, label = { Text(strings.confirmPassword) }, visualTransformation = PasswordVisualTransformation(), singleLine = true)
-                    if (err != null) Text(err!!, color = ExpenseCoral, style = MaterialTheme.typography.bodySmall)
+                    err?.let { msg -> Text(msg, color = ExpenseCoral, style = MaterialTheme.typography.bodySmall) }
                 }
             },
             confirmButton = {

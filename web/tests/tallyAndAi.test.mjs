@@ -567,3 +567,14 @@ test('v1.8.0 event-driven sync skips idle polls when nothing changed and pushes 
   assert.equal(merged.merged, state);
 });
 
+test('v1.9.1 payment method localization handles cross-platform aliases cleanly', () => {
+  assert.equal(localizePaymentMethod('CASH', '', 'bn'), 'ক্যাশ');
+  assert.equal(localizePaymentMethod('CASH', '', 'en'), 'Cash');
+  assert.equal(localizePaymentMethod('NAGAD', '', 'bn'), 'নগদ');
+  assert.equal(localizePaymentMethod('NAGAD', '', 'en'), 'Nagad');
+  assert.equal(localizePaymentMethod('BANK', '', 'bn'), 'ব্যাংক');
+  assert.equal(localizePaymentMethod('BANK_TRANSFER', '', 'en'), 'Bank');
+  assert.equal(localizePaymentMethod('OTHER', '', 'bn'), 'অন্যান্য');
+  assert.equal(localizePaymentMethod('CUSTOM', 'Upay', 'bn'), 'Upay');
+});
+

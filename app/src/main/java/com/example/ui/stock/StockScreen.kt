@@ -36,6 +36,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
@@ -342,7 +343,7 @@ fun StockScreen(
                             readOnly = true,
                             label = { Text(strings.productName) },
                             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = productExpanded) },
-                            modifier = Modifier.menuAnchor().fillMaxWidth()
+                            modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable).fillMaxWidth()
                         )
                         ExposedDropdownMenu(
                             expanded = productExpanded,
@@ -415,7 +416,7 @@ fun StockScreen(
                                 onValueChange = {},
                                 readOnly = true,
                                 trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = supplierExpanded) },
-                                modifier = Modifier.menuAnchor().fillMaxWidth()
+                                modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable).fillMaxWidth()
                             )
                             ExposedDropdownMenu(
                                 expanded = supplierExpanded,
@@ -452,8 +453,8 @@ fun StockScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
 
-                    if (errorMsg != null) {
-                        Text(errorMsg!!, color = ExpenseCoral, style = MaterialTheme.typography.bodySmall)
+                    errorMsg?.let { msg ->
+                        Text(msg, color = ExpenseCoral, style = MaterialTheme.typography.bodySmall)
                     }
                 }
             },

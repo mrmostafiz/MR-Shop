@@ -3,7 +3,7 @@ import type { User } from 'firebase/auth';
 import { createDefaultState, loadShopState, saveShopState } from '../db/storage';
 import {
   decideAutoSync,
-  pullShopRecordsFromFirestore,
+  fetchShopRecordsFromFirestore,
   pushSyncQueueToFirestore,
   mergeCloudDocsIntoState,
   subscribeShopRecordsDelta,
@@ -325,79 +325,86 @@ export function useShopStore() {
       notes: string;
     }): Sale | null => {
       if (params.cart.length === 0) return null;
-      let createdSale: Sale | null = null;
+
+      const snapshot = stateRef.current;
+      const now = Date.now();
+      const saleUuid = uid();
+      const datePrefix = `INV-${new Date(now).toISOString().slice(2, 10).replace(/-/g, '')}-`;
+      const existingInvoices = new Set(snapshot.sales.map((s) => s.invoiceNumber));
+      let seq = snapshot.sales.length + 1;
+      let invoiceNumber = `${datePrefix}${String(seq).padStart(4, '0')}`;
+      while (existingInvoices.has(invoiceNumber)) {
+        seq += 1;
+        invoiceNumber = `${datePrefix}${String(seq).padStart(4, '0')}`;
+      }
+
+      const savedCustomerSnap = params.customerUuid
+        ? snapshot.customers.find((c) => c.uuid === params.customerUuid && !c.isDefault)
+        : undefined;
+      const defaultWalkInSnap = snapshot.customers.find((c) => c.isDefault);
+      const invoiceLang = snapshot.settings.invoiceLanguage ?? snapshot.settings.language ?? 'bn';
+      const fallbackWalkInName = invoiceLang === 'bn' ? 'সাধারণ ক্রেতা' : 'Walk-in Customer';
+      const resolvedCustomerName = savedCustomerSnap
+        ? savedCustomerSnap.name
+        : params.walkInCustomerName?.trim() || fallbackWalkInName;
+      const resolvedCustomerPhone = savedCustomerSnap?.phone ?? '';
+
+      const items: SaleItem[] = params.cart.map((line) => {
+        const lineTotal = line.unitPrice * line.quantity;
+        const lineCost = line.product.purchasePrice * line.quantity;
+        return {
+          uuid: uid(),
+          saleUuid,
+          productUuid: line.product.uuid,
+          productName: line.product.name,
+          sku: line.product.sku,
+          quantity: line.quantity,
+          unitPrice: line.unitPrice,
+          purchasePrice: line.product.purchasePrice,
+          discount: 0,
+          lineTotal,
+          lineProfit: lineTotal - lineCost,
+          warrantyPeriod: line.product.warrantyPeriod,
+          serialOrImei: line.product.serialOrImei,
+        };
+      });
+
+      const subtotal = items.reduce((sum, i) => sum + i.lineTotal, 0);
+      const discount = Math.max(0, Math.min(subtotal, params.discountAmount));
+      const grandTotal = Math.max(0, subtotal - discount);
+      const paid = Math.max(0, Math.min(grandTotal, params.paidAmount));
+      const due = Math.max(0, grandTotal - paid);
+      const totalPurchaseCost = items.reduce((sum, i) => sum + i.purchasePrice * i.quantity, 0);
+      const grossProfit = grandTotal - totalPurchaseCost;
+
+      const customerToLinkUuid = (savedCustomerSnap ?? (due > 0 ? defaultWalkInSnap : undefined))?.uuid ?? '';
+
+      const sale: Sale = {
+        uuid: saleUuid,
+        invoiceNumber,
+        customerUuid: customerToLinkUuid,
+        customerName: resolvedCustomerName,
+        customerPhone: resolvedCustomerPhone,
+        subtotal,
+        discountAmount: discount,
+        grandTotal,
+        paidAmount: paid,
+        dueAmount: due,
+        totalPurchaseCost,
+        grossProfit,
+        paymentMethod: params.paymentMethod,
+        customPaymentMethod: params.customPaymentMethod,
+        notes: params.notes,
+        userId: snapshot.settings.operatorName,
+        userName: snapshot.settings.operatorName,
+        saleDate: now,
+        createdAt: now,
+        updatedAt: now,
+        items,
+        syncStatus: 'PENDING',
+      };
 
       setState((prev) => {
-        const now = Date.now();
-        const saleUuid = uid();
-        const invoiceNumber = `INV-${new Date(now).toISOString().slice(2, 10).replace(/-/g, '')}-${String(prev.sales.length + 1).padStart(4, '0')}`;
-        const savedCustomer = params.customerUuid
-          ? prev.customers.find((c) => c.uuid === params.customerUuid && !c.isDefault)
-          : undefined;
-        const defaultWalkInCustomer = prev.customers.find((c) => c.isDefault);
-        const invoiceLang = prev.settings.invoiceLanguage ?? prev.settings.language ?? 'bn';
-        const fallbackWalkInName = invoiceLang === 'bn' ? 'সাধারণ ক্রেতা' : 'Walk-in Customer';
-        const resolvedCustomerName = savedCustomer
-          ? savedCustomer.name
-          : params.walkInCustomerName?.trim() || fallbackWalkInName;
-        const resolvedCustomerPhone = savedCustomer?.phone ?? '';
-
-        const items: SaleItem[] = params.cart.map((line) => {
-          const lineTotal = line.unitPrice * line.quantity;
-          const lineCost = line.product.purchasePrice * line.quantity;
-          return {
-            uuid: uid(),
-            saleUuid,
-            productUuid: line.product.uuid,
-            productName: line.product.name,
-            sku: line.product.sku,
-            quantity: line.quantity,
-            unitPrice: line.unitPrice,
-            purchasePrice: line.product.purchasePrice,
-            discount: 0,
-            lineTotal,
-            lineProfit: lineTotal - lineCost,
-            warrantyPeriod: line.product.warrantyPeriod,
-            serialOrImei: line.product.serialOrImei,
-          };
-        });
-
-        const subtotal = items.reduce((sum, i) => sum + i.lineTotal, 0);
-        const discount = Math.max(0, Math.min(subtotal, params.discountAmount));
-        const grandTotal = Math.max(0, subtotal - discount);
-        const paid = Math.max(0, Math.min(grandTotal, params.paidAmount));
-        const due = Math.max(0, grandTotal - paid);
-        const totalPurchaseCost = items.reduce((sum, i) => sum + i.purchasePrice * i.quantity, 0);
-        const grossProfit = grandTotal - totalPurchaseCost;
-
-        const customerToLink = savedCustomer ?? (due > 0 ? defaultWalkInCustomer : undefined);
-
-        const sale: Sale = {
-          uuid: saleUuid,
-          invoiceNumber,
-          customerUuid: customerToLink?.uuid ?? '',
-          customerName: resolvedCustomerName,
-          customerPhone: resolvedCustomerPhone,
-          subtotal,
-          discountAmount: discount,
-          grandTotal,
-          paidAmount: paid,
-          dueAmount: due,
-          totalPurchaseCost,
-          grossProfit,
-          paymentMethod: params.paymentMethod,
-          customPaymentMethod: params.customPaymentMethod,
-          notes: params.notes,
-          userId: prev.settings.operatorName,
-          userName: prev.settings.operatorName,
-          saleDate: now,
-          createdAt: now,
-          updatedAt: now,
-          items,
-          syncStatus: 'PENDING',
-        };
-        createdSale = sale;
-
         let queue = prev.syncQueue;
         const newMovements: StockMovement[] = [];
         const cartByProductUuid = new Map(params.cart.map((l) => [l.product.uuid, l]));
@@ -433,6 +440,9 @@ export function useShopStore() {
         });
 
         let updatedCustomers = prev.customers;
+        const customerToLink = customerToLinkUuid
+          ? prev.customers.find((c) => c.uuid === customerToLinkUuid)
+          : undefined;
         if (customerToLink) {
           const updatedCustomer: Customer = {
             ...customerToLink,
@@ -506,7 +516,7 @@ export function useShopStore() {
         };
       });
 
-      return createdSale;
+      return sale;
     },
     [currentBalance]
   );
@@ -776,31 +786,44 @@ export function useShopStore() {
     }): TallyPerson | null => {
       const cleanName = input.name.trim();
       if (!cleanName) return null;
-      let savedPerson: TallyPerson | null = null;
+      const now = Date.now();
+      const existingSnap = input.uuid
+        ? stateRef.current.tallyPersons.find((p) => p.uuid === input.uuid)
+        : undefined;
+      const person: TallyPerson = {
+        uuid: existingSnap?.uuid ?? uid(),
+        name: cleanName,
+        phone: input.phone.trim(),
+        address: (input.address ?? '').trim(),
+        photoData: (input.photoData ?? '').trim(),
+        notes: input.notes.trim(),
+        totalGiven: existingSnap?.totalGiven ?? 0,
+        totalReceived: existingSnap?.totalReceived ?? 0,
+        netBalance: existingSnap?.netBalance ?? 0,
+        lastEntryAt: existingSnap?.lastEntryAt ?? now,
+        createdAt: existingSnap?.createdAt ?? now,
+        updatedAt: now,
+        syncStatus: 'PENDING',
+      };
       setState((prev) => {
-        const now = Date.now();
-        const existing = input.uuid ? prev.tallyPersons.find((p) => p.uuid === input.uuid) : undefined;
-        const person: TallyPerson = {
-          uuid: existing?.uuid ?? uid(),
-          name: cleanName,
-          phone: input.phone.trim(),
-          address: (input.address ?? '').trim(),
-          photoData: (input.photoData ?? '').trim(),
-          notes: input.notes.trim(),
-          totalGiven: existing?.totalGiven ?? 0,
-          totalReceived: existing?.totalReceived ?? 0,
-          netBalance: existing?.netBalance ?? 0,
-          lastEntryAt: existing?.lastEntryAt ?? now,
-          createdAt: existing?.createdAt ?? now,
-          updatedAt: now,
-          syncStatus: 'PENDING',
-        };
-        savedPerson = person;
+        const existing = prev.tallyPersons.find((p) => p.uuid === person.uuid);
+        const mergedPerson: TallyPerson = existing
+          ? {
+              ...existing,
+              name: person.name,
+              phone: person.phone,
+              address: person.address,
+              photoData: person.photoData,
+              notes: person.notes,
+              updatedAt: now,
+              syncStatus: 'PENDING',
+            }
+          : person;
         const nextPersons = existing
-          ? prev.tallyPersons.map((p) => (p.uuid === person.uuid ? person : p))
-          : [person, ...prev.tallyPersons];
+          ? prev.tallyPersons.map((p) => (p.uuid === mergedPerson.uuid ? mergedPerson : p))
+          : [mergedPerson, ...prev.tallyPersons];
         const nextEntries = existing
-          ? prev.tallyEntries.map((e) => (e.personUuid === person.uuid ? { ...e, personName: cleanName } : e))
+          ? prev.tallyEntries.map((e) => (e.personUuid === mergedPerson.uuid ? { ...e, personName: cleanName } : e))
           : prev.tallyEntries;
         return {
           ...prev,
@@ -809,14 +832,14 @@ export function useShopStore() {
           syncQueue: enqueueEvent(
             prev.syncQueue,
             'TALLY_PERSONS',
-            person.uuid,
+            mergedPerson.uuid,
             'UPSERT',
-            person,
+            mergedPerson,
             prev.settings.operatorName
           ),
         };
       });
-      return savedPerson;
+      return person;
     },
     []
   );
@@ -862,27 +885,30 @@ export function useShopStore() {
       entryDate?: number;
     }): TallyEntry | null => {
       if (!(input.amount > 0)) return null;
-      let savedEntry: TallyEntry | null = null;
+      const snapshot = stateRef.current;
+      const personSnap = snapshot.tallyPersons.find((p) => p.uuid === input.personUuid);
+      if (!personSnap) return null;
+
+      const now = Date.now();
+      const stamp = input.entryDate ?? now;
+      const entry: TallyEntry = {
+        uuid: uid(),
+        personUuid: personSnap.uuid,
+        personName: personSnap.name,
+        entryType: input.entryType,
+        amount: input.amount,
+        purpose: input.purpose.trim(),
+        notes: input.notes.trim(),
+        entryDate: stamp,
+        userId: snapshot.settings.operatorName,
+        createdAt: now,
+        updatedAt: now,
+        syncStatus: 'PENDING',
+      };
+
       setState((prev) => {
         const person = prev.tallyPersons.find((p) => p.uuid === input.personUuid);
         if (!person) return prev;
-        const now = Date.now();
-        const stamp = input.entryDate ?? now;
-        const entry: TallyEntry = {
-          uuid: uid(),
-          personUuid: person.uuid,
-          personName: person.name,
-          entryType: input.entryType,
-          amount: input.amount,
-          purpose: input.purpose.trim(),
-          notes: input.notes.trim(),
-          entryDate: stamp,
-          userId: prev.settings.operatorName,
-          createdAt: now,
-          updatedAt: now,
-          syncStatus: 'PENDING',
-        };
-        savedEntry = entry;
 
         const nextEntries = [entry, ...prev.tallyEntries];
         const personEntries = nextEntries.filter((e) => e.personUuid === person.uuid);
@@ -930,7 +956,7 @@ export function useShopStore() {
           syncQueue: queue,
         };
       });
-      return savedEntry;
+      return entry;
     },
     []
   );
@@ -1358,15 +1384,23 @@ export function useShopStore() {
       }
 
       if (preDecision.shouldPull && firebaseAuth.currentUser) {
-        const pull = await pullShopRecordsFromFirestore(
-          stateRef.current,
-          stateRef.current.settings.lastCloudSyncAt
-        );
-        if (pull.merged !== stateRef.current) {
-          setState(pull.merged);
+        const sinceMs = stateRef.current.settings.lastCloudSyncAt;
+        const { uid: fbUid, docs } = await fetchShopRecordsFromFirestore(sinceMs);
+        if (docs.length > 0 || sinceMs === 0) {
+          setState((prev) => {
+            const { merged, appliedCount: applied } = mergeCloudDocsIntoState(prev, docs, fbUid);
+            if (applied === 0 && sinceMs > 0) return prev;
+            return {
+              ...merged,
+              settings: {
+                ...merged.settings,
+                lastCloudSyncAt: Date.now(),
+              },
+            };
+          });
         }
-        if (pull.pulledCount > 0) {
-          notices.push(`↓${pull.pulledCount} cloud`);
+        if (docs.length > 0) {
+          notices.push(`↓${docs.length} cloud`);
         }
       }
 
@@ -1394,11 +1428,18 @@ export function useShopStore() {
   const pullCloudOnly = useCallback(async () => {
     setSyncing(true);
     try {
-      const pull = await pullShopRecordsFromFirestore(stateRef.current, 0);
-      if (pull.merged !== stateRef.current) {
-        setState(pull.merged);
-      }
-      setSyncNotice(`Pulled ${pull.pulledCount} records from Firebase`);
+      const { uid: fbUid, docs } = await fetchShopRecordsFromFirestore(0);
+      setState((prev) => {
+        const { merged } = mergeCloudDocsIntoState(prev, docs, fbUid);
+        return {
+          ...merged,
+          settings: {
+            ...merged.settings,
+            lastCloudSyncAt: Date.now(),
+          },
+        };
+      });
+      setSyncNotice(`Pulled ${docs.length} records from Firebase`);
     } catch (err) {
       setSyncNotice(err instanceof Error ? err.message : 'Pull failed');
     } finally {

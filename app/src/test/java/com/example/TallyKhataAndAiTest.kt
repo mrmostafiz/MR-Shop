@@ -700,4 +700,22 @@ class TallyKhataAndAiTest {
         assertEquals(150.0, saleManualDue.dueAmount, 0.01)
         assertTrue(db.customerDao().getAll().any { it.name == "জসিম উদ্দিন" && it.totalDue == 150.0 })
     }
+
+    @Test
+    fun `v1_9_1 cross-platform payment method aliases and collision-safe data URL cache keys work properly`() {
+        assertEquals(PaymentMethodType.BANK_TRANSFER, PaymentMethodType.fromName("BANK"))
+        assertEquals(PaymentMethodType.BANK_TRANSFER, PaymentMethodType.fromName("bank_transfer"))
+        assertEquals(PaymentMethodType.OTHER, PaymentMethodType.fromName("CUSTOM"))
+        assertEquals(PaymentMethodType.OTHER, PaymentMethodType.fromName(" other "))
+        assertEquals(PaymentMethodType.NAGAD, PaymentMethodType.fromName("nagad"))
+        assertEquals(PaymentMethodType.CASH, PaymentMethodType.fromName("UNKNOWN_METHOD"))
+
+        val sampleLogo = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+        val first = ImageCompressionHelper.loadBitmapFromUriOrDataUrl(context, sampleLogo)
+        val second = ImageCompressionHelper.loadBitmapFromUriOrDataUrl(context, sampleLogo)
+        assertTrue(first != null && first === second)
+        val keyA = ImageCompressionHelper.dataUrlCacheKey(sampleLogo)
+        val keyB = ImageCompressionHelper.dataUrlCacheKey(sampleLogo + "A")
+        assertTrue(keyA != keyB)
+    }
 }

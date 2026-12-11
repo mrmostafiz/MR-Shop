@@ -53,6 +53,9 @@ test('serves bundled index.html, assets, SPA routes, and blocks path traversal',
 
   const traversalRes = await httpGet(`${srv.url}/..%2fpackage.json`);
   assert.equal(traversalRes.status, 403);
+
+  const malformedRes = await httpGet(`${srv.url}/%E0%A4%A`);
+  assert.equal(malformedRes.status, 400);
 });
 
 test('falls back to random port if preferred port is already in use', async (t) => {

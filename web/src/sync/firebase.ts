@@ -170,7 +170,7 @@ export async function updateSyncMetaWeb(
 ): Promise<void> {
   const ref = doc(firestoreDb, 'users', uid, 'sync_meta', 'primary');
   const appVersion =
-    typeof window !== 'undefined' && window.mrShopDesktop?.isDesktop ? '1.9.0-desktop' : '1.9.0-web';
+    typeof window !== 'undefined' && window.mrShopDesktop?.isDesktop ? '1.9.1-desktop' : '1.9.1-web';
   const snap = await getDoc(ref);
   if (snap.exists()) {
     await updateDoc(ref, {
@@ -332,15 +332,13 @@ export async function pushSyncQueueToFirestore(
 }
 
 /**
- * Incremental catch-up pull: fetches only docs updated after (sinceMs - 60_000) once synced before,
- * or initial up to 500 docs on first connect.
+ * Fetches incremental (or initial up to 500) shop_records from Firestore without mutating state,
+ * so callers can merge atomically inside React's functional setState(prev => ...) without racing
+ * against concurrent local edits.
  */
-export async function pullShopRecordsFromFirestore(
-  current: ShopState,
-  sinceMs = 0
-): Promise<{
-  merged: ShopState;
-  pulledCount: number;
+export async function fetchShopRecordsFromFirestore(sinceMs = 0): Promise<{
+  uid: string;
+  docs: CloudRecordSnapshot[];
 }> {
   const user = firebaseAuth.currentUser;
   if (!user) throw new Error('Sign in with Google first');
@@ -357,8 +355,26 @@ export async function pullShopRecordsFromFirestore(
       : query(baseCol, orderBy('updatedAt', 'desc'), limit(500));
 
   const snap = await getDocs(q);
-  const docs: CloudRecordSnapshot[] = snap.docs.map((d) => ({ id: d.id, data: d.data() }));
-  const { merged, appliedCount } = mergeCloudDocsIntoState(current, docs, user.uid, (id) =>
+  const docs: CloudRecordSnapshot[] = snap.docs.map((d) => {
+    knownRemoteDocIds.add(d.id);
+    return { id: d.id, data: d.data() };
+  });
+  return { uid: user.uid, docs };
+}
+
+/**
+ * Incremental catch-up pull: fetches only docs updated after (sinceMs - 60_000) once synced before,
+ * or initial up to 500 docs on first connect.
+ */
+export async function pullShopRecordsFromFirestore(
+  current: ShopState,
+  sinceMs = 0
+): Promise<{
+  merged: ShopState;
+  pulledCount: number;
+}> {
+  const { uid, docs } = await fetchShopRecordsFromFirestore(sinceMs);
+  const { merged, appliedCount } = mergeCloudDocsIntoState(current, docs, uid, (id) =>
     knownRemoteDocIds.add(id)
   );
   if (appliedCount === 0 && sinceMs > 0) {

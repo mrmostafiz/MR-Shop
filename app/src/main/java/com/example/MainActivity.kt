@@ -215,37 +215,6 @@ private fun MrShopRoot(
         factory = PosViewModel.Factory(app.repository)
     )
 
-    val dashboardMetrics by dashboardViewModel.metrics.collectAsStateWithLifecycle()
-    val dashboardFilter by dashboardViewModel.filter.collectAsStateWithLifecycle()
-    val posUiState by posViewModel.uiState.collectAsStateWithLifecycle()
-
-    val products by mainViewModel.products.collectAsStateWithLifecycle()
-    val customers by mainViewModel.customers.collectAsStateWithLifecycle()
-    val suppliers by mainViewModel.suppliers.collectAsStateWithLifecycle()
-    val sales by mainViewModel.sales.collectAsStateWithLifecycle()
-    val saleItems by mainViewModel.saleItems.collectAsStateWithLifecycle()
-    val payments by mainViewModel.payments.collectAsStateWithLifecycle()
-    val expenses by mainViewModel.expenses.collectAsStateWithLifecycle()
-    val stockMovements by mainViewModel.stockMovements.collectAsStateWithLifecycle()
-    val cashBookEntries by mainViewModel.cashBookEntries.collectAsStateWithLifecycle()
-    val syncQueue by mainViewModel.syncQueue.collectAsStateWithLifecycle()
-    val alerts by mainViewModel.alerts.collectAsStateWithLifecycle()
-    val unreadAlerts by mainViewModel.unreadAlertsCount.collectAsStateWithLifecycle()
-    val isTestingConnection by mainViewModel.isTestingConnection.collectAsStateWithLifecycle()
-    val connectionTestResult by mainViewModel.connectionTestResult.collectAsStateWithLifecycle()
-    val driveBackups by mainViewModel.driveBackups.collectAsStateWithLifecycle()
-    val isBackingUpToDrive by mainViewModel.isBackingUpToDrive.collectAsStateWithLifecycle()
-    val driveProgress by mainViewModel.driveProgress.collectAsStateWithLifecycle()
-    val driveActionMessage by mainViewModel.driveActionMessage.collectAsStateWithLifecycle()
-    val cloudTestMessage by mainViewModel.cloudTestMessage.collectAsStateWithLifecycle()
-    val preparedRestore by mainViewModel.preparedRestore.collectAsStateWithLifecycle()
-    val tallyPersons by mainViewModel.tallyPersons.collectAsStateWithLifecycle()
-    val tallyEntries by mainViewModel.tallyEntries.collectAsStateWithLifecycle()
-    val aiMessages by mainViewModel.aiMessages.collectAsStateWithLifecycle()
-    val aiStreamingText by mainViewModel.aiStreamingText.collectAsStateWithLifecycle()
-    val isAiGenerating by mainViewModel.isAiGenerating.collectAsStateWithLifecycle()
-    val aiError by mainViewModel.aiError.collectAsStateWithLifecycle()
-
     var selectedTab by rememberSaveable { mutableStateOf(MainTab.DASHBOARD) }
     var accountsSubScreen by rememberSaveable { mutableStateOf(AccountsSubScreen.HUB) }
     var productInitialScan by remember { mutableStateOf(false) }
@@ -328,6 +297,10 @@ private fun MrShopRoot(
 
                     when (selectedTab) {
                         MainTab.DASHBOARD -> {
+                            val dashboardMetrics by dashboardViewModel.metrics.collectAsStateWithLifecycle()
+                            val dashboardFilter by dashboardViewModel.filter.collectAsStateWithLifecycle()
+                            val alerts by mainViewModel.alerts.collectAsStateWithLifecycle()
+                            val unreadAlerts by mainViewModel.unreadAlertsCount.collectAsStateWithLifecycle()
                             DashboardScreen(
                                 user = user,
                                 settings = settings,
@@ -391,6 +364,10 @@ private fun MrShopRoot(
                             )
                         }
                         MainTab.POS -> {
+                            val products by mainViewModel.products.collectAsStateWithLifecycle()
+                            val customers by mainViewModel.customers.collectAsStateWithLifecycle()
+                            val sales by mainViewModel.sales.collectAsStateWithLifecycle()
+                            val posUiState by posViewModel.uiState.collectAsStateWithLifecycle()
                             SalesPosScreen(
                                 user = user,
                                 settings = settings,
@@ -410,6 +387,8 @@ private fun MrShopRoot(
                             )
                         }
                         MainTab.PRODUCTS -> {
+                            val products by mainViewModel.products.collectAsStateWithLifecycle()
+                            val suppliers by mainViewModel.suppliers.collectAsStateWithLifecycle()
                             ProductsScreen(
                                 user = user,
                                 settings = settings,
@@ -440,127 +419,172 @@ private fun MrShopRoot(
                                     onSyncNow = { mainViewModel.triggerSyncNow() },
                                     onOpenSubScreen = { accountsSubScreen = it }
                                 )
-                                AccountsSubScreen.STOCK -> StockScreen(
-                                    user = user,
-                                    settings = settings,
-                                    products = products,
-                                    suppliers = suppliers,
-                                    movements = stockMovements,
-                                    repository = app.repository,
-                                    isOnline = isOnline,
-                                    syncSummary = syncSummary,
-                                    canManageStock = mainViewModel.hasPermission(AppPermission.MANAGE_STOCK),
-                                    canViewProfit = mainViewModel.hasPermission(AppPermission.VIEW_PROFIT),
-                                    initialLowStockOnly = stockInitialLowStockOnly,
-                                    onConsumedInitialLowStock = { stockInitialLowStockOnly = false },
-                                    onToggleLanguage = toggleLang,
-                                    onSyncNow = { mainViewModel.triggerSyncNow() },
-                                    onBack = { accountsSubScreen = AccountsSubScreen.HUB }
-                                )
-                                AccountsSubScreen.EXPENSES -> ExpensesScreen(
-                                    user = user,
-                                    expenses = expenses,
-                                    repository = app.repository,
-                                    isOnline = isOnline,
-                                    syncSummary = syncSummary,
-                                    canManageExpenses = mainViewModel.hasPermission(AppPermission.MANAGE_EXPENSES),
-                                    onToggleLanguage = toggleLang,
-                                    onSyncNow = { mainViewModel.triggerSyncNow() },
-                                    onBack = { accountsSubScreen = AccountsSubScreen.HUB }
-                                )
-                                AccountsSubScreen.CASH_DUE -> CashBookAndDueScreen(
-                                    user = user,
-                                    settings = settings,
-                                    cashBookEntries = cashBookEntries,
-                                    customers = customers,
-                                    suppliers = suppliers,
-                                    payments = payments,
-                                    repository = app.repository,
-                                    isOnline = isOnline,
-                                    syncSummary = syncSummary,
-                                    canManagePayments = mainViewModel.hasPermission(AppPermission.MANAGE_PAYMENTS),
-                                    onToggleLanguage = toggleLang,
-                                    onSyncNow = { mainViewModel.triggerSyncNow() },
-                                    onBack = { accountsSubScreen = AccountsSubScreen.HUB }
-                                )
-                                AccountsSubScreen.CUSTOMERS -> CustomersSuppliersScreen(
-                                    user = user,
-                                    customers = customers,
-                                    suppliers = suppliers,
-                                    sales = sales,
-                                    payments = payments,
-                                    repository = app.repository,
-                                    isOnline = isOnline,
-                                    syncSummary = syncSummary,
-                                    canManageCustomers = mainViewModel.hasPermission(AppPermission.MANAGE_CUSTOMERS),
-                                    onToggleLanguage = toggleLang,
-                                    onSyncNow = { mainViewModel.triggerSyncNow() },
-                                    onBack = { accountsSubScreen = AccountsSubScreen.HUB }
-                                )
-                                AccountsSubScreen.REPORTS -> ReportsScreen(
-                                    settings = settings,
-                                    sales = sales,
-                                    saleItems = saleItems,
-                                    expenses = expenses,
-                                    products = products,
-                                    customers = customers,
-                                    cashBookEntries = cashBookEntries,
-                                    isOnline = isOnline,
-                                    syncSummary = syncSummary,
-                                    canViewProfit = mainViewModel.hasPermission(AppPermission.VIEW_PROFIT),
-                                    onToggleLanguage = toggleLang,
-                                    onSyncNow = { mainViewModel.triggerSyncNow() },
-                                    onBack = { accountsSubScreen = AccountsSubScreen.HUB }
-                                )
-                                AccountsSubScreen.TALLY_KHATA -> TallyKhataScreen(
-                                    persons = tallyPersons,
-                                    entries = tallyEntries,
-                                    isOnline = isOnline,
-                                    syncSummary = syncSummary,
-                                    canEdit = mainViewModel.hasPermission(AppPermission.MANAGE_CUSTOMERS) ||
-                                        mainViewModel.hasPermission(AppPermission.MANAGE_PAYMENTS),
-                                    onToggleLanguage = toggleLang,
-                                    onSyncNow = { mainViewModel.triggerSyncNow() },
-                                    onSavePerson = { uuid, name, phone, address, photoData, notes, cb ->
-                                        mainViewModel.saveTallyPerson(uuid, name, phone, address, photoData, notes, cb)
-                                    },
-                                    onDeletePerson = { uuid, cb ->
-                                        mainViewModel.deleteTallyPerson(uuid, cb)
-                                    },
-                                    onAddEntry = { pUuid, type, amt, purpose, notes, date, cb ->
-                                        mainViewModel.addTallyEntry(pUuid, type, amt, purpose, notes, date, cb)
-                                    },
-                                    onDeleteEntry = { entry, cb ->
-                                        mainViewModel.deleteTallyEntry(entry, cb)
-                                    },
-                                    onBack = { accountsSubScreen = AccountsSubScreen.HUB }
-                                )
-                                AccountsSubScreen.AI_ASSISTANT -> AiAssistantScreen(
-                                    settings = settings,
-                                    products = products,
-                                    sales = sales,
-                                    saleItems = saleItems,
-                                    expenses = expenses,
-                                    customers = customers,
-                                    suppliers = suppliers,
-                                    cashBookEntries = cashBookEntries,
-                                    tallyPersons = tallyPersons,
-                                    tallyEntries = tallyEntries,
-                                    messages = aiMessages,
-                                    streamingText = aiStreamingText,
-                                    isGenerating = isAiGenerating,
-                                    errorMessage = aiError,
-                                    isOnline = isOnline,
-                                    syncSummary = syncSummary,
-                                    onAskQuestion = { q -> mainViewModel.askBusinessAi(q) },
-                                    onClearChat = { mainViewModel.clearAiConversation() },
-                                    onToggleLanguage = toggleLang,
-                                    onSyncNow = { mainViewModel.triggerSyncNow() },
-                                    onBack = { accountsSubScreen = AccountsSubScreen.HUB }
-                                )
+                                AccountsSubScreen.STOCK -> {
+                                    val products by mainViewModel.products.collectAsStateWithLifecycle()
+                                    val suppliers by mainViewModel.suppliers.collectAsStateWithLifecycle()
+                                    val stockMovements by mainViewModel.stockMovements.collectAsStateWithLifecycle()
+                                    StockScreen(
+                                        user = user,
+                                        settings = settings,
+                                        products = products,
+                                        suppliers = suppliers,
+                                        movements = stockMovements,
+                                        repository = app.repository,
+                                        isOnline = isOnline,
+                                        syncSummary = syncSummary,
+                                        canManageStock = mainViewModel.hasPermission(AppPermission.MANAGE_STOCK),
+                                        canViewProfit = mainViewModel.hasPermission(AppPermission.VIEW_PROFIT),
+                                        initialLowStockOnly = stockInitialLowStockOnly,
+                                        onConsumedInitialLowStock = { stockInitialLowStockOnly = false },
+                                        onToggleLanguage = toggleLang,
+                                        onSyncNow = { mainViewModel.triggerSyncNow() },
+                                        onBack = { accountsSubScreen = AccountsSubScreen.HUB }
+                                    )
+                                }
+                                AccountsSubScreen.EXPENSES -> {
+                                    val expenses by mainViewModel.expenses.collectAsStateWithLifecycle()
+                                    ExpensesScreen(
+                                        user = user,
+                                        expenses = expenses,
+                                        repository = app.repository,
+                                        isOnline = isOnline,
+                                        syncSummary = syncSummary,
+                                        canManageExpenses = mainViewModel.hasPermission(AppPermission.MANAGE_EXPENSES),
+                                        onToggleLanguage = toggleLang,
+                                        onSyncNow = { mainViewModel.triggerSyncNow() },
+                                        onBack = { accountsSubScreen = AccountsSubScreen.HUB }
+                                    )
+                                }
+                                AccountsSubScreen.CASH_DUE -> {
+                                    val cashBookEntries by mainViewModel.cashBookEntries.collectAsStateWithLifecycle()
+                                    val customers by mainViewModel.customers.collectAsStateWithLifecycle()
+                                    val suppliers by mainViewModel.suppliers.collectAsStateWithLifecycle()
+                                    val payments by mainViewModel.payments.collectAsStateWithLifecycle()
+                                    CashBookAndDueScreen(
+                                        user = user,
+                                        settings = settings,
+                                        cashBookEntries = cashBookEntries,
+                                        customers = customers,
+                                        suppliers = suppliers,
+                                        payments = payments,
+                                        repository = app.repository,
+                                        isOnline = isOnline,
+                                        syncSummary = syncSummary,
+                                        canManagePayments = mainViewModel.hasPermission(AppPermission.MANAGE_PAYMENTS),
+                                        onToggleLanguage = toggleLang,
+                                        onSyncNow = { mainViewModel.triggerSyncNow() },
+                                        onBack = { accountsSubScreen = AccountsSubScreen.HUB }
+                                    )
+                                }
+                                AccountsSubScreen.CUSTOMERS -> {
+                                    val customers by mainViewModel.customers.collectAsStateWithLifecycle()
+                                    val suppliers by mainViewModel.suppliers.collectAsStateWithLifecycle()
+                                    val sales by mainViewModel.sales.collectAsStateWithLifecycle()
+                                    val payments by mainViewModel.payments.collectAsStateWithLifecycle()
+                                    CustomersSuppliersScreen(
+                                        user = user,
+                                        customers = customers,
+                                        suppliers = suppliers,
+                                        sales = sales,
+                                        payments = payments,
+                                        repository = app.repository,
+                                        isOnline = isOnline,
+                                        syncSummary = syncSummary,
+                                        canManageCustomers = mainViewModel.hasPermission(AppPermission.MANAGE_CUSTOMERS),
+                                        onToggleLanguage = toggleLang,
+                                        onSyncNow = { mainViewModel.triggerSyncNow() },
+                                        onBack = { accountsSubScreen = AccountsSubScreen.HUB }
+                                    )
+                                }
+                                AccountsSubScreen.REPORTS -> {
+                                    val sales by mainViewModel.sales.collectAsStateWithLifecycle()
+                                    val saleItems by mainViewModel.saleItems.collectAsStateWithLifecycle()
+                                    val expenses by mainViewModel.expenses.collectAsStateWithLifecycle()
+                                    val products by mainViewModel.products.collectAsStateWithLifecycle()
+                                    val customers by mainViewModel.customers.collectAsStateWithLifecycle()
+                                    val cashBookEntries by mainViewModel.cashBookEntries.collectAsStateWithLifecycle()
+                                    ReportsScreen(
+                                        settings = settings,
+                                        sales = sales,
+                                        saleItems = saleItems,
+                                        expenses = expenses,
+                                        products = products,
+                                        customers = customers,
+                                        cashBookEntries = cashBookEntries,
+                                        isOnline = isOnline,
+                                        syncSummary = syncSummary,
+                                        canViewProfit = mainViewModel.hasPermission(AppPermission.VIEW_PROFIT),
+                                        onToggleLanguage = toggleLang,
+                                        onSyncNow = { mainViewModel.triggerSyncNow() },
+                                        onBack = { accountsSubScreen = AccountsSubScreen.HUB }
+                                    )
+                                }
+                                AccountsSubScreen.TALLY_KHATA -> {
+                                    val tallyPersons by mainViewModel.tallyPersons.collectAsStateWithLifecycle()
+                                    val tallyEntries by mainViewModel.tallyEntries.collectAsStateWithLifecycle()
+                                    TallyKhataScreen(
+                                        persons = tallyPersons,
+                                        entries = tallyEntries,
+                                        isOnline = isOnline,
+                                        syncSummary = syncSummary,
+                                        canEdit = mainViewModel.hasPermission(AppPermission.MANAGE_CUSTOMERS) ||
+                                            mainViewModel.hasPermission(AppPermission.MANAGE_PAYMENTS),
+                                        onToggleLanguage = toggleLang,
+                                        onSyncNow = { mainViewModel.triggerSyncNow() },
+                                        onSavePerson = { uuid, name, phone, address, photoData, notes, cb ->
+                                            mainViewModel.saveTallyPerson(uuid, name, phone, address, photoData, notes, cb)
+                                        },
+                                        onDeletePerson = { uuid, cb ->
+                                            mainViewModel.deleteTallyPerson(uuid, cb)
+                                        },
+                                        onAddEntry = { pUuid, type, amt, purpose, notes, date, cb ->
+                                            mainViewModel.addTallyEntry(pUuid, type, amt, purpose, notes, date, cb)
+                                        },
+                                        onDeleteEntry = { entry, cb ->
+                                            mainViewModel.deleteTallyEntry(entry, cb)
+                                        },
+                                        onBack = { accountsSubScreen = AccountsSubScreen.HUB }
+                                    )
+                                }
+                                AccountsSubScreen.AI_ASSISTANT -> {
+                                    val sales by mainViewModel.sales.collectAsStateWithLifecycle()
+                                    val expenses by mainViewModel.expenses.collectAsStateWithLifecycle()
+                                    val customers by mainViewModel.customers.collectAsStateWithLifecycle()
+                                    val tallyPersons by mainViewModel.tallyPersons.collectAsStateWithLifecycle()
+                                    val aiMessages by mainViewModel.aiMessages.collectAsStateWithLifecycle()
+                                    val aiStreamingText by mainViewModel.aiStreamingText.collectAsStateWithLifecycle()
+                                    val isAiGenerating by mainViewModel.isAiGenerating.collectAsStateWithLifecycle()
+                                    val aiError by mainViewModel.aiError.collectAsStateWithLifecycle()
+                                    AiAssistantScreen(
+                                        sales = sales,
+                                        expenses = expenses,
+                                        customers = customers,
+                                        tallyPersons = tallyPersons,
+                                        messages = aiMessages,
+                                        streamingText = aiStreamingText,
+                                        isGenerating = isAiGenerating,
+                                        errorMessage = aiError,
+                                        isOnline = isOnline,
+                                        syncSummary = syncSummary,
+                                        onAskQuestion = { q -> mainViewModel.askBusinessAi(q) },
+                                        onClearChat = { mainViewModel.clearAiConversation() },
+                                        onToggleLanguage = toggleLang,
+                                        onSyncNow = { mainViewModel.triggerSyncNow() },
+                                        onBack = { accountsSubScreen = AccountsSubScreen.HUB }
+                                    )
+                                }
                             }
                         }
                         MainTab.PROFILE -> {
+                            val syncQueue by mainViewModel.syncQueue.collectAsStateWithLifecycle()
+                            val driveBackups by mainViewModel.driveBackups.collectAsStateWithLifecycle()
+                            val isTestingConnection by mainViewModel.isTestingConnection.collectAsStateWithLifecycle()
+                            val connectionTestResult by mainViewModel.connectionTestResult.collectAsStateWithLifecycle()
+                            val isBackingUpToDrive by mainViewModel.isBackingUpToDrive.collectAsStateWithLifecycle()
+                            val driveProgress by mainViewModel.driveProgress.collectAsStateWithLifecycle()
+                            val driveActionMessage by mainViewModel.driveActionMessage.collectAsStateWithLifecycle()
+                            val cloudTestMessage by mainViewModel.cloudTestMessage.collectAsStateWithLifecycle()
+                            val preparedRestore by mainViewModel.preparedRestore.collectAsStateWithLifecycle()
                             ProfileSettingsScreen(
                                 user = user,
                                 users = users,

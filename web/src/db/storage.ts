@@ -59,8 +59,11 @@ export function createDefaultState(): ShopState {
   };
 }
 
+let cachedDbPromise: Promise<IDBDatabase> | null = null;
+
 function openDatabase(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
+  if (cachedDbPromise) return cachedDbPromise;
+  cachedDbPromise = new Promise<IDBDatabase>((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = () => {
       const db = req.result;
@@ -68,9 +71,23 @@ function openDatabase(): Promise<IDBDatabase> {
         db.createObjectStore(STORE_NAME);
       }
     };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
+    req.onsuccess = () => {
+      const db = req.result;
+      db.onversionchange = () => {
+        db.close();
+        cachedDbPromise = null;
+      };
+      db.onclose = () => {
+        cachedDbPromise = null;
+      };
+      resolve(db);
+    };
+    req.onerror = () => {
+      cachedDbPromise = null;
+      reject(req.error);
+    };
   });
+  return cachedDbPromise;
 }
 
 async function normalizeAccounts(rawAccounts: unknown): Promise<ShopAccount[]> {
@@ -95,55 +112,53 @@ async function normalizeAccounts(rawAccounts: unknown): Promise<ShopAccount[]> {
 }
 
 export async function loadShopState(): Promise<ShopState> {
-  const defaultAdmin = await createDefaultAdminAccount();
   try {
     const db = await openDatabase();
-    return await new Promise<ShopState>((resolve) => {
+    const raw = await new Promise<Partial<ShopState> | undefined>((resolve) => {
       const tx = db.transaction(STORE_NAME, 'readonly');
       const store = tx.objectStore(STORE_NAME);
       const getReq = store.get(STATE_KEY);
-      getReq.onsuccess = async () => {
-        const raw = getReq.result as Partial<ShopState> | undefined;
-        if (!raw) {
-          const def = createDefaultState();
-          resolve({ ...def, accounts: [defaultAdmin] });
-          return;
-        }
-        const defaults = createDefaultState();
-        const accounts = await normalizeAccounts(raw.accounts);
-        resolve({
-          products: Array.isArray(raw.products) ? raw.products : defaults.products,
-          customers:
-            Array.isArray(raw.customers) && raw.customers.length > 0
-              ? raw.customers
-              : defaults.customers,
-          suppliers: Array.isArray(raw.suppliers) ? raw.suppliers : defaults.suppliers,
-          sales: Array.isArray(raw.sales) ? raw.sales : defaults.sales,
-          payments: Array.isArray(raw.payments) ? raw.payments : defaults.payments,
-          expenses: Array.isArray(raw.expenses) ? raw.expenses : defaults.expenses,
-          stockMovements: Array.isArray(raw.stockMovements)
-            ? raw.stockMovements
-            : defaults.stockMovements,
-          cashBook: Array.isArray(raw.cashBook) ? raw.cashBook : defaults.cashBook,
-          tallyPersons: Array.isArray(raw.tallyPersons)
-            ? raw.tallyPersons.map((p) => ({
-                ...p,
-                phone: p.phone ?? '',
-                address: p.address ?? '',
-                photoData: p.photoData ?? '',
-                notes: p.notes ?? '',
-              }))
-            : defaults.tallyPersons,
-          tallyEntries: Array.isArray(raw.tallyEntries) ? raw.tallyEntries : defaults.tallyEntries,
-          syncQueue: Array.isArray(raw.syncQueue) ? raw.syncQueue : defaults.syncQueue,
-          accounts,
-          settings: { ...defaults.settings, ...(raw.settings ?? {}) },
-        });
-      };
-      getReq.onerror = () => resolve({ ...createDefaultState(), accounts: [defaultAdmin] });
+      getReq.onsuccess = () => resolve(getReq.result as Partial<ShopState> | undefined);
+      getReq.onerror = () => resolve(undefined);
     });
+
+    if (!raw) {
+      const def = createDefaultState();
+      return { ...def, accounts: [await createDefaultAdminAccount()] };
+    }
+
+    const defaults = createDefaultState();
+    const accounts = await normalizeAccounts(raw.accounts);
+    return {
+      products: Array.isArray(raw.products) ? raw.products : defaults.products,
+      customers:
+        Array.isArray(raw.customers) && raw.customers.length > 0
+          ? raw.customers
+          : defaults.customers,
+      suppliers: Array.isArray(raw.suppliers) ? raw.suppliers : defaults.suppliers,
+      sales: Array.isArray(raw.sales) ? raw.sales : defaults.sales,
+      payments: Array.isArray(raw.payments) ? raw.payments : defaults.payments,
+      expenses: Array.isArray(raw.expenses) ? raw.expenses : defaults.expenses,
+      stockMovements: Array.isArray(raw.stockMovements)
+        ? raw.stockMovements
+        : defaults.stockMovements,
+      cashBook: Array.isArray(raw.cashBook) ? raw.cashBook : defaults.cashBook,
+      tallyPersons: Array.isArray(raw.tallyPersons)
+        ? raw.tallyPersons.map((p) => ({
+            ...p,
+            phone: p.phone ?? '',
+            address: p.address ?? '',
+            photoData: p.photoData ?? '',
+            notes: p.notes ?? '',
+          }))
+        : defaults.tallyPersons,
+      tallyEntries: Array.isArray(raw.tallyEntries) ? raw.tallyEntries : defaults.tallyEntries,
+      syncQueue: Array.isArray(raw.syncQueue) ? raw.syncQueue : defaults.syncQueue,
+      accounts,
+      settings: { ...defaults.settings, ...(raw.settings ?? {}) },
+    };
   } catch {
-    return { ...createDefaultState(), accounts: [defaultAdmin] };
+    return { ...createDefaultState(), accounts: [await createDefaultAdminAccount()] };
   }
 }
 
@@ -157,6 +172,7 @@ export async function saveShopState(state: ShopState): Promise<void> {
       tx.onerror = () => reject(tx.error);
     });
   } catch (err) {
+    cachedDbPromise = null;
     console.error('Failed to persist state to IndexedDB:', err);
   }
 }

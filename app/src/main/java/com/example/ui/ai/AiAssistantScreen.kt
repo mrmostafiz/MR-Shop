@@ -55,15 +55,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.ai.AiChatMessage
-import com.example.ai.BusinessAnalyticsPromptBuilder
-import com.example.data.entities.CashBookEntryEntity
 import com.example.data.entities.CustomerEntity
 import com.example.data.entities.ExpenseEntity
-import com.example.data.entities.ProductEntity
 import com.example.data.entities.SaleEntity
-import com.example.data.entities.SaleItemEntity
-import com.example.data.entities.SupplierEntity
-import com.example.data.entities.TallyEntryEntity
 import com.example.data.entities.TallyPersonEntity
 import com.example.domain.models.SyncSummary
 import com.example.ui.components.MrShopYellowHeader
@@ -81,21 +75,22 @@ import com.example.utils.CurrencyFormatter
 import com.example.utils.DateTimeUtils
 import com.example.utils.LocalAppLanguage
 import com.example.utils.LocalAppStrings
-import com.example.utils.ShopSettingsState
+import java.util.Calendar
+
+private data class AiHeaderPulse(
+    val todaySalesTotal: Double,
+    val todayNetProfit: Double,
+    val totalCustomerDue: Double,
+    val tallyNetReceivable: Double
+)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AiAssistantScreen(
-    settings: ShopSettingsState,
-    products: List<ProductEntity>,
     sales: List<SaleEntity>,
-    saleItems: List<SaleItemEntity>,
     expenses: List<ExpenseEntity>,
     customers: List<CustomerEntity>,
-    suppliers: List<SupplierEntity>,
-    cashBookEntries: List<CashBookEntryEntity>,
     tallyPersons: List<TallyPersonEntity>,
-    tallyEntries: List<TallyEntryEntity>,
     messages: List<AiChatMessage>,
     streamingText: String,
     isGenerating: Boolean,
@@ -115,36 +110,59 @@ fun AiAssistantScreen(
     var inputText by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
 
-    val snapshot = remember(
-        settings,
-        products,
-        sales,
-        saleItems,
-        expenses,
-        customers,
-        suppliers,
-        cashBookEntries,
-        tallyPersons,
-        tallyEntries
-    ) {
-        BusinessAnalyticsPromptBuilder.buildContext(
-            settings = settings,
-            products = products,
-            sales = sales,
-            saleItems = saleItems,
-            expenses = expenses,
-            customers = customers,
-            suppliers = suppliers,
-            cashBookEntries = cashBookEntries,
-            tallyPersons = tallyPersons,
-            tallyEntries = tallyEntries
+    val pulse = remember(sales, expenses, customers, tallyPersons) {
+        val todayStart = Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+
+        var todaySales = 0.0
+        var todayGross = 0.0
+        for (s in sales) {
+            if (s.saleDate >= todayStart) {
+                todaySales += s.grandTotal
+                todayGross += s.grossProfit
+            }
+        }
+        var todayExpenses = 0.0
+        for (e in expenses) {
+            if (e.expenseDate >= todayStart) {
+                todayExpenses += e.amount
+            }
+        }
+        var customerDue = 0.0
+        for (c in customers) {
+            if (c.isActive && c.totalDue > 0.0) {
+                customerDue += c.totalDue
+            }
+        }
+        var tallyReceivable = 0.0
+        for (p in tallyPersons) {
+            if (p.netBalance > 0.0) {
+                tallyReceivable += p.netBalance
+            }
+        }
+        AiHeaderPulse(
+            todaySalesTotal = todaySales,
+            todayNetProfit = todayGross - todayExpenses,
+            totalCustomerDue = customerDue,
+            tallyNetReceivable = tallyReceivable
         )
     }
 
-    LaunchedEffect(messages.size, streamingText.length) {
+    LaunchedEffect(messages.size, isGenerating) {
         val target = messages.size + if (streamingText.isNotBlank() || isGenerating) 1 else 0
         if (target > 0) {
             listState.animateScrollToItem((target - 1).coerceAtLeast(0))
+        }
+    }
+
+    LaunchedEffect(streamingText.length) {
+        if (isGenerating && streamingText.isNotEmpty()) {
+            val target = messages.size + 1
+            listState.scrollToItem((target - 1).coerceAtLeast(0))
         }
     }
 
@@ -180,22 +198,22 @@ fun AiAssistantScreen(
                 .padding(horizontal = 14.dp, vertical = 10.dp)
         ) {
             StatusPill(
-                text = "${strings.salesLabel}: ${CurrencyFormatter.formatBdt(snapshot.todaySalesTotal)}",
+                text = "${strings.salesLabel}: ${CurrencyFormatter.formatBdt(pulse.todaySalesTotal)}",
                 color = PrimaryBlue,
                 background = PrimaryBlueContainer
             )
             StatusPill(
-                text = "${strings.netProfit}: ${CurrencyFormatter.formatBdt(snapshot.todayNetProfit)}",
-                color = if (snapshot.todayNetProfit >= 0) ProfitEmerald else ExpenseCoral,
-                background = if (snapshot.todayNetProfit >= 0) ProfitEmeraldSoft else ExpenseCoralSoft
+                text = "${strings.netProfit}: ${CurrencyFormatter.formatBdt(pulse.todayNetProfit)}",
+                color = if (pulse.todayNetProfit >= 0) ProfitEmerald else ExpenseCoral,
+                background = if (pulse.todayNetProfit >= 0) ProfitEmeraldSoft else ExpenseCoralSoft
             )
             StatusPill(
-                text = "${strings.customerDue}: ${CurrencyFormatter.formatBdt(snapshot.totalCustomerDue)}",
+                text = "${strings.customerDue}: ${CurrencyFormatter.formatBdt(pulse.totalCustomerDue)}",
                 color = DueAmber,
                 background = DueAmberSoft
             )
             StatusPill(
-                text = "${strings.tallyKhataTitle}: ${CurrencyFormatter.formatBdt(snapshot.tallyNetReceivable)}",
+                text = "${strings.tallyKhataTitle}: ${CurrencyFormatter.formatBdt(pulse.tallyNetReceivable)}",
                 color = NavyInk,
                 background = PrimaryBlueContainer
             )

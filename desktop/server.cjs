@@ -168,7 +168,14 @@ async function startOfflineServer(rootDir, preferredPort = 45820, options = {}) 
         return;
       }
 
-      let relPath = decodeURIComponent(reqUrl.pathname || '/');
+      let relPath;
+      try {
+        relPath = decodeURIComponent(reqUrl.pathname || '/');
+      } catch {
+        res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Bad Request');
+        return;
+      }
       if (relPath === '/') relPath = '/index.html';
 
       const safePath = path.resolve(resolvedRoot, '.' + relPath);

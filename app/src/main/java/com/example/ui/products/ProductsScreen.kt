@@ -52,6 +52,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -482,9 +483,10 @@ fun ProductsScreen(
         )
     }
 
-    if (showFormDialog && editingProduct != null) {
+    val activeEditingProduct = editingProduct
+    if (showFormDialog && activeEditingProduct != null) {
         ProductFormDialog(
-            initial = editingProduct!!,
+            initial = activeEditingProduct,
             settings = settings,
             suppliers = suppliers,
             canViewProfit = canViewProfit,
@@ -835,7 +837,7 @@ private fun ProductFormDialog(
                         trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = supplierExpanded) },
                         singleLine = true,
                         modifier = Modifier
-                            .menuAnchor()
+                            .menuAnchor(MenuAnchorType.PrimaryEditable)
                             .fillMaxWidth()
                     )
                     ExposedDropdownMenu(

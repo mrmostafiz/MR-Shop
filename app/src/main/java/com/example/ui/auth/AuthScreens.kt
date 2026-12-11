@@ -600,8 +600,8 @@ fun BiometricOptInDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(strings.biometricEnrollMsg)
-                if (!errMsg.isNullOrBlank()) {
-                    Text(errMsg!!, color = ExpenseCoral, style = MaterialTheme.typography.bodySmall)
+                errMsg?.takeIf { it.isNotBlank() }?.let { msg ->
+                    Text(msg, color = ExpenseCoral, style = MaterialTheme.typography.bodySmall)
                 }
             }
         },
@@ -764,9 +764,9 @@ fun SessionLockScreen(
                 }
             }
 
-            if (!errorMsg.isNullOrBlank()) {
+            errorMsg?.takeIf { it.isNotBlank() }?.let { msg ->
                 Spacer(modifier = Modifier.height(8.dp))
-                Text(errorMsg!!, color = ExpenseCoral, style = MaterialTheme.typography.bodySmall)
+                Text(msg, color = ExpenseCoral, style = MaterialTheme.typography.bodySmall)
             }
 
             Spacer(modifier = Modifier.height(16.dp))
@@ -838,8 +838,8 @@ fun AdminAuthorizationDialog(
                         Text(strings.unlockWithFingerprint)
                     }
                 }
-                if (!errorText.isNullOrBlank()) {
-                    Text(errorText!!, color = ExpenseCoral, style = MaterialTheme.typography.bodySmall)
+                errorText?.takeIf { it.isNotBlank() }?.let { msg ->
+                    Text(msg, color = ExpenseCoral, style = MaterialTheme.typography.bodySmall)
                 }
             }
         },
@@ -910,9 +910,9 @@ fun ForcePasswordChangeDialog(
                         .fillMaxWidth()
                         .testTag("force_confirm_password_input")
                 )
-                if (errorMsg != null) {
+                errorMsg?.let { msg ->
                     Text(
-                        text = errorMsg!!,
+                        text = msg,
                         color = MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodySmall
                     )

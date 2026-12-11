@@ -24,8 +24,14 @@ enum class PaymentMethodType(val labelEn: String, val labelBn: String) {
         if (language == AppLanguage.BANGLA) labelBn else labelEn
 
     companion object {
-        fun fromName(name: String): PaymentMethodType =
-            entries.firstOrNull { it.name == name } ?: CASH
+        fun fromName(name: String): PaymentMethodType {
+            val normalized = name.trim().uppercase()
+            return when (normalized) {
+                "BANK", "BANK_TRANSFER" -> BANK_TRANSFER
+                "CUSTOM", "OTHER" -> OTHER
+                else -> entries.firstOrNull { it.name == normalized } ?: CASH
+            }
+        }
     }
 }
 

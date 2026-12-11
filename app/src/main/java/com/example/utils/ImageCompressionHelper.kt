@@ -28,8 +28,12 @@ object ImageCompressionHelper {
 
     private const val AVATAR_MAX_DATA_URL_CHARS = 14_000
     private const val LOGO_MAX_DATA_URL_CHARS = 22_000
-    private val avatarCache = object : LruCache<Int, ImageBitmap>(64) {}
+    private val avatarCache = object : LruCache<String, ImageBitmap>(64) {}
+    private val logoBitmapCache = object : LruCache<String, Bitmap>(8) {}
     private val qrBitmapCache = object : LruCache<String, Bitmap>(24) {}
+
+    internal fun dataUrlCacheKey(dataUrl: String): String =
+        "${dataUrl.length}:${dataUrl.hashCode()}:${dataUrl.takeLast(16)}"
 
     suspend fun compressAndStoreImage(
         context: Context,
@@ -171,7 +175,7 @@ object ImageCompressionHelper {
 
     fun decodeAvatarBitmapCached(photoData: String): ImageBitmap? {
         if (photoData.isBlank()) return null
-        val cacheKey = photoData.hashCode()
+        val cacheKey = dataUrlCacheKey(photoData)
         avatarCache.get(cacheKey)?.let { return it }
 
         val bmp = decodeBitmapFromDataUrl(photoData) ?: return null
@@ -190,7 +194,13 @@ object ImageCompressionHelper {
     fun loadBitmapFromUriOrDataUrl(context: Context, source: String): Bitmap? {
         if (source.isBlank()) return null
         if (source.startsWith("data:image/")) {
-            return decodeBitmapFromDataUrl(source)
+            val cacheKey = dataUrlCacheKey(source)
+            logoBitmapCache.get(cacheKey)?.let { cached ->
+                if (!cached.isRecycled) return cached
+            }
+            val decoded = decodeBitmapFromDataUrl(source) ?: return null
+            logoBitmapCache.put(cacheKey, decoded)
+            return decoded
         }
         return runCatching {
             val uri = Uri.parse(source)

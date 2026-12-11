@@ -215,7 +215,19 @@ export function PosPage({ state, t, onSetInvoiceLanguage, onCompleteSale }: Prop
             </button>
 
             <button
-              onClick={() => setWholesaleMode((v) => !v)}
+              onClick={() => {
+                const nextWholesale = !wholesaleMode;
+                setWholesaleMode(nextWholesale);
+                setCart((prev) =>
+                  prev.map((line) => ({
+                    ...line,
+                    unitPrice:
+                      nextWholesale && line.product.wholesalePrice > 0
+                        ? line.product.wholesalePrice
+                        : line.product.sellingPrice,
+                  }))
+                );
+              }}
               className={`rounded-xl px-3.5 py-2 text-xs font-bold border ${
                 wholesaleMode
                   ? 'border-[#1565C0] bg-[#1565C0] text-white'

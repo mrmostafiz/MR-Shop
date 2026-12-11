@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import { Languages, Printer, X } from 'lucide-react';
 import {
   formatBdt,
@@ -34,16 +35,34 @@ export function InvoiceModal({
   );
   const hasLogo = Boolean(settings.shopLogoData && settings.shopLogoData.startsWith('data:image/'));
   const hasFbUrl = Boolean(settings.facebookPageUrl && settings.facebookPageUrl.trim());
+  const printCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      printCleanupRef.current?.();
+      printCleanupRef.current = null;
+    };
+  }, []);
 
   function handlePrint() {
+    printCleanupRef.current?.();
+    let timerId: number | null = null;
     const cleanup = () => {
+      if (timerId !== null) {
+        window.clearTimeout(timerId);
+        timerId = null;
+      }
       document.body.classList.remove('printing-invoice');
       window.removeEventListener('afterprint', cleanup);
+      if (printCleanupRef.current === cleanup) {
+        printCleanupRef.current = null;
+      }
     };
+    printCleanupRef.current = cleanup;
     window.addEventListener('afterprint', cleanup);
     document.body.classList.add('printing-invoice');
     window.print();
-    window.setTimeout(cleanup, 1500);
+    timerId = window.setTimeout(cleanup, 1500);
   }
 
   return (

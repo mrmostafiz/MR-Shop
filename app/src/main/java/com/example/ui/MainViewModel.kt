@@ -45,6 +45,7 @@ import com.example.utils.BackupHelper
 import com.example.utils.PasswordHasher
 import com.example.utils.ShopSettingsState
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
@@ -61,6 +62,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.UUID
 
 sealed class PendingDriveAction {
@@ -653,7 +655,14 @@ class MainViewModel(val repository: ShopRepository) : ViewModel() {
     fun recoverKeyFromFirebaseVault(passphrase: String, onDone: (Result<String>) -> Unit) {
         viewModelScope.launch {
             val fetched = repository.firebaseSync.fetchWrappedKeyVault()
-            fetched.onFailure { onDone(Result.failure(it)) }
+            if (fetched.isFailure) {
+                onDone(
+                    Result.failure(
+                        fetched.exceptionOrNull() ?: IllegalStateException("Failed to fetch Key Vault from Firebase")
+                    )
+                )
+                return@launch
+            }
             val wrapped = fetched.getOrNull()
             if (wrapped == null) {
                 onDone(Result.failure(IllegalStateException("No Key Vault found in Firebase account")))
@@ -1100,18 +1109,20 @@ class MainViewModel(val repository: ShopRepository) : ViewModel() {
 
         viewModelScope.launch {
             try {
-                val contextSummary = BusinessAnalyticsPromptBuilder.buildContext(
-                    settings = settings.value,
-                    products = repository.db.productDao().getAll(),
-                    sales = repository.db.saleDao().getAllSales(),
-                    saleItems = repository.db.saleDao().getAllSaleItems(),
-                    expenses = repository.db.expenseDao().getAll(),
-                    customers = repository.db.customerDao().getAll(),
-                    suppliers = repository.db.supplierDao().getAll(),
-                    cashBookEntries = repository.db.cashBookDao().getAll(),
-                    tallyPersons = repository.db.tallyPersonDao().getAll(),
-                    tallyEntries = repository.db.tallyEntryDao().getAll()
-                )
+                val contextSummary = withContext(Dispatchers.Default) {
+                    BusinessAnalyticsPromptBuilder.buildContext(
+                        settings = settings.value,
+                        products = repository.db.productDao().getAll(),
+                        sales = repository.db.saleDao().getAllSales(),
+                        saleItems = repository.db.saleDao().getAllSaleItems(),
+                        expenses = repository.db.expenseDao().getAll(),
+                        customers = repository.db.customerDao().getAll(),
+                        suppliers = repository.db.supplierDao().getAll(),
+                        cashBookEntries = repository.db.cashBookDao().getAll(),
+                        tallyPersons = repository.db.tallyPersonDao().getAll(),
+                        tallyEntries = repository.db.tallyEntryDao().getAll()
+                    )
+                }
                 val fullAnswer = aiRepository.askQuestionStreaming(
                     question = clean,
                     liveContext = contextSummary.promptContext,

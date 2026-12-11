@@ -360,8 +360,15 @@ export function BarcodeScannerModal({
             ],
           });
 
+          let lastDetectAt = 0;
           const scanFrame = async () => {
             if (!active || !videoRef.current) return;
+            const now = Date.now();
+            if (document.hidden || now - lastDetectAt < 75) {
+              rafId = requestAnimationFrame(scanFrame);
+              return;
+            }
+            lastDetectAt = now;
             try {
               const v = videoRef.current;
               if (v.readyState >= 2 && v.videoWidth > 0) {
@@ -370,22 +377,21 @@ export function BarcodeScannerModal({
                 if (ordered.length > 0) {
                   dispatchCandidates(ordered);
                   if (!active) return;
-                } else {
-                  const now = Date.now();
-                  if (now - lastZxingCropAt >= 240) {
-                    lastZxingCropAt = now;
-                    const zxingHit = decodeCenterCropWithZxing(v, cropCanvas, zxingReader);
-                    if (zxingHit) {
-                      dispatchCandidates([zxingHit]);
-                      if (!active) return;
-                    }
+                } else if (now - lastZxingCropAt >= 260) {
+                  lastZxingCropAt = now;
+                  const zxingHit = decodeCenterCropWithZxing(v, cropCanvas, zxingReader);
+                  if (zxingHit) {
+                    dispatchCandidates([zxingHit]);
+                    if (!active) return;
                   }
                 }
               }
             } catch {
               // ignore transient frame error
             }
-            rafId = requestAnimationFrame(scanFrame);
+            if (active) {
+              rafId = requestAnimationFrame(scanFrame);
+            }
           };
           rafId = requestAnimationFrame(scanFrame);
         } else {
@@ -408,7 +414,7 @@ export function BarcodeScannerModal({
             delayBetweenScanAttempts: 120,
           });
           zxingControls = reader.scan(videoRef.current, (result) => {
-            if (result && active) {
+            if (result && active && !document.hidden) {
               const text = result.getText();
               if (text && text.trim().length > 0) {
                 dispatchCandidates([text]);
@@ -416,7 +422,7 @@ export function BarcodeScannerModal({
             }
           });
           fallbackTimerId = window.setInterval(() => {
-            if (!active || !videoRef.current || videoRef.current.readyState < 2) return;
+            if (!active || document.hidden || !videoRef.current || videoRef.current.readyState < 2) return;
             const zxingHit = decodeCenterCropWithZxing(videoRef.current, cropCanvas, zxingReader);
             if (zxingHit) {
               dispatchCandidates([zxingHit]);

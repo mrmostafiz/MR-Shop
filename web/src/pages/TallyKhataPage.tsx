@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useDeferredValue, useMemo, useRef, useState } from 'react';
 import {
   ArrowDownLeft,
   ArrowUpRight,
@@ -122,6 +122,8 @@ export function TallyKhataPage({
 }: Props) {
   const lang = state.settings.language;
   const [searchQuery, setSearchQuery] = useState('');
+  const deferredSearch = useDeferredValue(searchQuery);
+  const [visibleLimit, setVisibleLimit] = useState(60);
   const [selectedPersonUuid, setSelectedPersonUuid] = useState<string>(
     () => state.tallyPersons[0]?.uuid ?? ''
   );
@@ -143,24 +145,18 @@ export function TallyKhataPage({
   const [entryTimestamp, setEntryTimestamp] = useState<number>(Date.now());
   const [entryError, setEntryError] = useState('');
 
-  const totalReceivable = useMemo(
-    () =>
-      state.tallyPersons
-        .filter((p) => p.netBalance > 0)
-        .reduce((sum, p) => sum + p.netBalance, 0),
-    [state.tallyPersons]
-  );
-
-  const totalAdvance = useMemo(
-    () =>
-      state.tallyPersons
-        .filter((p) => p.netBalance < 0)
-        .reduce((sum, p) => sum + -p.netBalance, 0),
-    [state.tallyPersons]
-  );
+  const { totalReceivable, totalAdvance } = useMemo(() => {
+    let rec = 0;
+    let adv = 0;
+    for (const p of state.tallyPersons) {
+      if (p.netBalance > 0) rec += p.netBalance;
+      else if (p.netBalance < 0) adv += -p.netBalance;
+    }
+    return { totalReceivable: rec, totalAdvance: adv };
+  }, [state.tallyPersons]);
 
   const filteredPersons = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = deferredSearch.trim().toLowerCase();
     const list = state.tallyPersons
       .slice()
       .sort((a, b) => b.lastEntryAt - a.lastEntryAt || b.updatedAt - a.updatedAt);
@@ -171,7 +167,12 @@ export function TallyKhataPage({
         p.phone.toLowerCase().includes(q) ||
         (p.address ?? '').toLowerCase().includes(q)
     );
-  }, [state.tallyPersons, searchQuery]);
+  }, [state.tallyPersons, deferredSearch]);
+
+  const visiblePersons = useMemo(
+    () => filteredPersons.slice(0, visibleLimit),
+    [filteredPersons, visibleLimit]
+  );
 
   const selectedPerson = useMemo(
     () =>
@@ -278,7 +279,10 @@ export function TallyKhataPage({
             <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-gray-400" />
             <input
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setVisibleLimit(60);
+              }}
               placeholder={t.tallySearchHint}
               className="w-full rounded-xl border border-gray-200 bg-white py-2 pl-9 pr-3 text-xs shadow-sm focus:border-[#1565C0] focus:outline-none"
             />
@@ -290,7 +294,7 @@ export function TallyKhataPage({
                 {t.tallyNoPersonsMsg}
               </div>
             ) : (
-              filteredPersons.map((p) => {
+              visiblePersons.map((p) => {
                 const isSelected = selectedPerson?.uuid === p.uuid;
                 const isRec = p.netBalance > 0;
                 const isAdv = p.netBalance < 0;
@@ -352,6 +356,17 @@ export function TallyKhataPage({
                   </button>
                 );
               })
+            )}
+            {filteredPersons.length > visibleLimit && (
+              <button
+                type="button"
+                onClick={() => setVisibleLimit((n) => n + 60)}
+                className="w-full rounded-xl border border-gray-200 bg-white py-2 text-xs font-bold text-[#1565C0] hover:bg-blue-50"
+              >
+                {lang === 'bn'
+                  ? `আরো দেখুন (${filteredPersons.length - visibleLimit} বাকি)`
+                  : `Show more (${filteredPersons.length - visibleLimit} remaining)`}
+              </button>
             )}
           </div>
         </div>

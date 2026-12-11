@@ -751,8 +751,8 @@ fun BackupDashboardScreen(
                         ) { Text(strings.recoverKeyFromCloud) }
                     }
 
-                    if (!statusMsg.isNullOrBlank()) {
-                        Text(statusMsg!!, style = MaterialTheme.typography.bodySmall, color = PrimaryBlue)
+                    statusMsg?.takeIf { it.isNotBlank() }?.let { msg ->
+                        Text(msg, style = MaterialTheme.typography.bodySmall, color = PrimaryBlue)
                     }
                 }
             },
@@ -762,7 +762,7 @@ fun BackupDashboardScreen(
         )
     }
 
-    if (importedKeyBundleJson != null) {
+    importedKeyBundleJson?.let { bundleJson ->
         var importPass by remember { mutableStateOf("") }
         var importErr by remember { mutableStateOf<String?>(null) }
         AlertDialog(
@@ -777,15 +777,15 @@ fun BackupDashboardScreen(
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true
                     )
-                    if (!importErr.isNullOrBlank()) {
-                        Text(importErr!!, color = ExpenseCoral, style = MaterialTheme.typography.bodySmall)
+                    importErr?.takeIf { it.isNotBlank() }?.let { msg ->
+                        Text(msg, color = ExpenseCoral, style = MaterialTheme.typography.bodySmall)
                     }
                 }
             },
             confirmButton = {
                 Button(
                     onClick = {
-                        onImportRecoveryKeyJson(importedKeyBundleJson!!, importPass) { res ->
+                        onImportRecoveryKeyJson(bundleJson, importPass) { res ->
                             res.onSuccess { msg ->
                                 Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                                 importedKeyBundleJson = null

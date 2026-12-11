@@ -779,8 +779,7 @@ fun TallyKhataScreen(
         )
     }
 
-    if (confirmDeletePerson != null) {
-        val target = confirmDeletePerson!!
+    confirmDeletePerson?.let { target ->
         AlertDialog(
             onDismissRequest = { confirmDeletePerson = null },
             title = { Text(target.name, fontWeight = FontWeight.Bold) },
@@ -808,8 +807,7 @@ fun TallyKhataScreen(
         )
     }
 
-    if (confirmDeleteEntry != null) {
-        val target = confirmDeleteEntry!!
+    confirmDeleteEntry?.let { target ->
         AlertDialog(
             onDismissRequest = { confirmDeleteEntry = null },
             title = { Text(strings.delete, fontWeight = FontWeight.Bold) },
@@ -1099,8 +1097,8 @@ private fun TallyPersonDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                if (errorMsg != null) {
-                    Text(errorMsg!!, color = ExpenseCoral, style = MaterialTheme.typography.labelSmall)
+                errorMsg?.let { msg ->
+                    Text(msg, color = ExpenseCoral, style = MaterialTheme.typography.labelSmall)
                 }
             }
         },
@@ -1236,8 +1234,8 @@ private fun TallyEntryDialog(
                     }
                 }
 
-                if (errorMsg != null) {
-                    Text(errorMsg!!, color = ExpenseCoral, style = MaterialTheme.typography.labelSmall)
+                errorMsg?.let { msg ->
+                    Text(msg, color = ExpenseCoral, style = MaterialTheme.typography.labelSmall)
                 }
             }
         },
