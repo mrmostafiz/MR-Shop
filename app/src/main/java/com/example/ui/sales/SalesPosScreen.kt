@@ -20,9 +20,11 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -64,7 +66,9 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -120,6 +124,7 @@ import com.example.utils.LocalAppStrings
 import com.example.utils.PdfAndExportHelper
 import com.example.utils.ShopSettingsState
 import com.example.utils.stringsFor
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -150,9 +155,27 @@ fun SalesPosScreen(
     var productSearch by remember { mutableStateOf("") }
     var invoiceSearch by remember { mutableStateOf("") }
     var showScanner by remember { mutableStateOf(false) }
-    var scannerContinuousMode by remember { mutableStateOf(true) }
+    var scannerContinuousMode by remember { mutableStateOf(false) }
     var scannerFeedback by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+    var cartBannerFeedback by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+    var lastAddedProductId by remember { mutableStateOf<Long?>(null) }
+    var lastAddedToken by remember { mutableIntStateOf(0) }
     var customerExpanded by remember { mutableStateOf(false) }
+    val posListState = rememberLazyListState()
+
+    LaunchedEffect(lastAddedToken) {
+        if (lastAddedToken > 0) {
+            delay(1800L)
+            lastAddedProductId = null
+        }
+    }
+
+    LaunchedEffect(cartBannerFeedback) {
+        if (cartBannerFeedback != null) {
+            delay(2800L)
+            cartBannerFeedback = null
+        }
+    }
 
     fun handleCartAddFeedback(product: ProductEntity, fromScanner: Boolean) {
         val result = posViewModel.addProductToCart(product, allowNegativeStock = settings.allowNegativeStock)
@@ -161,8 +184,18 @@ fun SalesPosScreen(
             is CartAddResult.OutOfStock -> false to "${strings.outOfStockMsg}: ${result.productName}"
             is CartAddResult.StockLimitReached -> false to "${strings.stockLimitReachedMsg}: ${result.productName} (${result.availableStock})"
         }
+        if (result is CartAddResult.Added) {
+            lastAddedProductId = product.id
+            lastAddedToken += 1
+        }
+        cartBannerFeedback = feedback
         if (fromScanner) {
             scannerFeedback = feedback
+            if (!scannerContinuousMode) {
+                scope.launch {
+                    posListState.animateScrollToItem(2)
+                }
+            }
         }
         if (!fromScanner || !scannerContinuousMode) {
             Toast.makeText(context, feedback.second, Toast.LENGTH_SHORT).show()
@@ -267,6 +300,7 @@ fun SalesPosScreen(
                 }
             } else {
                 LazyColumn(
+                    state = posListState,
                     contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.fillMaxSize()
@@ -405,6 +439,7 @@ fun SalesPosScreen(
                     // Cart Items with Manual Quantity Entry
                     item {
                         val focusManager = LocalFocusManager.current
+                        val totalUnits = posUiState.cart.sumOf { it.quantity }
                         Card(
                             shape = RoundedCornerShape(16.dp),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -412,116 +447,233 @@ fun SalesPosScreen(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(modifier = Modifier.padding(14.dp)) {
-                                Text("${strings.cartTitle} (${posUiState.cart.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        "${strings.cartTitle} (${posUiState.cart.size}${if (totalUnits > 0) " • ×$totalUnits" else ""})",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Surface(
+                                        color = PrimaryBlue.copy(alpha = 0.12f),
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable {
+                                                focusManager.clearFocus()
+                                                scannerFeedback = null
+                                                showScanner = true
+                                            }
+                                            .testTag("cart_quick_scan_button")
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.Default.QrCodeScanner,
+                                                contentDescription = strings.scanBarcode,
+                                                tint = PrimaryBlue,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text(
+                                                strings.scanBarcode,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = PrimaryBlue
+                                            )
+                                        }
+                                    }
+                                }
+
+                                cartBannerFeedback?.let { (isOk, bannerText) ->
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Surface(
+                                        color = if (isOk) ProfitEmeraldSoft else ExpenseCoral.copy(alpha = 0.14f),
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("pos_cart_scan_banner")
+                                    ) {
+                                        Text(
+                                            text = bannerText,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isOk) ProfitEmerald else ExpenseCoral,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                                        )
+                                    }
+                                }
+
                                 Spacer(modifier = Modifier.height(8.dp))
                                 if (posUiState.cart.isEmpty()) {
                                     Text(strings.emptyCartTip, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 } else {
                                     posUiState.cart.forEachIndexed { idx, item ->
-                                        var qtyText by remember(item.product.id, item.quantity) {
-                                            mutableStateOf(item.quantity.toString())
-                                        }
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(vertical = 6.dp)
-                                        ) {
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(item.product.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                Text(
-                                                    "${CurrencyFormatter.formatBdt(item.unitPrice)} x ${item.quantity} = ${CurrencyFormatter.formatBdt(item.lineTotal)}",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = PrimaryBlue
-                                                )
+                                        key(item.product.id) {
+                                            var qtyText by remember { mutableStateOf(item.quantity.toString()) }
+                                            var isQtyFocused by remember { mutableStateOf(false) }
+
+                                            LaunchedEffect(item.quantity) {
+                                                if (!isQtyFocused || qtyText.toIntOrNull() != item.quantity) {
+                                                    qtyText = item.quantity.toString()
+                                                }
                                             }
-                                            IconButton(
-                                                onClick = { posViewModel.updateQuantity(item.product.id, -1, settings.allowNegativeStock) },
-                                                modifier = Modifier.size(36.dp)
-                                            ) {
-                                                Icon(Icons.Default.RemoveCircleOutline, contentDescription = null, modifier = Modifier.size(20.dp))
-                                            }
-                                            Box(
-                                                contentAlignment = Alignment.Center,
+
+                                            val isHighlighted = lastAddedProductId == item.product.id
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
                                                 modifier = Modifier
-                                                    .width(46.dp)
-                                                    .height(34.dp)
-                                                    .border(
-                                                        width = 1.dp,
-                                                        color = MaterialTheme.colorScheme.outlineVariant,
-                                                        shape = RoundedCornerShape(8.dp)
-                                                    )
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(10.dp))
                                                     .background(
-                                                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-                                                        RoundedCornerShape(8.dp)
+                                                        if (isHighlighted) ProfitEmeraldSoft.copy(alpha = 0.7f)
+                                                        else Color.Transparent
                                                     )
-                                                    .padding(horizontal = 4.dp)
+                                                    .border(
+                                                        width = if (isHighlighted) 1.dp else 0.dp,
+                                                        color = if (isHighlighted) ProfitEmerald else Color.Transparent,
+                                                        shape = RoundedCornerShape(10.dp)
+                                                    )
+                                                    .padding(horizontal = if (isHighlighted) 6.dp else 0.dp, vertical = 6.dp)
                                             ) {
-                                                BasicTextField(
-                                                    value = qtyText,
-                                                    onValueChange = { raw ->
-                                                        val digits = raw.filter { it.isDigit() }.take(5)
-                                                        qtyText = digits
-                                                        val parsed = digits.toIntOrNull()
-                                                        if (parsed != null && parsed >= 1) {
-                                                            posViewModel.setQuantity(
-                                                                item.product.id,
-                                                                parsed,
-                                                                settings.allowNegativeStock
-                                                            )
-                                                        }
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(item.product.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                    Text(
+                                                        "${CurrencyFormatter.formatBdt(item.unitPrice)} x ${item.quantity} = ${CurrencyFormatter.formatBdt(item.lineTotal)}",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = PrimaryBlue
+                                                    )
+                                                }
+                                                IconButton(
+                                                    onClick = {
+                                                        focusManager.clearFocus()
+                                                        posViewModel.updateQuantity(item.product.id, -1, settings.allowNegativeStock)
                                                     },
-                                                    singleLine = true,
-                                                    cursorBrush = SolidColor(PrimaryBlue),
-                                                    textStyle = MaterialTheme.typography.bodyMedium.copy(
-                                                        fontWeight = FontWeight.Bold,
-                                                        textAlign = TextAlign.Center,
-                                                        color = MaterialTheme.colorScheme.onSurface
-                                                    ),
-                                                    keyboardOptions = KeyboardOptions(
-                                                        keyboardType = KeyboardType.Number,
-                                                        imeAction = ImeAction.Done
-                                                    ),
-                                                    keyboardActions = KeyboardActions(
-                                                        onDone = {
-                                                            val parsed = qtyText.toIntOrNull()?.coerceAtLeast(1)
-                                                                ?: item.quantity
-                                                            posViewModel.setQuantity(
+                                                    modifier = Modifier
+                                                        .size(40.dp)
+                                                        .testTag("cart_qty_dec_${item.product.id}")
+                                                ) {
+                                                    Icon(Icons.Default.RemoveCircleOutline, contentDescription = "Decrease quantity", modifier = Modifier.size(21.dp))
+                                                }
+                                                Box(
+                                                    contentAlignment = Alignment.Center,
+                                                    modifier = Modifier
+                                                        .widthIn(min = 54.dp, max = 66.dp)
+                                                        .height(38.dp)
+                                                        .border(
+                                                            width = if (isQtyFocused) 1.5.dp else 1.dp,
+                                                            color = if (isQtyFocused) PrimaryBlue else MaterialTheme.colorScheme.outlineVariant,
+                                                            shape = RoundedCornerShape(8.dp)
+                                                        )
+                                                        .background(
+                                                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                                                            RoundedCornerShape(8.dp)
+                                                        )
+                                                        .padding(horizontal = 6.dp)
+                                                ) {
+                                                    BasicTextField(
+                                                        value = qtyText,
+                                                        onValueChange = { raw ->
+                                                            val digits = raw.filter { it.isDigit() }.take(5)
+                                                            if (digits.isEmpty()) {
+                                                                qtyText = ""
+                                                                return@BasicTextField
+                                                            }
+                                                            val parsed = digits.toIntOrNull()
+                                                            if (parsed == null || parsed < 1) {
+                                                                qtyText = ""
+                                                                return@BasicTextField
+                                                            }
+                                                            val res = posViewModel.setQuantity(
                                                                 item.product.id,
                                                                 parsed,
                                                                 settings.allowNegativeStock
                                                             )
-                                                            qtyText = parsed.toString()
-                                                            focusManager.clearFocus()
-                                                        }
-                                                    ),
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .onFocusChanged { focus ->
-                                                            if (!focus.isFocused) {
-                                                                val parsed = qtyText.toIntOrNull()
-                                                                if (parsed == null || parsed < 1) {
+                                                            if (res.clampedByStock) {
+                                                                qtyText = res.appliedQuantity.toString()
+                                                                val limitMsg = "${strings.stockLimitReachedMsg}: ${item.product.name} (${res.availableStock})"
+                                                                cartBannerFeedback = false to limitMsg
+                                                                Toast.makeText(context, limitMsg, Toast.LENGTH_SHORT).show()
+                                                            } else {
+                                                                qtyText = digits
+                                                            }
+                                                        },
+                                                        singleLine = true,
+                                                        cursorBrush = SolidColor(PrimaryBlue),
+                                                        textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                                            fontWeight = FontWeight.Bold,
+                                                            textAlign = TextAlign.Center,
+                                                            color = MaterialTheme.colorScheme.onSurface
+                                                        ),
+                                                        keyboardOptions = KeyboardOptions(
+                                                            keyboardType = KeyboardType.Number,
+                                                            imeAction = ImeAction.Done
+                                                        ),
+                                                        keyboardActions = KeyboardActions(
+                                                            onDone = {
+                                                                val parsed = qtyText.toIntOrNull()?.takeIf { it >= 1 }
+                                                                if (parsed != null) {
+                                                                    val res = posViewModel.setQuantity(
+                                                                        item.product.id,
+                                                                        parsed,
+                                                                        settings.allowNegativeStock
+                                                                    )
+                                                                    qtyText = res.appliedQuantity.toString()
+                                                                } else {
                                                                     qtyText = item.quantity.toString()
                                                                 }
+                                                                focusManager.clearFocus()
                                                             }
-                                                        }
-                                                        .testTag("cart_qty_input_${item.product.id}")
-                                                )
+                                                        ),
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .onFocusChanged { focus ->
+                                                                isQtyFocused = focus.isFocused
+                                                                if (!focus.isFocused) {
+                                                                    val parsed = qtyText.toIntOrNull()
+                                                                    if (parsed == null || parsed < 1) {
+                                                                        qtyText = item.quantity.toString()
+                                                                    } else {
+                                                                        val res = posViewModel.setQuantity(
+                                                                            item.product.id,
+                                                                            parsed,
+                                                                            settings.allowNegativeStock
+                                                                        )
+                                                                        qtyText = res.appliedQuantity.toString()
+                                                                    }
+                                                                }
+                                                            }
+                                                            .testTag("cart_qty_input_${item.product.id}")
+                                                    )
+                                                }
+                                                IconButton(
+                                                    onClick = {
+                                                        focusManager.clearFocus()
+                                                        posViewModel.updateQuantity(item.product.id, 1, settings.allowNegativeStock)
+                                                    },
+                                                    modifier = Modifier
+                                                        .size(40.dp)
+                                                        .testTag("cart_qty_inc_${item.product.id}")
+                                                ) {
+                                                    Icon(Icons.Default.AddCircleOutline, contentDescription = "Increase quantity", modifier = Modifier.size(21.dp))
+                                                }
+                                                IconButton(
+                                                    onClick = {
+                                                        focusManager.clearFocus()
+                                                        posViewModel.removeItem(item.product.id)
+                                                    },
+                                                    modifier = Modifier.size(38.dp)
+                                                ) {
+                                                    Icon(Icons.Default.DeleteOutline, contentDescription = strings.delete, tint = ExpenseCoral, modifier = Modifier.size(20.dp))
+                                                }
                                             }
-                                            IconButton(
-                                                onClick = { posViewModel.updateQuantity(item.product.id, 1, settings.allowNegativeStock) },
-                                                modifier = Modifier.size(36.dp)
-                                            ) {
-                                                Icon(Icons.Default.AddCircleOutline, contentDescription = null, modifier = Modifier.size(20.dp))
-                                            }
-                                            IconButton(
-                                                onClick = { posViewModel.removeItem(item.product.id) },
-                                                modifier = Modifier.size(36.dp)
-                                            ) {
-                                                Icon(Icons.Default.DeleteOutline, contentDescription = strings.delete, tint = ExpenseCoral, modifier = Modifier.size(20.dp))
-                                            }
+                                            if (idx < posUiState.cart.lastIndex) HorizontalDivider()
                                         }
-                                        if (idx < posUiState.cart.lastIndex) HorizontalDivider()
                                     }
                                 }
                             }
@@ -838,6 +990,7 @@ fun SalesPosScreen(
                         val normalized = repository.normalizeScannedBarcode(code)
                         val notFoundMsg = "${strings.barcode}: $normalized — ${strings.noDataYet}"
                         scannerFeedback = false to notFoundMsg
+                        cartBannerFeedback = false to notFoundMsg
                         if (!scannerContinuousMode) {
                             Toast.makeText(context, notFoundMsg, Toast.LENGTH_SHORT).show()
                         }
@@ -858,6 +1011,7 @@ fun SalesPosScreen(
                         val normalized = repository.normalizeScannedBarcode(preferredRaw)
                         val notFoundMsg = "${strings.barcode}: $normalized — ${strings.noDataYet}"
                         scannerFeedback = false to notFoundMsg
+                        cartBannerFeedback = false to notFoundMsg
                         if (!scannerContinuousMode) {
                             Toast.makeText(context, notFoundMsg, Toast.LENGTH_SHORT).show()
                         }
@@ -872,6 +1026,7 @@ fun SalesPosScreen(
             allowContinuousToggle = true,
             cartItemCount = posUiState.cart.sumOf { it.quantity },
             cartTotalFormatted = CurrencyFormatter.formatBdt(posUiState.grandTotal),
+            cartItems = posUiState.cart,
             lastScanFeedback = scannerFeedback,
             onContinuousModeChanged = { scannerContinuousMode = it }
         )

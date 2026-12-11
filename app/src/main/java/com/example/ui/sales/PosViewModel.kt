@@ -55,6 +55,12 @@ sealed class CartAddResult {
     data class OutOfStock(val productName: String) : CartAddResult()
 }
 
+data class SetQuantityResult(
+    val appliedQuantity: Int,
+    val clampedByStock: Boolean,
+    val availableStock: Int
+)
+
 class PosViewModel(private val repository: ShopRepository) : ViewModel() {
 
     private val _uiState = MutableStateFlow(PosUiState())
@@ -110,29 +116,42 @@ class PosViewModel(private val repository: ShopRepository) : ViewModel() {
         }
     }
 
-    fun setQuantity(productId: Long, quantity: Int, allowNegativeStock: Boolean = true) {
+    fun setQuantity(productId: Long, quantity: Int, allowNegativeStock: Boolean = true): SetQuantityResult {
+        var applied = quantity.coerceAtLeast(1)
+        var clamped = false
+        var available = 0
         _uiState.update { state ->
             var blocked = false
             val updated = state.cart.map { item ->
                 if (item.product.id != productId) item
                 else {
+                    available = item.product.currentStock
                     val safeMin = quantity.coerceAtLeast(1)
                     if (!allowNegativeStock && item.product.currentStock <= 0) {
                         blocked = true
+                        applied = item.quantity
                         item
                     } else if (!allowNegativeStock && safeMin > item.product.currentStock) {
                         blocked = true
+                        applied = item.product.currentStock
                         item.copy(quantity = item.product.currentStock)
                     } else {
+                        applied = safeMin
                         item.copy(quantity = safeMin)
                     }
                 }
             }
+            clamped = blocked
             state.copy(
                 cart = updated,
                 errorMessage = if (blocked) "NEGATIVE_STOCK_BLOCKED" else null
             )
         }
+        return SetQuantityResult(
+            appliedQuantity = applied,
+            clampedByStock = clamped,
+            availableStock = available
+        )
     }
 
     fun removeItem(productId: Long) {

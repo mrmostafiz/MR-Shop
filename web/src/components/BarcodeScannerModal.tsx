@@ -30,6 +30,7 @@ interface Props {
   continuousDefault?: boolean;
   cartCount?: number;
   cartTotalFormatted?: string;
+  cartItems?: Array<{ uuid: string; name: string; quantity: number; lineTotal: string }>;
   lastFeedback?: { ok: boolean; text: string } | null;
 }
 
@@ -185,9 +186,10 @@ export function BarcodeScannerModal({
   onClose,
   title,
   t,
-  continuousDefault = true,
+  continuousDefault = false,
   cartCount = 0,
   cartTotalFormatted,
+  cartItems,
   lastFeedback,
 }: Props) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -591,17 +593,31 @@ export function BarcodeScannerModal({
           )}
 
           {continuousMode && cartCount > 0 && (
-            <button
-              type="button"
-              onClick={onClose}
-              className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#1565C0] py-2.5 text-xs font-extrabold text-white shadow-sm hover:bg-[#0D2B5C]"
-            >
-              <ShoppingCart className="h-4 w-4" />
-              <span>
-                {t.doneAndViewCart} ({cartCount}
-                {cartTotalFormatted ? ` • ${cartTotalFormatted}` : ''})
-              </span>
-            </button>
+            <div className="space-y-2">
+              {cartItems && cartItems.length > 0 && (
+                <div className="max-h-28 overflow-y-auto rounded-xl border border-gray-200 bg-gray-50 p-2 space-y-1 text-xs">
+                  {[...cartItems].reverse().map((item) => (
+                    <div key={item.uuid} className="flex items-center justify-between gap-2">
+                      <span className="truncate font-semibold text-gray-800">{item.name}</span>
+                      <span className="shrink-0 font-mono-num font-bold text-[#1565C0]">
+                        ×{item.quantity} • {item.lineTotal}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={onClose}
+                className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#1565C0] py-2.5 text-xs font-extrabold text-white shadow-sm hover:bg-[#0D2B5C]"
+              >
+                <ShoppingCart className="h-4 w-4" />
+                <span>
+                  {t.doneAndViewCart} ({cartCount}
+                  {cartTotalFormatted ? ` • ${cartTotalFormatted}` : ''})
+                </span>
+              </button>
+            </div>
           )}
 
           <form

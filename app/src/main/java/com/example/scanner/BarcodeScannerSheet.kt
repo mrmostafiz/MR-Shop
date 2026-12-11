@@ -90,11 +90,16 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import com.example.domain.models.PosCartItem
 import com.example.ui.theme.BrandYellow
 import com.example.ui.theme.ExpenseCoral
 import com.example.ui.theme.NavyInk
 import com.example.ui.theme.PrimaryBlue
 import com.example.ui.theme.ProfitEmerald
+import com.example.utils.CurrencyFormatter
 import com.example.utils.LocalAppStrings
 import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.vision.barcode.BarcodeScannerOptions
@@ -262,6 +267,7 @@ fun BarcodeScannerDialog(
     allowContinuousToggle: Boolean = false,
     cartItemCount: Int = 0,
     cartTotalFormatted: String? = null,
+    cartItems: List<PosCartItem> = emptyList(),
     lastScanFeedback: Pair<Boolean, String>? = null,
     onContinuousModeChanged: (Boolean) -> Unit = {},
     onBarcodesDetected: ((List<String>) -> Unit)? = null
@@ -889,6 +895,48 @@ fun BarcodeScannerDialog(
                             .padding(12.dp)
                     ) {
                         if (continuousMode && cartItemCount > 0) {
+                            if (cartItems.isNotEmpty()) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    LazyColumn(
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(max = 104.dp)
+                                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                                    ) {
+                                        items(
+                                            items = cartItems.asReversed(),
+                                            key = { it.product.id }
+                                        ) { cartLine ->
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Text(
+                                                    text = cartLine.product.name,
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                Spacer(modifier = Modifier.width(8.dp))
+                                                Text(
+                                                    text = "×${cartLine.quantity}  •  ${CurrencyFormatter.formatBdt(cartLine.lineTotal)}",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = PrimaryBlue
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                             Button(
                                 onClick = onDismiss,
                                 colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),

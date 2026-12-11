@@ -1,4 +1,4 @@
-import { Suspense, lazy, useDeferredValue, useMemo, useState } from 'react';
+import { Suspense, lazy, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { Languages, Camera, Minus, Plus, Printer, Search, ShoppingCart, Trash2 } from 'lucide-react';
 import { InvoiceModal } from '../components/InvoiceModal';
 import {
@@ -43,6 +43,8 @@ export function PosPage({ state, t, onSetInvoiceLanguage, onCompleteSale }: Prop
   const [visibleLimit, setVisibleLimit] = useState(60);
   const [wholesaleMode, setWholesaleMode] = useState(false);
   const [cart, setCart] = useState<Array<{ product: Product; quantity: number; unitPrice: number }>>([]);
+  const cartRef = useRef(cart);
+  cartRef.current = cart;
   const [qtyDrafts, setQtyDrafts] = useState<Record<string, string>>({});
   const [customerUuid, setCustomerUuid] = useState('');
   const [walkInName, setWalkInName] = useState('');
@@ -53,7 +55,21 @@ export function PosPage({ state, t, onSetInvoiceLanguage, onCompleteSale }: Prop
   const [notes, setNotes] = useState('');
   const [scannerOpen, setScannerOpen] = useState(false);
   const [scanFeedback, setScanFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const [cartBanner, setCartBanner] = useState<{ ok: boolean; text: string } | null>(null);
+  const [lastAddedUuid, setLastAddedUuid] = useState<string | null>(null);
   const [activeInvoice, setActiveInvoice] = useState<Sale | null>(null);
+
+  useEffect(() => {
+    if (!lastAddedUuid) return;
+    const id = window.setTimeout(() => setLastAddedUuid(null), 1800);
+    return () => window.clearTimeout(id);
+  }, [lastAddedUuid, cart]);
+
+  useEffect(() => {
+    if (!cartBanner) return;
+    const id = window.setTimeout(() => setCartBanner(null), 2800);
+    return () => window.clearTimeout(id);
+  }, [cartBanner]);
 
   const savedCustomers = useMemo(
     () => state.customers.filter((c) => !c.isDefault),
@@ -94,41 +110,57 @@ export function PosPage({ state, t, onSetInvoiceLanguage, onCompleteSale }: Prop
 
   function addToCartChecked(prod: Product): { ok: boolean; text: string } {
     if (prod.currentStock <= 0) {
-      return { ok: false, text: `${t.outOfStockMsg}: ${prod.name}` };
+      const fb = { ok: false, text: `${t.outOfStockMsg}: ${prod.name}` };
+      setCartBanner(fb);
+      return fb;
     }
-    const existing = cart.find((i) => i.product.uuid === prod.uuid);
+    const currentCart = cartRef.current;
+    const existing = currentCart.find((i) => i.product.uuid === prod.uuid);
     if (existing && existing.quantity >= prod.currentStock) {
-      return { ok: false, text: `${t.stockLimitReachedMsg}: ${prod.name} (${prod.currentStock})` };
+      const fb = { ok: false, text: `${t.stockLimitReachedMsg}: ${prod.name} (${prod.currentStock})` };
+      setCartBanner(fb);
+      return fb;
     }
     const nextQty = (existing?.quantity ?? 0) + 1;
     const price = wholesaleMode && prod.wholesalePrice > 0 ? prod.wholesalePrice : prod.sellingPrice;
-    setCart((prev) => {
-      const cur = prev.find((i) => i.product.uuid === prod.uuid);
-      if (cur) {
-        if (cur.quantity >= prod.currentStock) return prev;
-        return prev.map((i) =>
-          i.product.uuid === prod.uuid ? { ...i, quantity: i.quantity + 1 } : i
-        );
-      }
-      return [...prev, { product: prod, quantity: 1, unitPrice: price }];
-    });
+    const updatedCart = existing
+      ? currentCart.map((i) =>
+          i.product.uuid === prod.uuid ? { ...i, product: prod, unitPrice: price, quantity: nextQty } : i
+        )
+      : [...currentCart, { product: prod, quantity: 1, unitPrice: price }];
+    cartRef.current = updatedCart;
+    setCart(updatedCart);
     setQtyDrafts((prev) => {
+      if (!(prod.uuid in prev)) return prev;
       const next = { ...prev };
       delete next[prod.uuid];
       return next;
     });
-    return { ok: true, text: `${t.addedToCartPrefix}: ${prod.name} (×${nextQty})` };
+    setLastAddedUuid(prod.uuid);
+    const fb = { ok: true, text: `${t.addedToCartPrefix}: ${prod.name} (×${nextQty})` };
+    setCartBanner(fb);
+    return fb;
   }
 
   function addToCart(prod: Product) {
     addToCartChecked(prod);
   }
 
-  function setCartQuantity(productUuid: string, targetQty: number, maxStock: number) {
-    const clamped = Math.max(1, Math.min(Math.max(1, maxStock), Math.trunc(targetQty)));
-    setCart((prev) =>
-      prev.map((i) => (i.product.uuid === productUuid ? { ...i, quantity: clamped } : i))
-    );
+  function setCartQuantity(
+    productUuid: string,
+    targetQty: number,
+    maxStock: number
+  ): { applied: number; clamped: boolean } {
+    const safeMax = Math.max(1, maxStock);
+    const truncated = Math.trunc(targetQty);
+    const clamped = truncated > safeMax;
+    const applied = Math.max(1, Math.min(safeMax, truncated));
+    setCart((prev) => {
+      const next = prev.map((i) => (i.product.uuid === productUuid ? { ...i, quantity: applied } : i));
+      cartRef.current = next;
+      return next;
+    });
+    return { applied, clamped };
   }
 
   function handleBarcodeMatchCandidates(codes: string[], keepOpen = false) {
@@ -139,7 +171,9 @@ export function PosPage({ state, t, onSetInvoiceLanguage, onCompleteSale }: Prop
       setSearch('');
     } else {
       const cleanCode = normalizeBarcodeInput(codes[0] ?? '');
-      setScanFeedback({ ok: false, text: `${t.productNotFoundMsg}: ${cleanCode}` });
+      const feedback = { ok: false, text: `${t.productNotFoundMsg}: ${cleanCode}` };
+      setScanFeedback(feedback);
+      setCartBanner(feedback);
       if (!keepOpen) {
         setSearch(cleanCode);
       }
@@ -162,6 +196,7 @@ export function PosPage({ state, t, onSetInvoiceLanguage, onCompleteSale }: Prop
       notes,
     });
     if (sale) {
+      cartRef.current = [];
       setCart([]);
       setQtyDrafts({});
       setCustomerUuid('');
@@ -218,15 +253,17 @@ export function PosPage({ state, t, onSetInvoiceLanguage, onCompleteSale }: Prop
               onClick={() => {
                 const nextWholesale = !wholesaleMode;
                 setWholesaleMode(nextWholesale);
-                setCart((prev) =>
-                  prev.map((line) => ({
+                setCart((prev) => {
+                  const next = prev.map((line) => ({
                     ...line,
                     unitPrice:
                       nextWholesale && line.product.wholesalePrice > 0
                         ? line.product.wholesalePrice
                         : line.product.sellingPrice,
-                  }))
-                );
+                  }));
+                  cartRef.current = next;
+                  return next;
+                });
               }}
               className={`rounded-xl px-3.5 py-2 text-xs font-bold border ${
                 wholesaleMode
@@ -311,10 +348,42 @@ export function PosPage({ state, t, onSetInvoiceLanguage, onCompleteSale }: Prop
 
         {/* Cart & Checkout */}
         <div className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm lg:col-span-5">
-          <div className="mb-3 flex items-center gap-2 border-b border-gray-100 pb-3">
-            <ShoppingCart className="h-5 w-5 text-[#1565C0]" />
-            <h2 className="text-sm font-extrabold text-[#0D2B5C]">{t.cart}</h2>
+          <div className="mb-3 flex items-center justify-between gap-2 border-b border-gray-100 pb-3">
+            <div className="flex items-center gap-2">
+              <ShoppingCart className="h-5 w-5 text-[#1565C0]" />
+              <h2 className="text-sm font-extrabold text-[#0D2B5C]">
+                {t.cart}
+                {cart.length > 0 && (
+                  <span className="ml-1.5 font-mono-num text-xs font-bold text-[#1565C0]">
+                    ({cart.length} • ×{cart.reduce((s, i) => s + i.quantity, 0)})
+                  </span>
+                )}
+              </h2>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setScanFeedback(null);
+                setScannerOpen(true);
+              }}
+              className="inline-flex items-center gap-1 rounded-lg bg-blue-50 px-2.5 py-1 text-[11px] font-bold text-[#1565C0] hover:bg-blue-100"
+            >
+              <Camera className="h-3.5 w-3.5" />
+              {t.cameraScan}
+            </button>
           </div>
+
+          {cartBanner && (
+            <div
+              className={`mb-2.5 rounded-xl px-3 py-2 text-xs font-bold ${
+                cartBanner.ok
+                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                  : 'bg-red-50 text-red-700 border border-red-200'
+              }`}
+            >
+              {cartBanner.text}
+            </div>
+          )}
 
           {cart.length === 0 ? (
             <p className="py-8 text-center text-xs text-gray-500">{t.emptyCart}</p>
@@ -323,7 +392,11 @@ export function PosPage({ state, t, onSetInvoiceLanguage, onCompleteSale }: Prop
               {cart.map((line) => (
                 <div
                   key={line.product.uuid}
-                  className="flex items-center justify-between gap-2 rounded-xl bg-gray-50 p-2.5"
+                  className={`flex items-center justify-between gap-2 rounded-xl p-2.5 transition-colors ${
+                    lastAddedUuid === line.product.uuid
+                      ? 'bg-emerald-50 border border-emerald-300'
+                      : 'bg-gray-50 border border-transparent'
+                  }`}
                 >
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-xs font-bold text-gray-900">{line.product.name}</p>
@@ -343,15 +416,17 @@ export function PosPage({ state, t, onSetInvoiceLanguage, onCompleteSale }: Prop
                           delete next[line.product.uuid];
                           return next;
                         });
-                        setCart((prev) =>
-                          prev
+                        setCart((prev) => {
+                          const next = prev
                             .map((i) =>
                               i.product.uuid === line.product.uuid
                                 ? { ...i, quantity: i.quantity - 1 }
                                 : i
                             )
-                            .filter((i) => i.quantity > 0)
-                        );
+                            .filter((i) => i.quantity > 0);
+                          cartRef.current = next;
+                          return next;
+                        });
                       }}
                       className="rounded-lg border border-gray-200 bg-white p-1.5 text-gray-700 hover:bg-gray-100"
                     >
@@ -363,13 +438,33 @@ export function PosPage({ state, t, onSetInvoiceLanguage, onCompleteSale }: Prop
                       aria-label={`${line.product.name} quantity`}
                       value={qtyDrafts[line.product.uuid] ?? String(line.quantity)}
                       onChange={(e) => {
-                        const raw = e.target.value.replace(/[^0-9]/g, '');
-                        setQtyDrafts((prev) => ({ ...prev, [line.product.uuid]: raw }));
-                        if (raw !== '') {
-                          const parsed = parseInt(raw, 10);
-                          if (Number.isFinite(parsed) && parsed >= 1) {
-                            setCartQuantity(line.product.uuid, parsed, line.product.currentStock);
-                          }
+                        const raw = e.target.value.replace(/[^0-9]/g, '').slice(0, 5);
+                        if (raw === '') {
+                          setQtyDrafts((prev) => ({ ...prev, [line.product.uuid]: '' }));
+                          return;
+                        }
+                        const parsed = parseInt(raw, 10);
+                        if (!Number.isFinite(parsed) || parsed < 1) {
+                          setQtyDrafts((prev) => ({ ...prev, [line.product.uuid]: '' }));
+                          return;
+                        }
+                        const res = setCartQuantity(line.product.uuid, parsed, line.product.currentStock);
+                        if (res.clamped) {
+                          setQtyDrafts((prev) => ({
+                            ...prev,
+                            [line.product.uuid]: String(res.applied),
+                          }));
+                          setCartBanner({
+                            ok: false,
+                            text: `${t.stockLimitReachedMsg}: ${line.product.name} (${line.product.currentStock})`,
+                          });
+                        } else {
+                          setQtyDrafts((prev) => ({ ...prev, [line.product.uuid]: raw }));
+                        }
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.currentTarget.blur();
                         }
                       }}
                       onBlur={() => {
@@ -386,7 +481,7 @@ export function PosPage({ state, t, onSetInvoiceLanguage, onCompleteSale }: Prop
                           });
                         }
                       }}
-                      className="w-12 rounded-lg border border-gray-300 bg-white py-1 text-center font-mono-num text-xs font-bold text-[#0D2B5C] focus:border-[#1565C0] focus:outline-none"
+                      className="w-14 rounded-lg border border-gray-300 bg-white py-1 text-center font-mono-num text-xs font-bold text-[#0D2B5C] focus:border-[#1565C0] focus:outline-none"
                     />
                     <button
                       type="button"
@@ -396,14 +491,23 @@ export function PosPage({ state, t, onSetInvoiceLanguage, onCompleteSale }: Prop
                           delete next[line.product.uuid];
                           return next;
                         });
-                        setCart((prev) =>
-                          prev.map((i) =>
+                        if (line.quantity >= line.product.currentStock) {
+                          setCartBanner({
+                            ok: false,
+                            text: `${t.stockLimitReachedMsg}: ${line.product.name} (${line.product.currentStock})`,
+                          });
+                          return;
+                        }
+                        setCart((prev) => {
+                          const next = prev.map((i) =>
                             i.product.uuid === line.product.uuid &&
                             i.quantity < line.product.currentStock
                               ? { ...i, quantity: i.quantity + 1 }
                               : i
-                          )
-                        );
+                          );
+                          cartRef.current = next;
+                          return next;
+                        });
                       }}
                       className="rounded-lg border border-gray-200 bg-white p-1.5 text-gray-700 hover:bg-gray-100"
                     >
@@ -417,7 +521,11 @@ export function PosPage({ state, t, onSetInvoiceLanguage, onCompleteSale }: Prop
                           delete next[line.product.uuid];
                           return next;
                         });
-                        setCart((prev) => prev.filter((i) => i.product.uuid !== line.product.uuid));
+                        setCart((prev) => {
+                          const next = prev.filter((i) => i.product.uuid !== line.product.uuid);
+                          cartRef.current = next;
+                          return next;
+                        });
                       }}
                       className="ml-1 rounded-lg p-1.5 text-red-500 hover:bg-red-50"
                     >
@@ -616,9 +724,15 @@ export function PosPage({ state, t, onSetInvoiceLanguage, onCompleteSale }: Prop
           <LazyBarcodeScannerModal
             title={t.cameraScan}
             t={t}
-            continuousDefault
+            continuousDefault={false}
             cartCount={cart.reduce((sum, item) => sum + item.quantity, 0)}
             cartTotalFormatted={formatBdt(grandTotal)}
+            cartItems={cart.map((item) => ({
+              uuid: item.product.uuid,
+              name: item.product.name,
+              quantity: item.quantity,
+              lineTotal: formatBdt(item.unitPrice * item.quantity),
+            }))}
             lastFeedback={scanFeedback}
             onDetected={(code, keepOpen) => handleBarcodeMatchCandidates([code], keepOpen)}
             onCandidatesDetected={handleBarcodeMatchCandidates}

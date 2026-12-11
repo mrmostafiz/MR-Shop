@@ -24,6 +24,7 @@ import com.example.sync.api.AppsScriptApi
 import com.example.sync.firebase.FirebaseSyncRepository
 import com.example.sync.firebase.ShopRecordCloud
 import com.example.sync.queue.SyncPayloadMapper
+import com.example.ui.sales.CartAddResult
 import com.example.ui.sales.PosViewModel
 import com.example.utils.AppLanguage
 import com.example.utils.BackupHelper
@@ -717,5 +718,53 @@ class TallyKhataAndAiTest {
         val keyA = ImageCompressionHelper.dataUrlCacheKey(sampleLogo)
         val keyB = ImageCompressionHelper.dataUrlCacheKey(sampleLogo + "A")
         assertTrue(keyA != keyB)
+    }
+
+    @Test
+    fun `v1_9_3 pos scan adds 1, re-scan increments quantity, and manual setQuantity clamps accurately`() {
+        val posVm = PosViewModel(repo)
+        val prod = ProductEntity(
+            id = 77L,
+            uuid = "scan-prod-77",
+            name = "LED Bulb 12W",
+            barcode = "8901234567890",
+            purchasePrice = 90.0,
+            sellingPrice = 150.0,
+            wholesalePrice = 120.0,
+            currentStock = 5
+        )
+
+        // First scan -> shows 1 item in cart
+        val firstScan = posVm.addProductToCart(prod, allowNegativeStock = false)
+        assertTrue(firstScan is CartAddResult.Added && firstScan.newQuantity == 1)
+        assertEquals(1, posVm.uiState.value.cart.single().quantity)
+
+        // Second scan of same barcode -> increments quantity to 2
+        val secondScan = posVm.addProductToCart(prod, allowNegativeStock = false)
+        assertTrue(secondScan is CartAddResult.Added && secondScan.newQuantity == 2)
+        assertEquals(2, posVm.uiState.value.cart.single().quantity)
+
+        // Manual quantity edit within stock -> updates cleanly
+        val manualOk = posVm.setQuantity(77L, 4, allowNegativeStock = false)
+        assertEquals(4, manualOk.appliedQuantity)
+        assertEquals(false, manualOk.clampedByStock)
+        assertEquals(4, posVm.uiState.value.cart.single().quantity)
+
+        // Manual quantity edit exceeding stock -> clamps accurately and reports clampedByStock
+        val manualClamped = posVm.setQuantity(77L, 25, allowNegativeStock = false)
+        assertEquals(5, manualClamped.appliedQuantity)
+        assertEquals(true, manualClamped.clampedByStock)
+        assertEquals(5, posVm.uiState.value.cart.single().quantity)
+
+        // Re-scan at stock limit -> returns StockLimitReached and keeps quantity 5
+        val overScan = posVm.addProductToCart(prod, allowNegativeStock = false)
+        assertTrue(overScan is CartAddResult.StockLimitReached && overScan.availableStock == 5)
+        assertEquals(5, posVm.uiState.value.cart.single().quantity)
+
+        // Manual edit when negative stock is allowed -> applies exact typed number
+        val manualUnlimited = posVm.setQuantity(77L, 12, allowNegativeStock = true)
+        assertEquals(12, manualUnlimited.appliedQuantity)
+        assertEquals(false, manualUnlimited.clampedByStock)
+        assertEquals(12, posVm.uiState.value.cart.single().quantity)
     }
 }
