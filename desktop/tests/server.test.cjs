@@ -42,7 +42,12 @@ test('serves bundled index.html, assets, SPA routes, and blocks path traversal',
   const assetRes = await httpGet(`${srv.url}/assets/app.js`);
   assert.equal(assetRes.status, 200);
   assert.match(assetRes.headers['content-type'], /application\/javascript/);
+  assert.match(assetRes.headers['cache-control'], /immutable/);
   assert.match(assetRes.body, /mr-shop/);
+
+  const cachedAssetRes = await httpGet(`${srv.url}/assets/app.js`);
+  assert.equal(cachedAssetRes.status, 200);
+  assert.equal(cachedAssetRes.body, assetRes.body);
 
   const spaRes = await httpGet(`${srv.url}/pos`);
   assert.equal(spaRes.status, 200);

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { BookOpen, Plus, Truck, Users } from 'lucide-react';
 import { formatBdt, formatDateTime, localizeInvoiceCustomerName, type WebStrings } from '../i18n/strings';
 import type { ShopState } from '../types';
@@ -47,7 +47,14 @@ export function AccountsPage({
   const [cashAmount, setCashAmount] = useState('');
   const [cashDesc, setCashDesc] = useState('');
 
+  const [visibleCustomers, setVisibleCustomers] = useState(60);
+  const [visibleSuppliers, setVisibleSuppliers] = useState(60);
+
   const cashBalance = state.cashBook.length > 0 ? state.cashBook[0].balanceAfter : 0;
+  const defaultDueCustUuid = useMemo(
+    () => state.customers.find((c) => c.totalDue > 0)?.uuid || '',
+    [state.customers]
+  );
 
   return (
     <div className="space-y-4">
@@ -127,7 +134,7 @@ export function AccountsPage({
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                const target = dueCustUuid || state.customers.find((c) => c.totalDue > 0)?.uuid || '';
+                const target = dueCustUuid || defaultDueCustUuid;
                 const amt = Number(dueAmount) || 0;
                 if (!target || amt <= 0) return;
                 onCollectDue(target, amt, 'CASH', 'Due payment');
@@ -137,7 +144,7 @@ export function AccountsPage({
             >
               <h3 className="font-extrabold text-[#D97706]">{t.collectDue}</h3>
               <select
-                value={dueCustUuid || state.customers.find((c) => c.totalDue > 0)?.uuid || ''}
+                value={dueCustUuid || defaultDueCustUuid}
                 onChange={(e) => setDueCustUuid(e.target.value)}
                 className="w-full rounded-xl border border-gray-300 px-3 py-2"
               >
@@ -166,7 +173,7 @@ export function AccountsPage({
           </div>
 
           <div className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm lg:col-span-8 space-y-2.5">
-            {state.customers.map((c) => (
+            {state.customers.slice(0, visibleCustomers).map((c) => (
               <div
                 key={c.uuid}
                 className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-gray-100 bg-gray-50/70 px-4 py-3 text-xs"
@@ -187,6 +194,15 @@ export function AccountsPage({
                 </div>
               </div>
             ))}
+            {state.customers.length > visibleCustomers && (
+              <button
+                type="button"
+                onClick={() => setVisibleCustomers((n) => n + 60)}
+                className="w-full rounded-xl border border-gray-200 bg-gray-50 py-2 text-xs font-bold text-[#1565C0] hover:bg-gray-100"
+              >
+                + {state.customers.length - visibleCustomers}
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -285,7 +301,7 @@ export function AccountsPage({
           </div>
 
           <div className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm lg:col-span-8 space-y-2.5">
-            {state.suppliers.map((s) => (
+            {state.suppliers.slice(0, visibleSuppliers).map((s) => (
               <div
                 key={s.uuid}
                 className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-gray-100 bg-gray-50/70 px-4 py-3 text-xs"
@@ -302,6 +318,15 @@ export function AccountsPage({
                 </div>
               </div>
             ))}
+            {state.suppliers.length > visibleSuppliers && (
+              <button
+                type="button"
+                onClick={() => setVisibleSuppliers((n) => n + 60)}
+                className="w-full rounded-xl border border-gray-200 bg-gray-50 py-2 text-xs font-bold text-[#1565C0] hover:bg-gray-100"
+              >
+                + {state.suppliers.length - visibleSuppliers}
+              </button>
+            )}
             {state.suppliers.length === 0 && (
               <p className="py-8 text-center text-xs text-gray-500">No suppliers added yet.</p>
             )}

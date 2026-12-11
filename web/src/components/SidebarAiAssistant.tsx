@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { memo, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   AlertCircle,
@@ -32,7 +32,7 @@ interface Props {
   onCloseModal: () => void;
 }
 
-export function SidebarAiAssistant({
+export const SidebarAiAssistant = memo(function SidebarAiAssistant({
   state,
   t,
   modalOpen,
@@ -76,10 +76,41 @@ export function SidebarAiAssistant({
     return { todaySalesTotal: salesTotal, todayNetProfit: grossProfit - expenseTotal };
   }, [state.sales, state.expenses]);
 
-  const modalSummary = useMemo(
-    () => (modalOpen ? buildBusinessContext(state) : null),
-    [modalOpen, state]
-  );
+  const modalMetrics = useMemo(() => {
+    if (!modalOpen) return null;
+    let totalCustomerDue = 0;
+    for (let i = 0; i < state.customers.length; i++) {
+      if (state.customers[i].totalDue > 0) totalCustomerDue += state.customers[i].totalDue;
+    }
+    let tallyNetReceivable = 0;
+    for (let i = 0; i < state.tallyPersons.length; i++) {
+      tallyNetReceivable += state.tallyPersons[i].netBalance;
+    }
+    const useGlobal = Boolean(state.settings.useGlobalMinStockThreshold);
+    const globalMin = Math.max(1, state.settings.defaultMinStockThreshold || 5);
+    let lowStockCount = 0;
+    for (let i = 0; i < state.products.length; i++) {
+      const p = state.products[i];
+      if (p.status !== 'ACTIVE') continue;
+      const threshold = useGlobal ? globalMin : Math.max(1, p.minStockAlert || globalMin);
+      if (p.currentStock <= threshold) lowStockCount++;
+    }
+    return {
+      todaySalesTotal: todayKpis.todaySalesTotal,
+      todayNetProfit: todayKpis.todayNetProfit,
+      totalCustomerDue,
+      tallyNetReceivable,
+      lowStockCount,
+    };
+  }, [
+    modalOpen,
+    todayKpis,
+    state.customers,
+    state.tallyPersons,
+    state.products,
+    state.settings.useGlobalMinStockThreshold,
+    state.settings.defaultMinStockThreshold,
+  ]);
 
   const latestReply = useMemo(() => {
     if (streamingText) return streamingText;
@@ -146,7 +177,7 @@ export function SidebarAiAssistant({
     setIsGenerating(true);
 
     try {
-      const liveContext = (modalSummary ?? buildBusinessContext(state)).promptContext;
+      const liveContext = buildBusinessContext(state).promptContext;
       const reply = await askBusinessAiStreaming({
         question: clean,
         liveContext,
@@ -483,36 +514,36 @@ export function SidebarAiAssistant({
               </div>
 
               {/* 5 Live Metric Pills */}
-              {modalSummary && (
+              {modalMetrics && (
                 <div className="grid grid-cols-2 gap-2 border-b border-gray-100 bg-gray-50/80 px-4 py-3 text-[11px] sm:grid-cols-5">
                   <div className="rounded-xl bg-white p-2 border border-gray-200/70">
                     <p className="text-[10px] text-gray-500">{t.aiTodaySalesShort}</p>
                     <p className="font-mono-num font-extrabold text-[#1565C0]">
-                      {formatBdt(modalSummary.todaySalesTotal)}
+                      {formatBdt(modalMetrics.todaySalesTotal)}
                     </p>
                   </div>
                   <div className="rounded-xl bg-white p-2 border border-gray-200/70">
                     <p className="text-[10px] text-gray-500">{t.aiTodayProfitShort}</p>
                     <p className="font-mono-num font-extrabold text-[#059669]">
-                      {formatBdt(modalSummary.todayNetProfit)}
+                      {formatBdt(modalMetrics.todayNetProfit)}
                     </p>
                   </div>
                   <div className="rounded-xl bg-white p-2 border border-gray-200/70">
                     <p className="text-[10px] text-gray-500">{t.aiDueShort}</p>
                     <p className="font-mono-num font-extrabold text-[#DC2626]">
-                      {formatBdt(modalSummary.totalCustomerDue)}
+                      {formatBdt(modalMetrics.totalCustomerDue)}
                     </p>
                   </div>
                   <div className="rounded-xl bg-white p-2 border border-gray-200/70">
                     <p className="text-[10px] text-gray-500">{t.aiTallyShort}</p>
                     <p className="font-mono-num font-extrabold text-[#0D2B5C]">
-                      {formatBdt(Math.abs(modalSummary.tallyNetReceivable))}
+                      {formatBdt(Math.abs(modalMetrics.tallyNetReceivable))}
                     </p>
                   </div>
                   <div className="rounded-xl bg-white p-2 border border-gray-200/70">
                     <p className="text-[10px] text-gray-500">{t.aiLowStockShort}</p>
                     <p className="font-mono-num font-extrabold text-[#D97706]">
-                      {modalSummary.lowStockCount}
+                      {modalMetrics.lowStockCount}
                     </p>
                   </div>
                 </div>
@@ -635,4 +666,4 @@ export function SidebarAiAssistant({
         )}
     </>
   );
-}
+});

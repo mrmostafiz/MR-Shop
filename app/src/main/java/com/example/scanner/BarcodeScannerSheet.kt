@@ -593,8 +593,12 @@ fun BarcodeScannerDialog(
                             BarcodeScanning.getClient(options)
                         }
 
+                        val isDisposed = remember { AtomicBoolean(false) }
+
                         DisposableEffect(lifecycleOwner) {
                             onDispose {
+                                isDisposed.set(true)
+                                runCatching { boundCamera?.cameraControl?.enableTorch(false) }
                                 runCatching { cameraProviderRef?.unbindAll() }
                                 runCatching { barcodeScanner.close() }
                                 analysisExecutor.shutdown()
@@ -611,10 +615,12 @@ fun BarcodeScannerDialog(
                                 val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
                                 cameraProviderFuture.addListener({
                                     try {
+                                        if (isDisposed.get()) return@addListener
                                         val cameraProvider = cameraProviderFuture.get()
+                                        if (isDisposed.get()) return@addListener
                                         cameraProviderRef = cameraProvider
 
-                                        val fhdResolutionSelector = ResolutionSelector.Builder()
+                                        val previewResolutionSelector = ResolutionSelector.Builder()
                                             .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
                                             .setResolutionStrategy(
                                                 ResolutionStrategy(
@@ -624,8 +630,18 @@ fun BarcodeScannerDialog(
                                             )
                                             .build()
 
+                                        val analysisResolutionSelector = ResolutionSelector.Builder()
+                                            .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+                                            .setResolutionStrategy(
+                                                ResolutionStrategy(
+                                                    Size(1280, 720),
+                                                    ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER
+                                                )
+                                            )
+                                            .build()
+
                                         val previewBuilder = Preview.Builder()
-                                            .setResolutionSelector(fhdResolutionSelector)
+                                            .setResolutionSelector(previewResolutionSelector)
                                         Camera2Interop.Extender(previewBuilder)
                                             .setCaptureRequestOption(
                                                 CaptureRequest.CONTROL_AF_MODE,
@@ -640,7 +656,7 @@ fun BarcodeScannerDialog(
                                         }
 
                                         val analyzerBuilder = ImageAnalysis.Builder()
-                                            .setResolutionSelector(fhdResolutionSelector)
+                                            .setResolutionSelector(analysisResolutionSelector)
                                             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                                         Camera2Interop.Extender(analyzerBuilder)
                                             .setCaptureRequestOption(
@@ -655,6 +671,7 @@ fun BarcodeScannerDialog(
 
                                         analyzer.setAnalyzer(analysisExecutor) { imageProxy ->
                                             try {
+                                                if (isDisposed.get()) return@setAnalyzer
                                                 val mediaImage = imageProxy.image
                                                 if (mediaImage != null && (currentContinuousMode || !scannedSingleFlag.get())) {
                                                     val inputImage = InputImage.fromMediaImage(
@@ -676,7 +693,7 @@ fun BarcodeScannerDialog(
                                                     )
                                                     if (mlCandidates.isNotEmpty()) {
                                                         dispatchDetectedCandidates(mlCandidates, previewView)
-                                                    } else {
+                                                    } else if (!isDisposed.get()) {
                                                         val n = emptyFrameCount.incrementAndGet()
                                                         if (n % 2 == 0) {
                                                             val zxingCode = decodeWithZxingFallback(
@@ -697,6 +714,7 @@ fun BarcodeScannerDialog(
                                         }
 
                                         cameraProvider.unbindAll()
+                                        if (isDisposed.get()) return@addListener
                                         boundCamera = cameraProvider.bindToLifecycle(
                                             lifecycleOwner,
                                             CameraSelector.DEFAULT_BACK_CAMERA,
@@ -705,7 +723,9 @@ fun BarcodeScannerDialog(
                                         )
                                         cameraInitError = null
                                     } catch (e: Exception) {
-                                        cameraInitError = e.message ?: strings.cameraInitErrorMsg
+                                        if (!isDisposed.get()) {
+                                            cameraInitError = e.message ?: strings.cameraInitErrorMsg
+                                        }
                                     }
                                 }, ContextCompat.getMainExecutor(ctx))
                                 previewView

@@ -117,9 +117,12 @@ class PosViewModel(private val repository: ShopRepository) : ViewModel() {
                 if (item.product.id != productId) item
                 else {
                     val safeMin = quantity.coerceAtLeast(1)
-                    if (!allowNegativeStock && safeMin > item.product.currentStock.coerceAtLeast(1)) {
+                    if (!allowNegativeStock && item.product.currentStock <= 0) {
                         blocked = true
-                        item.copy(quantity = item.product.currentStock.coerceAtLeast(1))
+                        item
+                    } else if (!allowNegativeStock && safeMin > item.product.currentStock) {
+                        blocked = true
+                        item.copy(quantity = item.product.currentStock)
                     } else {
                         item.copy(quantity = safeMin)
                     }
@@ -215,6 +218,7 @@ class PosViewModel(private val repository: ShopRepository) : ViewModel() {
             result.onSuccess { sale ->
                 val items = repository.getSaleItems(sale.id)
                 _uiState.value = PosUiState(
+                    isWholesaleMode = state.isWholesaleMode,
                     completedSale = sale,
                     completedSaleItems = items
                 )

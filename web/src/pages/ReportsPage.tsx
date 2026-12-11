@@ -36,26 +36,54 @@ export function ReportsPage({ state, t }: Props) {
     [state.expenses, cutoff]
   );
 
-  const totalSales = sales.reduce((acc, s) => acc + s.grandTotal, 0);
-  const totalCogs = sales.reduce((acc, s) => acc + s.totalPurchaseCost, 0);
-  const grossProfit = sales.reduce((acc, s) => acc + s.grossProfit, 0);
-  const totalExpenses = expenses.reduce((acc, e) => acc + e.amount, 0);
-  const netProfit = grossProfit - totalExpenses;
-  const totalCollected = sales.reduce((acc, s) => acc + s.paidAmount, 0);
-  const totalDue = sales.reduce((acc, s) => acc + s.dueAmount, 0);
+  const {
+    totalSales,
+    totalCogs,
+    grossProfit,
+    totalExpenses,
+    netProfit,
+    totalCollected,
+    totalDue,
+    byMethod,
+  } = useMemo(() => {
+    let sTotal = 0;
+    let cogs = 0;
+    let gProfit = 0;
+    let collected = 0;
+    let due = 0;
+    const methodMap = new Map<string, number>();
 
-  const byMethod = useMemo(() => {
-    const map = new Map<string, number>();
-    sales.forEach((s) => {
+    for (let i = 0; i < sales.length; i++) {
+      const s = sales[i];
+      sTotal += s.grandTotal;
+      cogs += s.totalPurchaseCost;
+      gProfit += s.grossProfit;
+      collected += s.paidAmount;
+      due += s.dueAmount;
       const label = localizePaymentMethod(
         s.paymentMethod || 'CASH',
         s.customPaymentMethod,
         state.settings.language
       );
-      map.set(label, (map.get(label) ?? 0) + s.paidAmount);
-    });
-    return Array.from(map.entries());
-  }, [sales, state.settings.language]);
+      methodMap.set(label, (methodMap.get(label) ?? 0) + s.paidAmount);
+    }
+
+    let expTotal = 0;
+    for (let i = 0; i < expenses.length; i++) {
+      expTotal += expenses[i].amount;
+    }
+
+    return {
+      totalSales: sTotal,
+      totalCogs: cogs,
+      grossProfit: gProfit,
+      totalExpenses: expTotal,
+      netProfit: gProfit - expTotal,
+      totalCollected: collected,
+      totalDue: due,
+      byMethod: Array.from(methodMap.entries()),
+    };
+  }, [sales, expenses, state.settings.language]);
 
   function handleExportSalesCsv() {
     downloadCsv(

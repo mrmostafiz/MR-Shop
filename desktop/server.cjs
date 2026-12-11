@@ -103,6 +103,9 @@ async function startOfflineServer(rootDir, preferredPort = 45820, options = {}) 
   const resolvedRoot = path.resolve(rootDir);
   const { onDesktopAuthCallback, onDesktopAuthCancel } = options;
   let selfOrigin = '';
+  const MAX_CACHE_BYTES = 16 * 1024 * 1024;
+  const staticCache = new Map();
+  let cachedBytes = 0;
 
   const server = http.createServer(async (req, res) => {
     try {
@@ -213,16 +216,26 @@ async function startOfflineServer(rootDir, preferredPort = 45820, options = {}) 
         targetFile = path.join(resolvedRoot, 'index.html');
       }
 
-      const data = await fs.promises.readFile(targetFile);
-      const ext = path.extname(targetFile).toLowerCase();
-      const mime = MIME_TYPES[ext] || 'application/octet-stream';
+      const isImmutable = !targetFile.endsWith('index.html') && !targetFile.endsWith('sw.js');
+      const cached = isImmutable ? staticCache.get(targetFile) : null;
+      let data;
+      let mime;
+      if (cached) {
+        data = cached.data;
+        mime = cached.mime;
+      } else {
+        data = await fs.promises.readFile(targetFile);
+        const ext = path.extname(targetFile).toLowerCase();
+        mime = MIME_TYPES[ext] || 'application/octet-stream';
+        if (isImmutable && cachedBytes + data.length <= MAX_CACHE_BYTES) {
+          staticCache.set(targetFile, { data, mime });
+          cachedBytes += data.length;
+        }
+      }
 
       res.writeHead(200, {
         'Content-Type': mime,
-        'Cache-Control':
-          targetFile.endsWith('index.html') || targetFile.endsWith('sw.js')
-            ? 'no-cache'
-            : 'public, max-age=31536000, immutable',
+        'Cache-Control': isImmutable ? 'public, max-age=31536000, immutable' : 'no-cache',
       });
       if (req.method === 'HEAD') {
         res.end();

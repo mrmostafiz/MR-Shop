@@ -30,13 +30,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.CloudQueue
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Group
-import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LockReset
@@ -650,7 +650,7 @@ fun ProfileSettingsScreen(
                         if (canConfigureSheets) {
                             SettingsRow(Icons.Default.CloudQueue, strings.googleSheetsTitle, tag = "settings_google_sheets") { showSheetsDialog = true }
                             HorizontalDivider()
-                            SettingsRow(Icons.Default.HelpOutline, strings.setupWizard) { showSetupWizard = true }
+                            SettingsRow(Icons.AutoMirrored.Filled.HelpOutline, strings.setupWizard) { showSetupWizard = true }
                             HorizontalDivider()
                         }
                         if (canManageUsers) {

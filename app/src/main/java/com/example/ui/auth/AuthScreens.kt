@@ -187,7 +187,7 @@ fun LoginScreen(
         users.filter { it.isActive && it.pinHash.isNotBlank() }
     }
     val showPinOption = settings.pinLoginEnabled && pinConfiguredUsers.isNotEmpty()
-    val showBiometricOption = settings.globalBiometricEnabled && hardwareBiometricReady && bioEnrolledUsers.isNotEmpty() && activity != null
+    val showBiometricOption = settings.globalBiometricEnabled && hardwareBiometricReady && bioEnrolledUsers.isNotEmpty()
 
     var authMode by remember { mutableStateOf(0) } // 0 = Password, 1 = PIN
     var username by remember { mutableStateOf("") }
@@ -659,8 +659,7 @@ fun SessionLockScreen(
 
     val canUseBio = settings.globalBiometricEnabled &&
         user.biometricEnabled &&
-        BiometricAuthHelper.canPrompt(context) &&
-        activity != null
+        BiometricAuthHelper.canPrompt(context)
 
     Surface(
         color = MaterialTheme.colorScheme.background,
@@ -798,8 +797,7 @@ fun AdminAuthorizationDialog(
 
     val canBioAdmin = UserRole.fromName(currentUser.role) == UserRole.ADMINISTRATOR &&
         currentUser.biometricEnabled &&
-        BiometricAuthHelper.canPrompt(context) &&
-        activity != null
+        BiometricAuthHelper.canPrompt(context)
 
     AlertDialog(
         onDismissRequest = onDismiss,

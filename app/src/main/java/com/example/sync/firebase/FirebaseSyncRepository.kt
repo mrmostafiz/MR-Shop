@@ -257,20 +257,20 @@ class FirebaseSyncRepository(
             for (chunk in ops.chunked(200)) {
                 // Only check docs we haven't already seen in this session
                 val unknownDocIds = chunk.map { it.docId }.filter { it !in knownRemoteDocIds }.distinct()
-                val fetchedExists = if (unknownDocIds.isNotEmpty()) {
-                    coroutineScope {
-                        unknownDocIds.map { id ->
-                            async {
-                                val exists = baseCol.document(id).get(Source.SERVER).await().exists()
-                                id to exists
-                            }
-                        }.awaitAll().toMap()
+                if (unknownDocIds.isNotEmpty()) {
+                    for (idBatch in unknownDocIds.chunked(15)) {
+                        val batchExists = coroutineScope {
+                            idBatch.map { id ->
+                                async {
+                                    val exists = baseCol.document(id).get(Source.SERVER).await().exists()
+                                    id to exists
+                                }
+                            }.awaitAll()
+                        }
+                        batchExists.forEach { (id, exists) ->
+                            if (exists) knownRemoteDocIds.add(id)
+                        }
                     }
-                } else {
-                    emptyMap()
-                }
-                fetchedExists.forEach { (id, exists) ->
-                    if (exists) knownRemoteDocIds.add(id)
                 }
 
                 try {

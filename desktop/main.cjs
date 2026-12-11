@@ -53,7 +53,7 @@ if (!gotSingleInstanceLock) {
 }
 
 ipcMain.handle('desktop-google-auth', async () => {
-  if (!appOrigin) {
+  if (!appOrigin || !offlineServer) {
     throw new Error('Desktop server is not ready yet');
   }
 
@@ -84,7 +84,8 @@ ipcMain.handle('desktop-google-auth', async () => {
   });
 });
 
-async function createMainWindow() {
+async function ensureOfflineServer() {
+  if (offlineServer) return offlineServer;
   const distDir = path.join(__dirname, 'app-dist');
   offlineServer = await startOfflineServer(distDir, 45820, {
     onDesktopAuthCallback: async (body) => {
@@ -132,6 +133,12 @@ async function createMainWindow() {
     }
     callback(false);
   });
+
+  return offlineServer;
+}
+
+async function createMainWindow() {
+  await ensureOfflineServer();
 
   mainWindow = new BrowserWindow({
     width: 1280,
