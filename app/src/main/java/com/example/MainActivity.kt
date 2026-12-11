@@ -179,6 +179,7 @@ private fun MrShopRoot(
             settings = settings,
             users = users,
             onLogin = { u, p, offerBio -> mainViewModel.login(u, p, offerBio) },
+            onGoogleLogin = { act -> mainViewModel.loginWithGoogle(act) },
             onBiometricLogin = { userUuid -> mainViewModel.loginWithBiometric(userUuid) },
             onPinLogin = { u, pin -> mainViewModel.loginWithPin(u, pin) },
             onBiometricInvalidated = { allUuids -> mainViewModel.handleBiometricEnrollmentInvalidated(allUuids) },

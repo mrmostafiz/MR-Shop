@@ -420,6 +420,44 @@ class MainViewModel(val repository: ShopRepository) : ViewModel() {
         }
     }
 
+    fun loginWithGoogle(activity: Activity) {
+        if (!isOnline.value) {
+            _authMessage.value = "GOOGLE_LOGIN_OFFLINE"
+            return
+        }
+        viewModelScope.launch {
+            _isAuthLoading.value = true
+            _authMessage.value = null
+            repository.firebaseSync.signInWithGoogle(activity)
+                .onSuccess { fbUser ->
+                    when (val res = repository.loginWithGoogleAccount(fbUser)) {
+                        is AuthResult.Success -> {
+                            _authMessage.value = null
+                            _isSessionLocked.value = false
+                            repository.syncManager.scheduleImmediateSync()
+                            viewModelScope.launch {
+                                repository.pushPendingDeltaNow(pullRemote = true)
+                            }
+                        }
+                        is AuthResult.Error -> {
+                            _authMessage.value = res.reason
+                        }
+                    }
+                }
+                .onFailure { err ->
+                    val rawMsg = err.message.orEmpty()
+                    if (rawMsg.contains("cancelled", ignoreCase = true) ||
+                        rawMsg.contains("canceled", ignoreCase = true)
+                    ) {
+                        _authMessage.value = null
+                    } else {
+                        _authMessage.value = "GOOGLE_LOGIN_FAILED:$rawMsg"
+                    }
+                }
+            _isAuthLoading.value = false
+        }
+    }
+
     fun handleBiometricEnrollmentInvalidated(allUserUuids: List<String>) {
         viewModelScope.launch {
             repository.prefs.clearAllBiometricTokens(allUserUuids)

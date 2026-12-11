@@ -1,7 +1,12 @@
 package com.example.ui.auth
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -41,6 +46,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -63,8 +69,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -168,6 +178,7 @@ fun LoginScreen(
     settings: ShopSettingsState,
     users: List<UserEntity>,
     onLogin: (String, String, Boolean) -> Unit,
+    onGoogleLogin: (Activity) -> Unit,
     onBiometricLogin: (String) -> Unit,
     onPinLogin: (String, String) -> Unit,
     onBiometricInvalidated: (List<String>) -> Unit,
@@ -175,7 +186,8 @@ fun LoginScreen(
     onToggleLanguage: () -> Unit
 ) {
     val context = LocalContext.current
-    val activity = context as? FragmentActivity
+    val activity = remember(context) { context.findActivity() }
+    val fragmentActivity = activity as? FragmentActivity
     val strings = LocalAppStrings.current
     val language = LocalAppLanguage.current
 
@@ -433,11 +445,16 @@ fun LoginScreen(
                     }
 
                     val displayedError = localBioError ?: authErrorKey?.let { key ->
-                        when (key) {
-                            "ACCOUNT_DISABLED" -> strings.accountDisabled
-                            "BIOMETRIC_CHANGED" -> strings.biometricChangedMsg
-                            "BIOMETRIC_REVOKED" -> strings.biometricChangedMsg
-                            "INVALID_PIN" -> strings.invalidCredentials
+                        when {
+                            key == "ACCOUNT_DISABLED" -> strings.accountDisabled
+                            key == "BIOMETRIC_CHANGED" || key == "BIOMETRIC_REVOKED" -> strings.biometricChangedMsg
+                            key == "INVALID_PIN" -> strings.invalidCredentials
+                            key == "GOOGLE_LOGIN_OFFLINE" -> strings.googleLoginOfflineMsg
+                            key.startsWith("GOOGLE_LOGIN_FAILED") -> {
+                                val detail = key.substringAfter(":", "").trim()
+                                if (detail.isNotBlank()) "${strings.googleLoginFailedMsg} ($detail)"
+                                else strings.googleLoginFailedMsg
+                            }
                             else -> strings.invalidCredentials
                         }
                     }
@@ -485,7 +502,77 @@ fun LoginScreen(
                         }
                     }
 
-                    if (showBiometricOption && activity != null) {
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        HorizontalDivider(
+                            modifier = Modifier.weight(1f),
+                            color = MaterialTheme.colorScheme.outlineVariant
+                        )
+                        Text(
+                            text = strings.orContinueWith,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 12.dp)
+                        )
+                        HorizontalDivider(
+                            modifier = Modifier.weight(1f),
+                            color = MaterialTheme.colorScheme.outlineVariant
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(14.dp))
+                    OutlinedButton(
+                        onClick = {
+                            localBioError = null
+                            onClearError()
+                            if (activity != null) {
+                                onGoogleLogin(activity)
+                            }
+                        },
+                        enabled = !isLoading && activity != null,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            contentColor = MaterialTheme.colorScheme.onSurface
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                            .testTag("login_google_button")
+                    ) {
+                        if (isLoading) {
+                            CircularProgressIndicator(
+                                color = PrimaryBlue,
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                        } else {
+                            GoogleGMarkIcon(modifier = Modifier.size(20.dp))
+                            Spacer(modifier = Modifier.width(10.dp))
+                        }
+                        Text(
+                            text = strings.continueWithGoogle,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = strings.googleLoginHint,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    if (showBiometricOption && fragmentActivity != null) {
                         Spacer(modifier = Modifier.height(12.dp))
                         if (bioEnrolledUsers.size > 1) {
                             Row(
@@ -510,7 +597,7 @@ fun LoginScreen(
                             onClick = {
                                 localBioError = null
                                 BiometricAuthHelper.authenticate(
-                                    activity = activity,
+                                    activity = fragmentActivity,
                                     title = strings.fingerprintLogin,
                                     subtitle = "${targetBioUser.fullName} (@${targetBioUser.username})",
                                     negativeButtonText = strings.cancel
@@ -578,6 +665,67 @@ fun LoginScreen(
             confirmButton = {
                 TextButton(onClick = { showForgotDialog = false }) { Text(strings.close) }
             }
+        )
+    }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
+@Composable
+private fun GoogleGMarkIcon(modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val strokeWidth = size.minDimension * 0.21f
+        val inset = strokeWidth / 2f
+        val arcSize = Size(size.width - strokeWidth, size.height - strokeWidth)
+        val topLeft = Offset(inset, inset)
+        val stroke = Stroke(width = strokeWidth, cap = StrokeCap.Butt)
+
+        drawArc(
+            color = Color(0xFFEA4335),
+            startAngle = 215f,
+            sweepAngle = 105f,
+            useCenter = false,
+            topLeft = topLeft,
+            size = arcSize,
+            style = stroke
+        )
+        drawArc(
+            color = Color(0xFFFBBC05),
+            startAngle = 140f,
+            sweepAngle = 78f,
+            useCenter = false,
+            topLeft = topLeft,
+            size = arcSize,
+            style = stroke
+        )
+        drawArc(
+            color = Color(0xFF34A853),
+            startAngle = 42f,
+            sweepAngle = 100f,
+            useCenter = false,
+            topLeft = topLeft,
+            size = arcSize,
+            style = stroke
+        )
+        drawArc(
+            color = Color(0xFF4285F4),
+            startAngle = -5f,
+            sweepAngle = 52f,
+            useCenter = false,
+            topLeft = topLeft,
+            size = arcSize,
+            style = stroke
+        )
+        drawLine(
+            color = Color(0xFF4285F4),
+            start = Offset(size.width * 0.52f, size.height * 0.5f),
+            end = Offset(size.width - inset, size.height * 0.5f),
+            strokeWidth = strokeWidth,
+            cap = StrokeCap.Butt
         )
     }
 }

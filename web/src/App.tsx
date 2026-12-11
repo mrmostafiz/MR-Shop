@@ -114,6 +114,7 @@ export function App() {
         onToggleLanguage={() => store.updateSettings({ language: lang === 'bn' ? 'en' : 'bn' })}
         onLoginPassword={store.loginWithPassword}
         onLoginPin={store.loginWithPin}
+        onGoogleLogin={store.loginWithGoogle}
       />
     );
   }

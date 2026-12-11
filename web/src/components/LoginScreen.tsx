@@ -34,6 +34,7 @@ interface Props {
     pin: string,
     rememberMe: boolean
   ) => Promise<{ ok: boolean; error?: string }>;
+  onGoogleLogin: (rememberMe: boolean) => Promise<{ ok: boolean; error?: string }>;
 }
 
 export function LoginScreen({
@@ -46,6 +47,7 @@ export function LoginScreen({
   onToggleLanguage,
   onLoginPassword,
   onLoginPin,
+  onGoogleLogin,
 }: Props) {
   const pinConfiguredAccounts = useMemo(
     () => accounts.filter((a) => a.isActive && a.pinHash.trim().length > 0),
@@ -66,8 +68,11 @@ export function LoginScreen({
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(false);
   const [error, setError] = useState('');
   const [forgotOpen, setForgotOpen] = useState(false);
+  const isDesktopApp =
+    typeof window !== 'undefined' && Boolean(window.mrShopDesktop?.isDesktop);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -88,6 +93,29 @@ export function LoginScreen({
       }
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function handleGoogleClick() {
+    setError('');
+    setGoogleLoading(true);
+    try {
+      const res = await onGoogleLogin(rememberMe);
+      if (!res.ok) {
+        if (res.error === 'CANCELLED') {
+          setError('');
+        } else if (res.error === 'OFFLINE') {
+          setError(t.googleLoginOfflineMsg);
+        } else if (res.error === 'DISABLED') {
+          setError(t.accountDisabledMsg);
+        } else if (res.error && res.error !== 'GOOGLE_FAILED') {
+          setError(`${t.googleLoginFailedMsg} (${res.error})`);
+        } else {
+          setError(t.googleLoginFailedMsg);
+        }
+      }
+    } finally {
+      setGoogleLoading(false);
     }
   }
 
@@ -302,11 +330,55 @@ export function LoginScreen({
 
           <button
             type="submit"
-            disabled={loading}
+            disabled={loading || googleLoading}
             className="w-full rounded-xl bg-[#1565C0] py-3 text-sm font-extrabold text-white shadow-sm transition hover:bg-[#0D2B5C] disabled:opacity-60"
           >
             {loading ? '...' : t.signInButton}
           </button>
+
+          <div className="relative flex items-center py-0.5">
+            <div className="flex-grow border-t border-gray-200" />
+            <span className="mx-3 shrink-0 text-[11px] font-bold uppercase tracking-wider text-gray-400">
+              {t.orContinueWith}
+            </span>
+            <div className="flex-grow border-t border-gray-200" />
+          </div>
+
+          <button
+            type="button"
+            data-testid="login-google-button"
+            onClick={handleGoogleClick}
+            disabled={loading || googleLoading}
+            className="flex w-full items-center justify-center gap-2.5 rounded-xl border border-gray-300 bg-white py-2.5 px-4 text-sm font-bold text-[#0D2B5C] shadow-xs transition hover:bg-gray-50 hover:border-gray-400 disabled:opacity-60"
+          >
+            {googleLoading ? (
+              <span className="h-4 w-4 animate-spin rounded-full border-2 border-[#1565C0] border-t-transparent" />
+            ) : (
+              <svg className="h-5 w-5 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                <path
+                  fill="#4285F4"
+                  d="M23.49 12.27c0-.79-.07-1.55-.2-2.27H12v4.3h6.46a5.52 5.52 0 0 1-2.39 3.62v3h3.87c2.26-2.08 3.55-5.15 3.55-8.65z"
+                />
+                <path
+                  fill="#34A853"
+                  d="M12 24c3.24 0 5.95-1.07 7.94-2.91l-3.87-3c-1.07.72-2.45 1.15-4.07 1.15-3.13 0-5.78-2.11-6.73-4.96H1.27v3.1A12 12 0 0 0 12 24z"
+                />
+                <path
+                  fill="#FBBC05"
+                  d="M5.27 14.28A7.2 7.2 0 0 1 4.9 12c0-.79.14-1.56.37-2.28V6.62H1.27A12 12 0 0 0 0 12c0 1.94.46 3.77 1.27 5.38l4-3.1z"
+                />
+                <path
+                  fill="#EA4335"
+                  d="M12 4.76c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.27 6.62l4 3.1C6.22 6.87 8.87 4.76 12 4.76z"
+                />
+              </svg>
+            )}
+            <span>{googleLoading ? '...' : t.continueWithGoogle}</span>
+          </button>
+
+          <p className="text-center text-[11px] leading-relaxed text-gray-500">
+            {isDesktopApp ? t.googleLoginDesktopHint : t.googleLoginHint}
+          </p>
         </form>
       </div>
 

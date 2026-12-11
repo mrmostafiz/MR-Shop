@@ -8,6 +8,7 @@ import {
   mergeCloudDocsIntoState,
   subscribeShopRecordsDelta,
   subscribeFirebaseAuth,
+  signInWithGoogleWeb,
   firebaseAuth,
 } from '../sync/firebase';
 import { syncBatchToAppsScript } from '../sync/appsScript';
@@ -35,6 +36,7 @@ import {
   authenticateByPassword,
   authenticateByPin,
   removeStaffAccountFromList,
+  resolveGoogleLoginAccount,
   updateAccountPassword,
   upsertStaffAccountList,
 } from '../utils/accountAuth';
@@ -1202,6 +1204,46 @@ export function useShopStore() {
     [persistLoginSession]
   );
 
+  const loginWithGoogle = useCallback(
+    async (rememberMe: boolean): Promise<{ ok: boolean; error?: string }> => {
+      if (!navigator.onLine) {
+        return { ok: false, error: 'OFFLINE' };
+      }
+      try {
+        const fbUser = await signInWithGoogleWeb();
+        const accounts = stateRef.current.accounts ?? [];
+        const resolved = resolveGoogleLoginAccount(accounts, {
+          uid: fbUser.uid,
+          email: fbUser.email,
+          displayName: fbUser.displayName,
+        });
+        if (!resolved.ok) {
+          return { ok: false, error: resolved.error };
+        }
+        if (resolved.accounts !== accounts) {
+          setState((prev) => ({ ...prev, accounts: resolved.accounts }));
+        }
+        persistLoginSession(resolved.account, rememberMe);
+        return { ok: true };
+      } catch (err) {
+        const code =
+          typeof err === 'object' && err !== null && 'code' in err
+            ? String((err as { code?: unknown }).code ?? '')
+            : '';
+        const msg = err instanceof Error ? err.message : String(err ?? '');
+        if (
+          code === 'auth/popup-closed-by-user' ||
+          code === 'auth/cancelled-popup-request' ||
+          /cancel/i.test(msg)
+        ) {
+          return { ok: false, error: 'CANCELLED' };
+        }
+        return { ok: false, error: msg || 'GOOGLE_FAILED' };
+      }
+    },
+    [persistLoginSession]
+  );
+
   const logoutAccount = useCallback(() => {
     try {
       window.sessionStorage.removeItem(SESSION_USER_KEY);
@@ -1544,6 +1586,7 @@ export function useShopStore() {
     restoreState,
     loginWithPassword,
     loginWithPin,
+    loginWithGoogle,
     logoutAccount,
     changeOwnPassword,
     saveStaffAccount,

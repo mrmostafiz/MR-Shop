@@ -22,6 +22,7 @@ import com.example.domain.models.PosCartItem
 import com.example.sync.SyncManager
 import com.example.sync.api.AppsScriptApi
 import com.example.sync.firebase.FirebaseSyncRepository
+import com.example.sync.firebase.FirebaseUserSummary
 import com.example.sync.firebase.ShopRecordCloud
 import com.example.sync.queue.SyncPayloadMapper
 import com.example.ui.sales.CartAddResult
@@ -766,5 +767,28 @@ class TallyKhataAndAiTest {
         assertEquals(12, manualUnlimited.appliedQuantity)
         assertEquals(false, manualUnlimited.clampedByStock)
         assertEquals(12, posVm.uiState.value.cart.single().quantity)
+    }
+
+    @Test
+    fun `v1_9_4 loginWithGoogleAccount resolves admin, adopts display name, clears forced password, and logs audit`() = runTest {
+        val fbUser = FirebaseUserSummary(
+            uid = "google-uid-123",
+            email = "owner@example.com",
+            displayName = "Mostafiz Shop Owner"
+        )
+        val res = repo.loginWithGoogleAccount(fbUser)
+        assertTrue(res is AuthResult.Success)
+        val loggedIn = (res as AuthResult.Success).user
+        assertEquals("admin", loggedIn.username)
+        assertEquals("Mostafiz Shop Owner", loggedIn.fullName)
+        assertEquals(false, loggedIn.mustChangePassword)
+
+        val snap = prefs.getSnapshot()
+        assertEquals(loggedIn.uuid, snap.loggedInUserUuid)
+        assertEquals("google-uid-123", snap.firebaseUid)
+        assertEquals("owner@example.com", snap.firebaseConnectedEmail)
+
+        val logs = db.auditLogDao().getAll()
+        assertTrue(logs.any { it.action == "LOGIN_GOOGLE" && it.details.contains("owner@example.com") })
     }
 }

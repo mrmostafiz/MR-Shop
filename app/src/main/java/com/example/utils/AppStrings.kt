@@ -9,6 +9,11 @@ interface AppStrings {
     val username: String
     val password: String
     val signIn: String
+    val continueWithGoogle: String
+    val orContinueWith: String
+    val googleLoginHint: String
+    val googleLoginOfflineMsg: String
+    val googleLoginFailedMsg: String
     val invalidCredentials: String
     val accountDisabled: String
     val forcePasswordChangeTitle: String
@@ -422,6 +427,11 @@ object BanglaStrings : AppStrings {
     override val username = "ইউজারনেম"
     override val password = "পাসওয়ার্ড"
     override val signIn = "প্রবেশ করুন"
+    override val continueWithGoogle = "Google দিয়ে লগইন করুন"
+    override val orContinueWith = "অথবা"
+    override val googleLoginHint = "Google দিয়ে লগইন করলে ক্লাউড সিঙ্কও সাথে সাথে চালু হবে"
+    override val googleLoginOfflineMsg = "Google দিয়ে লগইন করতে ইন্টারনেট সংযোগ প্রয়োজন"
+    override val googleLoginFailedMsg = "Google লগইন সম্পন্ন হয়নি। আবার চেষ্টা করুন।"
     override val invalidCredentials = "ভুল ইউজারনেম বা পাসওয়ার্ড"
     override val accountDisabled = "এই অ্যাকাউন্টটি নিষ্ক্রিয় করা হয়েছে"
     override val forcePasswordChangeTitle = "নিরাপত্তার জন্য পাসওয়ার্ড পরিবর্তন করুন"
@@ -817,6 +827,11 @@ object EnglishStrings : AppStrings {
     override val username = "Username"
     override val password = "Password"
     override val signIn = "Sign In"
+    override val continueWithGoogle = "Sign in with Google"
+    override val orContinueWith = "OR"
+    override val googleLoginHint = "Signing in with Google also connects cloud sync automatically"
+    override val googleLoginOfflineMsg = "Internet connection is required to sign in with Google"
+    override val googleLoginFailedMsg = "Google Sign-In could not be completed. Please try again."
     override val invalidCredentials = "Invalid username or password"
     override val accountDisabled = "This account has been deactivated"
     override val forcePasswordChangeTitle = "Change Default Password"

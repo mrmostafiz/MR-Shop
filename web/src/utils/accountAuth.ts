@@ -171,3 +171,56 @@ export function removeStaffAccountFromList(
     accounts: accounts.filter((a) => a.uuid !== targetUuid),
   };
 }
+
+export type GoogleLoginResolution =
+  | { ok: true; account: ShopAccount; accounts: ShopAccount[] }
+  | { ok: false; error: 'DISABLED' | 'NO_ACCOUNT' };
+
+export function resolveGoogleLoginAccount(
+  accounts: ShopAccount[],
+  googleUser: { uid: string; email?: string | null; displayName?: string | null }
+): GoogleLoginResolution {
+  const normalizedEmail = (googleUser.email ?? '').trim().toLowerCase();
+  const emailMatch = normalizedEmail
+    ? accounts.find((a) => (a.username ?? '').trim().toLowerCase() === normalizedEmail)
+    : undefined;
+
+  if (emailMatch && !emailMatch.isActive) {
+    return { ok: false, error: 'DISABLED' };
+  }
+
+  const target =
+    emailMatch ??
+    accounts.find((a) => a.isActive && (a.username ?? '').trim().toLowerCase() === 'admin') ??
+    accounts.find((a) => a.isActive && a.role === 'ADMINISTRATOR') ??
+    accounts.find((a) => a.isActive);
+
+  if (!target) {
+    return { ok: false, error: 'NO_ACCOUNT' };
+  }
+
+  const cleanDisplayName = (googleUser.displayName ?? '').trim();
+  const shouldUpdateProfile =
+    target.mustChangePassword ||
+    (cleanDisplayName.length > 0 && target.fullName === 'Shop Administrator');
+
+  if (!shouldUpdateProfile) {
+    return { ok: true, account: target, accounts };
+  }
+
+  const updated: ShopAccount = {
+    ...target,
+    fullName:
+      cleanDisplayName.length > 0 && target.fullName === 'Shop Administrator'
+        ? cleanDisplayName
+        : target.fullName,
+    mustChangePassword: false,
+    updatedAt: Date.now(),
+  };
+
+  return {
+    ok: true,
+    account: updated,
+    accounts: accounts.map((a) => (a.uuid === updated.uuid ? updated : a)),
+  };
+}

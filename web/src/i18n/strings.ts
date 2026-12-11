@@ -266,6 +266,12 @@ export interface WebStrings {
   usernameTakenMsg: string;
   cannotDeleteSelfMsg: string;
   staffSavedMsg: string;
+  continueWithGoogle: string;
+  orContinueWith: string;
+  googleLoginHint: string;
+  googleLoginDesktopHint: string;
+  googleLoginOfflineMsg: string;
+  googleLoginFailedMsg: string;
 }
 
 export const bnStrings: WebStrings = {
@@ -534,6 +540,12 @@ export const bnStrings: WebStrings = {
   usernameTakenMsg: 'এই ইউজারনেমটি আগে থেকেই আছে।',
   cannotDeleteSelfMsg: 'বর্তমানে লগইন করা অ্যাকাউন্ট মুছা যাবে না।',
   staffSavedMsg: 'অ্যাকাউন্ট সংরক্ষিত হয়েছে।',
+  continueWithGoogle: 'Google দিয়ে লগইন করুন',
+  orContinueWith: 'অথবা',
+  googleLoginHint: 'Google দিয়ে লগইন করলে ক্লাউড সিঙ্কও সাথে সাথে চালু হবে',
+  googleLoginDesktopHint: 'ব্রাউজারে Google লগইন খুলবে এবং সম্পন্ন হলে স্বয়ংক্রিয়ভাবে অ্যাপে ফিরে আসবে',
+  googleLoginOfflineMsg: 'Google দিয়ে লগইন করতে ইন্টারনেট সংযোগ প্রয়োজন।',
+  googleLoginFailedMsg: 'Google লগইন সম্পন্ন হয়নি। আবার চেষ্টা করুন।',
 };
 
 export const enStrings: WebStrings = {
@@ -802,6 +814,12 @@ export const enStrings: WebStrings = {
   usernameTakenMsg: 'Username is already taken.',
   cannotDeleteSelfMsg: 'Cannot delete the currently signed-in account.',
   staffSavedMsg: 'Account saved.',
+  continueWithGoogle: 'Sign in with Google',
+  orContinueWith: 'OR',
+  googleLoginHint: 'Signing in with Google also connects cloud sync automatically',
+  googleLoginDesktopHint: 'Opens Google Sign-In in your browser and returns to the app automatically',
+  googleLoginOfflineMsg: 'Internet connection is required to sign in with Google.',
+  googleLoginFailedMsg: 'Google Sign-In could not be completed. Please try again.',
 };
 
 export function getStrings(lang: LanguageCode): WebStrings {

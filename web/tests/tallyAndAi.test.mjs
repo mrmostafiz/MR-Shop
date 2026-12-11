@@ -31,6 +31,7 @@ import {
   authenticateByPassword,
   authenticateByPin,
   removeStaffAccountFromList,
+  resolveGoogleLoginAccount,
   updateAccountPassword,
   upsertStaffAccountList,
 } from '../src/utils/accountAuth.ts';
@@ -576,5 +577,36 @@ test('v1.9.1 payment method localization handles cross-platform aliases cleanly'
   assert.equal(localizePaymentMethod('BANK_TRANSFER', '', 'en'), 'Bank');
   assert.equal(localizePaymentMethod('OTHER', '', 'bn'), 'অন্যান্য');
   assert.equal(localizePaymentMethod('CUSTOM', 'Upay', 'bn'), 'Upay');
+});
+
+test('v1.9.4 resolveGoogleLoginAccount resolves owner/email accounts cleanly', async () => {
+  const defaultAdmin = await createDefaultAdminAccount();
+  const res = resolveGoogleLoginAccount([defaultAdmin], {
+    uid: 'fb-uid-1',
+    email: 'owner@example.com',
+    displayName: 'Developer Mostafiz',
+  });
+  assert.equal(res.ok, true);
+  if (res.ok) {
+    assert.equal(res.account.username, 'admin');
+    assert.equal(res.account.fullName, 'Developer Mostafiz');
+    assert.equal(res.account.mustChangePassword, false);
+  }
+
+  const disabledEmailAcct = {
+    ...defaultAdmin,
+    uuid: 'staff-disabled',
+    username: 'disabled@example.com',
+    isActive: false,
+  };
+  const blocked = resolveGoogleLoginAccount([defaultAdmin, disabledEmailAcct], {
+    uid: 'fb-uid-2',
+    email: 'disabled@example.com',
+    displayName: 'Blocked Staff',
+  });
+  assert.equal(blocked.ok, false);
+  if (!blocked.ok) {
+    assert.equal(blocked.error, 'DISABLED');
+  }
 });
 

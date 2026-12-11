@@ -30,6 +30,7 @@ import com.example.sync.SyncManager
 import com.example.sync.api.AppsScriptApi
 import com.example.sync.drive.DriveBackupManager
 import com.example.sync.firebase.FirebaseSyncRepository
+import com.example.sync.firebase.FirebaseUserSummary
 import com.example.sync.firebase.SyncCoordinatorLock
 import com.example.sync.queue.SyncPayloadMapper
 import com.example.utils.DateTimeUtils
@@ -171,6 +172,58 @@ class ShopRepository(
         prefs.setLoggedInUserUuid(user.uuid)
         logAudit(user, "LOGIN_PIN", "USERS", user.uuid, "User signed in with PIN")
         return AuthResult.Success(user)
+    }
+
+    suspend fun loginWithGoogleAccount(googleUser: FirebaseUserSummary): AuthResult {
+        ensureSeeded()
+        val allUsers = db.userDao().getAll()
+        val normalizedEmail = googleUser.email.trim().lowercase()
+
+        // 1. Match exact email if an account uses that email as username
+        val emailMatch = if (normalizedEmail.isNotBlank()) {
+            allUsers.firstOrNull { it.username.trim().lowercase() == normalizedEmail }
+        } else {
+            null
+        }
+        if (emailMatch != null && !emailMatch.isActive) {
+            return AuthResult.Error("ACCOUNT_DISABLED")
+        }
+
+        // 2. Otherwise sign into the primary active Administrator account (or first active user)
+        val target = emailMatch
+            ?: allUsers.firstOrNull {
+                it.isActive && it.username.equals("admin", ignoreCase = true)
+            }
+            ?: allUsers.firstOrNull {
+                it.isActive && UserRole.fromName(it.role) == UserRole.ADMINISTRATOR
+            }
+            ?: allUsers.firstOrNull { it.isActive }
+            ?: return AuthResult.Error("ACCOUNT_DISABLED")
+
+        val cleanDisplayName = googleUser.displayName.trim()
+        val shouldUpdateProfile = target.mustChangePassword ||
+            (cleanDisplayName.isNotBlank() && target.fullName == "Shop Administrator")
+        val resolvedUser = if (shouldUpdateProfile) {
+            val updated = target.copy(
+                fullName = if (cleanDisplayName.isNotBlank() && target.fullName == "Shop Administrator") {
+                    cleanDisplayName
+                } else {
+                    target.fullName
+                },
+                mustChangePassword = false,
+                updatedAt = System.currentTimeMillis()
+            )
+            db.userDao().upsert(updated)
+            updated
+        } else {
+            target
+        }
+
+        prefs.setLoggedInUserUuid(resolvedUser.uuid)
+        prefs.setFirebaseConnected(googleUser.uid, googleUser.email)
+        val emailTag = googleUser.email.ifBlank { googleUser.uid }
+        logAudit(resolvedUser, "LOGIN_GOOGLE", "USERS", resolvedUser.uuid, "User signed in with Google ($emailTag)")
+        return AuthResult.Success(resolvedUser)
     }
 
     suspend fun setUserBiometricEnabled(userUuid: String, enabled: Boolean): Result<Unit> {
