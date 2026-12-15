@@ -1,5 +1,83 @@
 {
   "entities": {
+    "ShopProfileIndexCloud": {
+      "title": "ShopProfileIndexCloud",
+      "description": "Public-to-signed-in lookup index so invited or requesting staff can find an Admin shop by owner Gmail or Shop Code",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "ownerEmail": { "type": "string" },
+        "ownerEmailLower": { "type": "string" },
+        "shopCode": { "type": "string" },
+        "shopName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "ownerEmail", "ownerEmailLower", "shopCode", "shopName", "createdAt", "updatedAt"]
+    },
+    "ShopAccessInviteCloud": {
+      "title": "ShopAccessInviteCloud",
+      "description": "Staff personal-Gmail invitation, join request, role, permissions, and approval status managed by Shop Owner",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "ownerEmail": { "type": "string" },
+        "shopName": { "type": "string" },
+        "staffEmail": { "type": "string" },
+        "staffUid": { "type": "string" },
+        "staffName": { "type": "string" },
+        "role": { "type": "string", "enum": ["MANAGER", "SALES_STAFF"] },
+        "permissions": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING", "ACTIVE", "BLOCKED", "REVOKED"] },
+        "requestedDeviceId": { "type": "string" },
+        "requestedDeviceName": { "type": "string" },
+        "requestedPlatform": { "type": "string", "enum": ["", "ANDROID", "WEB", "DESKTOP"] },
+        "pinHash": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "ownerEmail", "shopName", "staffEmail", "staffUid", "staffName", "role", "permissions", "status", "createdAt", "updatedAt"]
+    },
+    "StaffUidAclCloud": {
+      "title": "StaffUidAclCloud",
+      "description": "O(1) staff ACL entry under owner shop used by Firestore security rules and live role sync",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "staffUid": { "type": "string" },
+        "staffEmail": { "type": "string" },
+        "staffName": { "type": "string" },
+        "accessDocId": { "type": "string" },
+        "role": { "type": "string", "enum": ["MANAGER", "SALES_STAFF"] },
+        "permissions": { "type": "string" },
+        "status": { "type": "string", "enum": ["ACTIVE", "BLOCKED", "REVOKED"] },
+        "pinHash": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "staffUid", "staffEmail", "staffName", "accessDocId", "role", "permissions", "status", "createdAt", "updatedAt"]
+    },
+    "DeviceRegistrationCloud": {
+      "title": "DeviceRegistrationCloud",
+      "description": "Connected Android, Web, and Desktop device registry for Admin device management and remote blocking",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "deviceId": { "type": "string" },
+        "deviceName": { "type": "string" },
+        "platform": { "type": "string", "enum": ["ANDROID", "WEB", "DESKTOP"] },
+        "userUid": { "type": "string" },
+        "userEmail": { "type": "string" },
+        "userName": { "type": "string" },
+        "role": { "type": "string", "enum": ["ADMINISTRATOR", "MANAGER", "SALES_STAFF"] },
+        "appVersion": { "type": "string" },
+        "status": { "type": "string", "enum": ["ACTIVE", "PENDING", "BLOCKED", "REVOKED"] },
+        "lastActiveAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "deviceId", "deviceName", "platform", "userUid", "userEmail", "userName", "role", "status", "lastActiveAt", "createdAt", "updatedAt"]
+    },
     "ShopRecordCloud": {
       "title": "ShopRecordCloud",
       "description": "Synchronized business transaction or entity record for MR Shop (no password hashes stored)",
@@ -12,6 +90,8 @@
         "payloadSummary": { "type": "string", "description": "Sanitized entity summary JSON (passwords excluded)" },
         "checksum": { "type": "string", "description": "SHA-256 checksum for deduplication and integrity" },
         "sourceDevice": { "type": "string" },
+        "actorUid": { "type": "string" },
+        "actorEmail": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp written via FieldValue.serverTimestamp()" },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp written via FieldValue.serverTimestamp()" }
       },
@@ -74,12 +154,45 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "deviceName", "pendingCount", "failedCount", "lastSyncStatus", "createdAt", "updatedAt"]
+    },
+    "ShopNoticeCloud": {
+      "title": "ShopNoticeCloud",
+      "description": "Shop notice posted by Admin for Managers and Sales Staff",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "noticeUuid": { "type": "string" },
+        "title": { "type": "string" },
+        "message": { "type": "string" },
+        "targetRole": { "type": "string", "enum": ["ALL", "MANAGER", "SALES_STAFF"] },
+        "senderName": { "type": "string" },
+        "senderEmail": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "noticeUuid", "title", "message", "targetRole", "senderName", "senderEmail", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
+    "/shop_profiles_index/{ownerUid}": {
+      "schema": { "$ref": "#/entities/ShopProfileIndexCloud" },
+      "description": "Owner email and Shop Code lookup directory for connecting staff personal Gmail accounts"
+    },
+    "/shop_access_directory/{accessId}": {
+      "schema": { "$ref": "#/entities/ShopAccessInviteCloud" },
+      "description": "Invitations and join requests pairing staff personal Gmail accounts with an Admin shop"
+    },
+    "/users/{userId}/staff_uids/{staffUid}": {
+      "schema": { "$ref": "#/entities/StaffUidAclCloud" },
+      "description": "Active staff access control documents checked in O(1) by Firestore security rules"
+    },
+    "/users/{userId}/devices/{deviceId}": {
+      "schema": { "$ref": "#/entities/DeviceRegistrationCloud" },
+      "description": "Registered Android, Web, and Desktop devices connected to a shop"
+    },
     "/users/{userId}/shop_records/{recordId}": {
       "schema": { "$ref": "#/entities/ShopRecordCloud" },
-      "description": "Synced MR Shop business records scoped strictly to the authenticated owner UID"
+      "description": "Synced MR Shop business records scoped to the shop owner UID and approved staff/devices"
     },
     "/users/{userId}/backup_manifests/{manifestId}": {
       "schema": { "$ref": "#/entities/BackupManifestCloud" },
@@ -92,6 +205,10 @@
     "/users/{userId}/sync_meta/{metaId}": {
       "schema": { "$ref": "#/entities/SyncMetaCloud" },
       "description": "Per-device sync telemetry for Backup & Recovery Dashboard"
+    },
+    "/users/{userId}/notices/{noticeId}": {
+      "schema": { "$ref": "#/entities/ShopNoticeCloud" },
+      "description": "Notices sent by Shop Owner (Admin) to Managers and Sales Staff"
     }
   }
 }

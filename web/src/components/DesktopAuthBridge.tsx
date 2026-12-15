@@ -11,6 +11,7 @@ const BRIDGE_SESSION_KEY = 'mr_shop_desktop_bridge_ctx';
 interface Props {
   authState: string;
   desktopPort?: string | null;
+  includeDriveScope?: boolean;
 }
 
 function resolveCallbackBase(rawPort?: string | null): string {
@@ -22,7 +23,7 @@ function resolveCallbackBase(rawPort?: string | null): string {
   return `http://localhost:${portNum}`;
 }
 
-export function DesktopAuthBridge({ authState, desktopPort }: Props) {
+export function DesktopAuthBridge({ authState, desktopPort, includeDriveScope }: Props) {
   const [status, setStatus] = useState<'ready' | 'working' | 'success' | 'error'>('ready');
   const [message, setMessage] = useState('');
 
@@ -111,7 +112,7 @@ export function DesktopAuthBridge({ authState, desktopPort }: Props) {
     setStatus('working');
     setMessage('');
     try {
-      const tokens = await startGooglePopupForDesktopBridge();
+      const tokens = await startGooglePopupForDesktopBridge(Boolean(includeDriveScope));
       await sendTokensToDesktop(tokens);
     } catch (err) {
       setStatus('error');
@@ -130,9 +131,13 @@ export function DesktopAuthBridge({ authState, desktopPort }: Props) {
     try {
       sessionStorage.setItem(
         BRIDGE_SESSION_KEY,
-        JSON.stringify({ state: authState, port: desktopPort ?? '' })
+        JSON.stringify({
+          state: authState,
+          port: desktopPort ?? '',
+          scope: includeDriveScope ? 'drive' : '',
+        })
       );
-      await startGoogleRedirectForDesktopBridge();
+      await startGoogleRedirectForDesktopBridge(Boolean(includeDriveScope));
     } catch (err) {
       sessionStorage.removeItem(BRIDGE_SESSION_KEY);
       setStatus('error');

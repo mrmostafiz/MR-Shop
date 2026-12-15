@@ -2,15 +2,17 @@ import { Suspense, lazy, useDeferredValue, useMemo, useState } from 'react';
 import { Camera, Download, Edit3, Plus, Search, Trash2, X } from 'lucide-react';
 import { downloadCsv } from '../db/storage';
 import { formatBdt, type WebStrings } from '../i18n/strings';
-import type { Product, ShopState } from '../types';
+import type { Product, ShopAccount, ShopState } from '../types';
 import {
   findProductByScanCandidates,
   normalizeBarcodeInput,
 } from '../utils/barcodeMatch';
 import { isProductBelowThreshold } from '../utils/inventoryAlerts';
+import { hasPermission } from '../utils/rolePermissions';
 
 interface Props {
   state: ShopState;
+  currentAccount: ShopAccount | null;
   t: WebStrings;
   onSaveProduct: (
     input: Omit<Product, 'uuid' | 'createdAt' | 'updatedAt' | 'syncStatus'> & { uuid?: string }
@@ -40,7 +42,9 @@ const LazyBarcodeScannerModal = lazy(() =>
   import('../components/BarcodeScannerModal').then((m) => ({ default: m.BarcodeScannerModal }))
 );
 
-export function ProductsPage({ state, t, onSaveProduct, onDeleteProduct }: Props) {
+export function ProductsPage({ state, currentAccount, t, onSaveProduct, onDeleteProduct }: Props) {
+  const canViewProfit = hasPermission(currentAccount, 'VIEW_PROFIT');
+  const canManageProducts = hasPermission(currentAccount, 'MANAGE_PRODUCTS');
   const [search, setSearch] = useState('');
   const deferredSearch = useDeferredValue(search);
   const [visibleLimit, setVisibleLimit] = useState(60);
@@ -149,21 +153,38 @@ export function ProductsPage({ state, t, onSaveProduct, onDeleteProduct }: Props
   }
 
   function handleExportCsv() {
+    const headers = canViewProfit
+      ? ['Name', 'SKU', 'Barcode', 'Category', 'Brand', 'Purchase', 'Selling', 'Wholesale', 'Stock', 'MinAlert']
+      : ['Name', 'SKU', 'Barcode', 'Category', 'Brand', 'Selling', 'Wholesale', 'Stock', 'MinAlert'];
     downloadCsv(
       'mr-shop-products.csv',
-      ['Name', 'SKU', 'Barcode', 'Category', 'Brand', 'Purchase', 'Selling', 'Wholesale', 'Stock', 'MinAlert'],
-      filtered.map((p) => [
-        p.name,
-        p.sku,
-        p.barcode,
-        p.category,
-        p.brand,
-        p.purchasePrice,
-        p.sellingPrice,
-        p.wholesalePrice,
-        p.currentStock,
-        p.minStockAlert,
-      ])
+      headers,
+      filtered.map((p) =>
+        canViewProfit
+          ? [
+              p.name,
+              p.sku,
+              p.barcode,
+              p.category,
+              p.brand,
+              p.purchasePrice,
+              p.sellingPrice,
+              p.wholesalePrice,
+              p.currentStock,
+              p.minStockAlert,
+            ]
+          : [
+              p.name,
+              p.sku,
+              p.barcode,
+              p.category,
+              p.brand,
+              p.sellingPrice,
+              p.wholesalePrice,
+              p.currentStock,
+              p.minStockAlert,
+            ]
+      )
     );
   }
 
@@ -184,15 +205,17 @@ export function ProductsPage({ state, t, onSaveProduct, onDeleteProduct }: Props
               className="w-full rounded-xl border border-gray-200 bg-gray-50 py-2 pl-9 pr-3 text-sm focus:border-[#1565C0] focus:bg-white focus:outline-none"
             />
           </div>
-          <button
-            type="button"
-            onClick={() => setScannerMode('lookup')}
-            className="flex items-center gap-1.5 rounded-xl bg-[#0D2B5C] px-3 py-2 text-xs font-bold text-white hover:bg-[#1565C0]"
-            title={t.cameraScan}
-          >
-            <Camera className="h-4 w-4" />
-            <span>{t.scanProductLabel}</span>
-          </button>
+          {canManageProducts && (
+            <button
+              type="button"
+              onClick={() => setScannerMode('lookup')}
+              className="flex items-center gap-1.5 rounded-xl bg-[#0D2B5C] px-3 py-2 text-xs font-bold text-white hover:bg-[#1565C0]"
+              title={t.cameraScan}
+            >
+              <Camera className="h-4 w-4" />
+              <span>{t.scanProductLabel}</span>
+            </button>
+          )}
           <select
             value={categoryFilter}
             onChange={(e) => setCategoryFilter(e.target.value)}
@@ -214,13 +237,15 @@ export function ProductsPage({ state, t, onSaveProduct, onDeleteProduct }: Props
             <Download className="h-4 w-4" />
             {t.exportCsv}
           </button>
-          <button
-            onClick={() => openNew()}
-            className="flex items-center gap-1.5 rounded-xl bg-[#1565C0] px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-[#0D2B5C]"
-          >
-            <Plus className="h-4 w-4" />
-            {t.addProduct}
-          </button>
+          {canManageProducts && (
+            <button
+              onClick={() => openNew()}
+              className="flex items-center gap-1.5 rounded-xl bg-[#1565C0] px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-[#0D2B5C]"
+            >
+              <Plus className="h-4 w-4" />
+              {t.addProduct}
+            </button>
+          )}
         </div>
       </div>
 
@@ -230,11 +255,11 @@ export function ProductsPage({ state, t, onSaveProduct, onDeleteProduct }: Props
             <tr className="border-b border-gray-200 bg-gray-50 text-gray-600">
               <th className="px-4 py-3">Product</th>
               <th className="px-4 py-3">{t.category}</th>
-              <th className="px-4 py-3 text-right">{t.purchasePrice}</th>
+              {canViewProfit && <th className="px-4 py-3 text-right">{t.purchasePrice}</th>}
               <th className="px-4 py-3 text-right">{t.price}</th>
               <th className="px-4 py-3 text-right">{t.wholesalePrice}</th>
               <th className="px-4 py-3 text-center">{t.stock}</th>
-              <th className="px-4 py-3 text-right">Actions</th>
+              {canManageProducts && <th className="px-4 py-3 text-right">Actions</th>}
             </tr>
           </thead>
           <tbody>
@@ -247,7 +272,9 @@ export function ProductsPage({ state, t, onSaveProduct, onDeleteProduct }: Props
                   </p>
                 </td>
                 <td className="px-4 py-3 text-gray-600">{p.category}</td>
-                <td className="px-4 py-3 text-right font-mono-num">{formatBdt(p.purchasePrice)}</td>
+                {canViewProfit && (
+                  <td className="px-4 py-3 text-right font-mono-num">{formatBdt(p.purchasePrice)}</td>
+                )}
                 <td className="px-4 py-3 text-right font-mono-num font-bold text-[#1565C0]">
                   {formatBdt(p.sellingPrice)}
                 </td>
@@ -267,29 +294,34 @@ export function ProductsPage({ state, t, onSaveProduct, onDeleteProduct }: Props
                     {p.currentStock}
                   </span>
                 </td>
-                <td className="px-4 py-3 text-right">
-                  <div className="inline-flex items-center gap-1">
-                    <button
-                      onClick={() => openEdit(p)}
-                      className="rounded-lg p-1.5 text-[#1565C0] hover:bg-blue-50"
-                      title={t.edit}
-                    >
-                      <Edit3 className="h-4 w-4" />
-                    </button>
-                    <button
-                      onClick={() => onDeleteProduct(p.uuid)}
-                      className="rounded-lg p-1.5 text-red-600 hover:bg-red-50"
-                      title={t.delete}
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
-                  </div>
-                </td>
+                {canManageProducts && (
+                  <td className="px-4 py-3 text-right">
+                    <div className="inline-flex items-center gap-1">
+                      <button
+                        onClick={() => openEdit(p)}
+                        className="rounded-lg p-1.5 text-[#1565C0] hover:bg-blue-50"
+                        title={t.edit}
+                      >
+                        <Edit3 className="h-4 w-4" />
+                      </button>
+                      <button
+                        onClick={() => onDeleteProduct(p.uuid)}
+                        className="rounded-lg p-1.5 text-red-600 hover:bg-red-50"
+                        title={t.delete}
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </div>
+                  </td>
+                )}
               </tr>
             ))}
             {filtered.length === 0 && (
               <tr>
-                <td colSpan={7} className="px-4 py-10 text-center text-gray-500">
+                <td
+                  colSpan={5 + (canViewProfit ? 1 : 0) + (canManageProducts ? 1 : 0)}
+                  className="px-4 py-10 text-center text-gray-500"
+                >
                   No products yet.
                 </td>
               </tr>
@@ -379,17 +411,19 @@ export function ProductsPage({ state, t, onSaveProduct, onDeleteProduct }: Props
                   </button>
                 </div>
               </div>
-              <div>
-                <label className="mb-1 block font-semibold text-gray-700">{t.purchasePrice}</label>
-                <input
-                  type="number"
-                  min={0}
-                  step="any"
-                  value={form.purchasePrice}
-                  onChange={(e) => setForm({ ...form, purchasePrice: e.target.value })}
-                  className="w-full rounded-xl border border-gray-300 px-3 py-2 font-mono-num"
-                />
-              </div>
+              {canViewProfit && (
+                <div>
+                  <label className="mb-1 block font-semibold text-gray-700">{t.purchasePrice}</label>
+                  <input
+                    type="number"
+                    min={0}
+                    step="any"
+                    value={form.purchasePrice}
+                    onChange={(e) => setForm({ ...form, purchasePrice: e.target.value })}
+                    className="w-full rounded-xl border border-gray-300 px-3 py-2 font-mono-num"
+                  />
+                </div>
+              )}
               <div>
                 <label className="mb-1 block font-semibold text-gray-700">{t.price}</label>
                 <input

@@ -15,6 +15,7 @@ import com.example.data.entities.PaymentEntity
 import com.example.data.entities.ProductEntity
 import com.example.data.entities.SaleEntity
 import com.example.data.entities.SaleItemEntity
+import com.example.data.entities.ShopNoticeEntity
 import com.example.data.entities.StockMovementEntity
 import com.example.data.entities.SupplierEntity
 import com.example.data.entities.SyncQueueEntity
@@ -456,4 +457,25 @@ interface TallyEntryDao {
 
     @Query("DELETE FROM tally_entries WHERE personUuid = :personUuid")
     suspend fun deleteByPersonUuid(personUuid: String)
+}
+
+@Dao
+interface NoticeDao {
+    @Query("SELECT * FROM notices ORDER BY createdAt DESC LIMIT 100")
+    fun observeAll(): Flow<List<ShopNoticeEntity>>
+
+    @Query("SELECT * FROM notices ORDER BY createdAt DESC")
+    suspend fun getAll(): List<ShopNoticeEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(notices: List<ShopNoticeEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(notice: ShopNoticeEntity): Long
+
+    @Query("DELETE FROM notices WHERE uuid = :uuid")
+    suspend fun deleteByUuid(uuid: String)
+
+    @Query("DELETE FROM notices")
+    suspend fun clearAll()
 }

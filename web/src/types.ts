@@ -9,6 +9,7 @@ export type NavTab =
   | 'tally'
   | 'expenses'
   | 'reports'
+  | 'audit'
   | 'settings';
 
 export type PaymentMethod = 'CASH' | 'BKASH' | 'NAGAD' | 'ROCKET' | 'BANK' | 'CARD' | 'CUSTOM';
@@ -229,6 +230,98 @@ export interface SyncQueueEvent {
   updatedAt: number;
 }
 
+export type AppPermissionKey =
+  | 'MANAGE_USERS'
+  | 'MANAGE_PRODUCTS'
+  | 'VIEW_PRODUCTS'
+  | 'MANAGE_STOCK'
+  | 'CREATE_SALES'
+  | 'VIEW_ALL_SALES'
+  | 'MANAGE_EXPENSES'
+  | 'MANAGE_PAYMENTS'
+  | 'MANAGE_CUSTOMERS'
+  | 'VIEW_REPORTS'
+  | 'VIEW_PROFIT'
+  | 'CONFIGURE_SHEETS'
+  | 'BACKUP_RESTORE'
+  | 'CHANGE_SETTINGS';
+
+export type CloudRole = 'ADMINISTRATOR' | 'MANAGER' | 'SALES_STAFF';
+export type CloudAccessStatus = 'ACTIVE' | 'PENDING' | 'BLOCKED' | 'REVOKED';
+
+export interface ShopProfileIndexCloud {
+  id: string;
+  ownerUid: string;
+  ownerEmail: string;
+  ownerEmailLower: string;
+  shopCode: string;
+  shopName: string;
+}
+
+export interface ShopAccessInviteCloud {
+  id: string;
+  ownerUid: string;
+  ownerEmail: string;
+  shopName: string;
+  staffEmail: string;
+  staffUid: string;
+  staffName: string;
+  role: string;
+  permissions: string;
+  status: string;
+  requestedDeviceId: string;
+  requestedDeviceName: string;
+  requestedPlatform: string;
+  pinHash?: string;
+}
+
+export interface ShopNoticeCloud {
+  noticeUuid: string;
+  ownerUid: string;
+  title: string;
+  message: string;
+  targetRole: 'ALL' | 'MANAGER' | 'SALES_STAFF';
+  senderName: string;
+  senderEmail: string;
+  createdAtMs: number;
+}
+
+export interface DeviceRegistrationCloud {
+  id: string;
+  ownerUid: string;
+  deviceId: string;
+  deviceName: string;
+  platform: string;
+  userUid: string;
+  userEmail: string;
+  userName: string;
+  role: string;
+  appVersion: string;
+  status: string;
+  lastActiveAtMs: number;
+}
+
+export type GoogleShopSetupState =
+  | {
+      type: 'CHOOSE_MODE';
+      uid: string;
+      email: string;
+      displayName: string;
+      lookedUpShop: ShopProfileIndexCloud | null;
+      lookupMessage: string;
+    }
+  | {
+      type: 'PENDING_APPROVAL';
+      invite: ShopAccessInviteCloud;
+    }
+  | {
+      type: 'BLOCKED_OR_REVOKED';
+      reason: string;
+      status: string;
+      ownerUid: string;
+      accessDocId: string;
+    };
+
 export interface ShopSettings {
   shopName: string;
   shopPhone: string;
@@ -248,6 +341,17 @@ export interface ShopSettings {
   useGlobalMinStockThreshold: boolean;
   notifyLowStock: boolean;
   dismissedLowStockSignature: string;
+  shopOwnerUid: string;
+  shopOwnerEmail: string;
+  shopCode: string;
+  cloudMemberRole: string;
+  cloudDeviceStatus: string;
+  cloudAccessDocId: string;
+  cloudDeviceName: string;
+  firebaseConnectedUid: string;
+  firebaseConnectedEmail: string;
+  uploadedAuditMonths?: string[];
+  biometricLoginEnabled?: boolean;
 }
 
 export type AccountRole = 'ADMINISTRATOR' | 'MANAGER' | 'CASHIER';
@@ -255,10 +359,13 @@ export type AccountRole = 'ADMINISTRATOR' | 'MANAGER' | 'CASHIER';
 export interface ShopAccount {
   uuid: string;
   username: string;
+  email?: string;
   fullName: string;
   role: AccountRole;
+  permissions?: AppPermissionKey[];
   passwordHash: string;
   pinHash: string;
+  biometricCredentialId?: string;
   mustChangePassword: boolean;
   isActive: boolean;
   createdAt: number;
@@ -278,5 +385,8 @@ export interface ShopState {
   tallyEntries: TallyEntry[];
   syncQueue: SyncQueueEvent[];
   accounts?: ShopAccount[];
+  notices?: ShopNoticeCloud[];
+  readNoticeUuids?: string[];
   settings: ShopSettings;
 }
+

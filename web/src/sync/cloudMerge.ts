@@ -66,6 +66,7 @@ export interface AutoSyncDecisionInput {
   pendingCount: number;
   forceManualSync: boolean;
   lastCloudSyncAt: number;
+  cloudDeviceStatus?: string;
 }
 
 export interface AutoSyncDecision {
@@ -79,9 +80,14 @@ export interface AutoSyncDecision {
  * - Nothing changed & already initialized => zero push, zero pull.
  * - Pending local changes while online => immediate push.
  * - Manual sync or first-ever cloud bootstrap (lastCloudSyncAt === 0) => pull remote state.
+ * - BLOCKED / REVOKED / PENDING cloud access => block cloud sync completely.
  */
 export function decideAutoSync(input: AutoSyncDecisionInput): AutoSyncDecision {
-  if (!input.loaded || !input.isOnline) {
+  const blocked =
+    input.cloudDeviceStatus === 'BLOCKED' ||
+    input.cloudDeviceStatus === 'REVOKED' ||
+    input.cloudDeviceStatus === 'PENDING';
+  if (!input.loaded || !input.isOnline || blocked) {
     return { shouldPush: false, shouldPull: false, shouldRun: false };
   }
   const hasBackend = input.hasFirebaseUser || input.hasSheetsUrl;

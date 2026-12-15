@@ -21,6 +21,7 @@ import androidx.core.content.res.ResourcesCompat
 import com.example.R
 import com.example.data.entities.SaleEntity
 import com.example.data.entities.SaleItemEntity
+import com.example.domain.models.AuditReportData
 import com.example.domain.models.PaymentMethodType
 import java.io.File
 import java.io.FileInputStream
@@ -377,6 +378,209 @@ object PdfAndExportHelper {
             doc.finishPage(page)
             pageNum++
             if (rowIndex >= rows.size) break
+        }
+
+        FileOutputStream(file).use { doc.writeTo(it) }
+        doc.close()
+        return file
+    }
+
+    fun generateAuditReportPdf(
+        context: Context,
+        fileName: String,
+        settings: ShopSettingsState,
+        language: AppLanguage,
+        audit: AuditReportData,
+        canViewProfit: Boolean = true
+    ): File {
+        val dir = File(context.cacheDir, "exports").apply { mkdirs() }
+        val cleanFileName = if (fileName.endsWith(".pdf", ignoreCase = true)) fileName else "$fileName.pdf"
+        val file = File(dir, cleanFileName)
+        val doc = PdfDocument()
+        val pageWidth = 595
+        val pageHeight = 842
+        val tf = getBengaliTypeface(context)
+        val strings = stringsFor(language)
+
+        val headerBg = Paint().apply { color = Color.parseColor("#FFC400") }
+        val tableHeaderBg = Paint().apply { color = Color.parseColor("#EFF6FF") }
+        val totalRowBg = Paint().apply { color = Color.parseColor("#FEF3C7") }
+        val summaryCardBg = Paint().apply { color = Color.parseColor("#F8FAFC") }
+        val navyPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#0D2B5C")
+            typeface = Typeface.create(tf, Typeface.BOLD)
+            textSize = 17f
+        }
+        val subtitlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#0D2B5C")
+            typeface = tf
+            textSize = 10.5f
+        }
+        val sectionPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#0D2B5C")
+            typeface = Typeface.create(tf, Typeface.BOLD)
+            textSize = 12f
+        }
+        val boldPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#111827")
+            typeface = Typeface.create(tf, Typeface.BOLD)
+            textSize = 10.5f
+        }
+        val bodyPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#1F2937")
+            typeface = tf
+            textSize = 10f
+        }
+        val rightBoldPaint = TextPaint(boldPaint).apply { textAlign = Paint.Align.RIGHT }
+        val rightBodyPaint = TextPaint(bodyPaint).apply { textAlign = Paint.Align.RIGHT }
+        val mutedPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#6B7280")
+            typeface = tf
+            textSize = 9f
+        }
+        val linePaint = Paint().apply {
+            color = Color.parseColor("#E5E7EB")
+            strokeWidth = 1f
+        }
+        val borderPaint = Paint().apply {
+            color = Color.parseColor("#CBD5E1")
+            style = Paint.Style.STROKE
+            strokeWidth = 1f
+        }
+
+        val auditTitle = if (language == AppLanguage.BANGLA) "স্টক ও হিসাব অডিট রিপোর্ট" else "Shop Stock & Financial Audit Report"
+        val periodText = "${DateTimeUtils.formatDate(audit.startMs, language)} — ${DateTimeUtils.formatDate(audit.endMs, language)}"
+        val col1Header = if (language == AppLanguage.BANGLA) "স্টককৃত পণ্য ও পরিমাণ" else "Stocked Product & Qty"
+        val col2Header = if (language == AppLanguage.BANGLA) "ক্রয়মূল্য (একক)" else "Purchase Price"
+        val col3Header = if (language == AppLanguage.BANGLA) "মোট মূল্য (সংখ্যা × ক্রয়)" else "Total Value (Qty × Cost)"
+        val totalLabel = if (language == AppLanguage.BANGLA) "সর্বমোট (${audit.totalStockUnits} পিস)" else "Grand Total (${audit.totalStockUnits} units)"
+
+        val col1X = 32f
+        val col2RightX = 415f
+        val col3RightX = pageWidth - 32f
+
+        fun drawTableHeader(canvas: Canvas, topY: Float): Float {
+            canvas.drawRect(28f, topY, pageWidth - 28f, topY + 24f, tableHeaderBg)
+            canvas.drawText(col1Header, col1X, topY + 16f, boldPaint)
+            canvas.drawText(col2Header, col2RightX, topY + 16f, rightBoldPaint)
+            canvas.drawText(col3Header, col3RightX, topY + 16f, rightBoldPaint)
+            return topY + 32f
+        }
+
+        val rows = audit.stockedRows
+        var rowIdx = 0
+        var pageNum = 1
+        var totalsDrawn = false
+
+        while (rowIdx < rows.size || !totalsDrawn || pageNum == 1) {
+            val page = doc.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNum).create())
+            val canvas = page.canvas
+            var y = 28f
+
+            if (pageNum == 1) {
+                canvas.drawRect(0f, 0f, pageWidth.toFloat(), 84f, headerBg)
+                canvas.drawText("${settings.shopName} — $auditTitle", 28f, 36f, navyPaint)
+                canvas.drawText("${strings.dateAndTime}: $periodText", 28f, 58f, subtitlePaint)
+                canvas.drawText("${strings.phoneNumber}: ${settings.shopPhone}", pageWidth - 28f, 58f, TextPaint(subtitlePaint).apply { textAlign = Paint.Align.RIGHT })
+                y = 104f
+            } else {
+                canvas.drawText("$auditTitle ($periodText) — Page $pageNum", 28f, 34f, mutedPaint)
+                y = 52f
+            }
+
+            if (rowIdx < rows.size || pageNum == 1) {
+                if (pageNum == 1) {
+                    canvas.drawText(
+                        if (language == AppLanguage.BANGLA) "১। বর্তমান স্টক তালিকা (শুধু স্টক আছে)" else "1. Currently Stocked Products",
+                        28f,
+                        y,
+                        sectionPaint
+                    )
+                    y += 12f
+                }
+                y = drawTableHeader(canvas, y)
+
+                if (rows.isEmpty() && pageNum == 1) {
+                    canvas.drawText(strings.noDataYet, col1X, y + 6f, mutedPaint)
+                    y += 24f
+                } else {
+                    while (rowIdx < rows.size && y < pageHeight - 155f) {
+                        val row = rows[rowIdx]
+                        val namePart = if (row.productName.length > 34) row.productName.take(32) + ".." else row.productName
+                        val qtyText = if (language == AppLanguage.BANGLA) "${row.stockedQty} পিস" else "${row.stockedQty} pcs"
+                        canvas.drawText("$namePart ($qtyText)", col1X, y, bodyPaint)
+                        canvas.drawText(CurrencyFormatter.formatBdt(row.purchasePrice), col2RightX, y, rightBodyPaint)
+                        canvas.drawText(CurrencyFormatter.formatBdt(row.linePurchaseTotal), col3RightX, y, rightBoldPaint)
+                        y += 14f
+                        canvas.drawLine(28f, y - 4f, pageWidth - 28f, y - 4f, linePaint)
+                        y += 6f
+                        rowIdx++
+                    }
+                }
+            }
+
+            if (rowIdx >= rows.size && !totalsDrawn && y <= pageHeight - 155f) {
+                // Draw Stock Totals Row + Period Summary Block
+                canvas.drawRect(28f, y - 4f, pageWidth - 28f, y + 20f, totalRowBg)
+                canvas.drawText(totalLabel, col1X, y + 12f, boldPaint)
+                canvas.drawText(CurrencyFormatter.formatBdt(audit.totalStockPurchaseValue), col3RightX, y + 12f, rightBoldPaint)
+                y += 38f
+
+                canvas.drawText(
+                    if (language == AppLanguage.BANGLA) "২। নির্ধারিত সময়ের আর্থিক সারসংক্ষেপ" else "2. Selected Period Financial Summary",
+                    28f,
+                    y,
+                    sectionPaint
+                )
+                y += 10f
+                val boxHeight = if (canViewProfit) 114f else 72f
+                canvas.drawRoundRect(
+                    android.graphics.RectF(28f, y, pageWidth - 28f, y + boxHeight),
+                    8f,
+                    8f,
+                    summaryCardBg
+                )
+                canvas.drawRoundRect(
+                    android.graphics.RectF(28f, y, pageWidth - 28f, y + boxHeight),
+                    8f,
+                    8f,
+                    borderPaint
+                )
+                var sy = y + 22f
+                val salesLbl = if (language == AppLanguage.BANGLA) "মোট বিক্রি (${audit.salesCount}টি)" else "Total Sales (${audit.salesCount})"
+                val purchaseLbl = if (language == AppLanguage.BANGLA) "মোট ক্রয়" else "Total Purchase"
+                val expenseLbl = if (language == AppLanguage.BANGLA) "মোট খরচ" else "Total Expenses"
+                val grossLbl = if (language == AppLanguage.BANGLA) "মোট লাভ (Gross Profit)" else "Gross Profit"
+                val netLbl = if (language == AppLanguage.BANGLA) "নিট লাভ (Net Profit)" else "Net Profit"
+
+                canvas.drawText(salesLbl, 40f, sy, boldPaint)
+                canvas.drawText(CurrencyFormatter.formatBdt(audit.totalSales), pageWidth - 40f, sy, rightBoldPaint)
+                sy += 18f
+                canvas.drawText(purchaseLbl, 40f, sy, boldPaint)
+                canvas.drawText(CurrencyFormatter.formatBdt(audit.totalPurchases), pageWidth - 40f, sy, rightBoldPaint)
+                if (canViewProfit) {
+                    sy += 18f
+                    canvas.drawText(expenseLbl, 40f, sy, bodyPaint)
+                    canvas.drawText(CurrencyFormatter.formatBdt(audit.totalExpenses), pageWidth - 40f, sy, rightBodyPaint)
+                    sy += 18f
+                    canvas.drawText(grossLbl, 40f, sy, boldPaint)
+                    canvas.drawText(CurrencyFormatter.formatBdt(audit.grossProfit), pageWidth - 40f, sy, rightBoldPaint)
+                    sy += 18f
+                    canvas.drawText(netLbl, 40f, sy, boldPaint)
+                    canvas.drawText(CurrencyFormatter.formatBdt(audit.netProfit), pageWidth - 40f, sy, rightBoldPaint)
+                }
+                totalsDrawn = true
+            }
+
+            canvas.drawText(
+                "MR Shop Audit • Generated ${DateTimeUtils.formatDateTime(System.currentTimeMillis(), language)}",
+                28f,
+                pageHeight - 20f,
+                mutedPaint
+            )
+            doc.finishPage(page)
+            pageNum++
+            if (rowIdx >= rows.size && totalsDrawn) break
         }
 
         FileOutputStream(file).use { doc.writeTo(it) }

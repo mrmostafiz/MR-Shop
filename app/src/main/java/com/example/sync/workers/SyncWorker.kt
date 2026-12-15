@@ -27,13 +27,16 @@ class SyncWorker(
         if (app != null) {
             val settings = app.preferences.getSnapshot()
             val unsyncedCount = app.database.syncQueueDao().countUnsyncedTotal()
-            val needsBootstrap = settings.firebaseUid.isNotBlank() && settings.firebaseLastSyncTime == 0L
+            val firebaseAllowed = settings.firebaseUid.isNotBlank() &&
+                settings.cloudDeviceStatus !in listOf("BLOCKED", "REVOKED", "PENDING")
+            val isOwner = settings.shopOwnerUid.isBlank() || settings.shopOwnerUid == settings.firebaseUid
+            val needsBootstrap = firebaseAllowed && settings.firebaseLastSyncTime == 0L
             if (!forcePull && !needsBootstrap && unsyncedCount == 0) {
                 return Result.success()
             }
 
             val (synced, err) = app.repository.pushPendingDeltaNow(
-                pullRemote = forcePull || needsBootstrap
+                pullRemote = (forcePull || needsBootstrap) && (firebaseAllowed || isOwner)
             )
             val strings = stringsFor(settings.language)
             val isPermanentAuthErr = err != null &&
@@ -74,7 +77,12 @@ class SyncWorker(
             val settings = prefs.getSnapshot()
             val sheetsConfigured = settings.appsScriptUrl.isNotBlank()
             val firebaseRepo = FirebaseSyncRepository(applicationContext)
-            val firebaseSignedIn = firebaseRepo.currentUserSummary() != null
+            val fbSummary = firebaseRepo.currentUserSummary()
+            val firebaseAllowed = fbSummary != null &&
+                settings.cloudDeviceStatus !in listOf("BLOCKED", "REVOKED", "PENDING")
+            val firebaseSignedIn = firebaseAllowed
+            val isOwnerSession = fbSummary != null &&
+                (settings.shopOwnerUid.isBlank() || settings.shopOwnerUid == fbSummary.uid)
 
             if (!sheetsConfigured && !firebaseSignedIn) return@withLock Result.success()
 
@@ -92,7 +100,7 @@ class SyncWorker(
             var shouldRetry = false
             var skipSheets = false
 
-            if (firebaseSignedIn && settings.firebaseLastSyncTime == 0L) {
+            if (firebaseSignedIn && isOwnerSession && settings.firebaseLastSyncTime == 0L) {
                 val backfill = firebaseRepo.backfillLocalRecordsIfNeeded(db)
                 if (backfill.isSuccess) {
                     val count = backfill.getOrDefault(0)

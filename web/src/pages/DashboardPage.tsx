@@ -14,11 +14,13 @@ import {
   X,
 } from 'lucide-react';
 import { formatBdt, formatDateTime, localizeInvoiceCustomerName, localizePaymentMethod, type WebStrings } from '../i18n/strings';
-import type { NavTab, ShopState } from '../types';
+import type { NavTab, ShopAccount, ShopState } from '../types';
 import { evaluateInventoryAlerts } from '../utils/inventoryAlerts';
+import { hasPermission } from '../utils/rolePermissions';
 
 interface Props {
   state: ShopState;
+  currentAccount: ShopAccount | null;
   t: WebStrings;
   onNavigate: (tab: NavTab, focusProductUuid?: string, showLowStock?: boolean) => void;
   onOpenAi: () => void;
@@ -33,12 +35,18 @@ interface Props {
 
 export function DashboardPage({
   state,
+  currentAccount,
   t,
   onNavigate,
   onOpenAi,
   onDismissLowStockBanner,
   onUpdateThresholdSettings,
 }: Props) {
+  const canViewProfit = hasPermission(currentAccount, 'VIEW_PROFIT');
+  const canManageStock = hasPermission(currentAccount, 'MANAGE_STOCK');
+  const canManageProducts = hasPermission(currentAccount, 'MANAGE_PRODUCTS');
+  const canManageExpenses = hasPermission(currentAccount, 'MANAGE_EXPENSES');
+  const canManagePayments = hasPermission(currentAccount, 'MANAGE_PAYMENTS');
   const [inspectModalOpen, setInspectModalOpen] = useState(false);
   const [thresholdModalOpen, setThresholdModalOpen] = useState(false);
 
@@ -244,19 +252,25 @@ export function DashboardPage({
             >
               {t.restockAction}
             </button>
-            <button
-              onClick={openThresholdModal}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[#1565C0]/30 bg-white px-3.5 py-2 text-xs font-bold text-[#1565C0] hover:bg-blue-50"
-            >
-              <SlidersHorizontal className="h-3.5 w-3.5" />
-              {t.configureThreshold}
-            </button>
+            {canManageStock && (
+              <button
+                onClick={openThresholdModal}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[#1565C0]/30 bg-white px-3.5 py-2 text-xs font-bold text-[#1565C0] hover:bg-blue-50"
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5" />
+                {t.configureThreshold}
+              </button>
+            )}
           </div>
         </div>
       )}
 
       {/* KPI Cards */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div
+        className={`grid grid-cols-1 gap-4 sm:grid-cols-2 ${
+          canViewProfit ? 'xl:grid-cols-4' : 'xl:grid-cols-3'
+        }`}
+      >
         <div className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-gray-500">{t.todaySales}</span>
@@ -269,21 +283,23 @@ export function DashboardPage({
           </p>
         </div>
 
-        <div className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-gray-500">{t.netProfit}</span>
-            <span className="rounded-xl bg-[#DFF7EE] p-2 text-[#0E9F6E]">
-              <TrendingUp className="h-4 w-4" />
-            </span>
+        {canViewProfit && (
+          <div className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-gray-500">{t.netProfit}</span>
+              <span className="rounded-xl bg-[#DFF7EE] p-2 text-[#0E9F6E]">
+                <TrendingUp className="h-4 w-4" />
+              </span>
+            </div>
+            <p
+              className={`mt-2 font-mono-num text-2xl font-extrabold ${
+                netProfit >= 0 ? 'text-[#0E9F6E]' : 'text-[#E02424]'
+              }`}
+            >
+              {formatBdt(netProfit)}
+            </p>
           </div>
-          <p
-            className={`mt-2 font-mono-num text-2xl font-extrabold ${
-              netProfit >= 0 ? 'text-[#0E9F6E]' : 'text-[#E02424]'
-            }`}
-          >
-            {formatBdt(netProfit)}
-          </p>
-        </div>
+        )}
 
         <div className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm">
           <div className="flex items-center justify-between">
@@ -300,13 +316,19 @@ export function DashboardPage({
         <div className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-gray-500">{t.lowStockAlerts}</span>
-            <button
-              onClick={openThresholdModal}
-              title={t.configureThreshold}
-              className="rounded-xl bg-[#FDE8E8] p-2 text-[#E02424] hover:bg-red-200/70"
-            >
-              <AlertTriangle className="h-4 w-4" />
-            </button>
+            {canManageStock ? (
+              <button
+                onClick={openThresholdModal}
+                title={t.configureThreshold}
+                className="rounded-xl bg-[#FDE8E8] p-2 text-[#E02424] hover:bg-red-200/70"
+              >
+                <AlertTriangle className="h-4 w-4" />
+              </button>
+            ) : (
+              <span className="rounded-xl bg-[#FDE8E8] p-2 text-[#E02424]">
+                <AlertTriangle className="h-4 w-4" />
+              </span>
+            )}
           </div>
           <div className="mt-2 flex items-baseline justify-between">
             <p className="font-mono-num text-2xl font-extrabold text-[#E02424]">
@@ -344,27 +366,33 @@ export function DashboardPage({
             <BookText className="h-4 w-4" />
             {t.navTallyKhata}
           </button>
-          <button
-            onClick={() => onNavigate('products')}
-            className="flex items-center justify-center gap-2 rounded-xl border border-[#1565C0]/30 bg-[#DCE8FF]/60 px-4 py-3 text-sm font-bold text-[#0D2B5C] hover:bg-[#DCE8FF]"
-          >
-            <PackagePlus className="h-4 w-4" />
-            {t.addProduct}
-          </button>
-          <button
-            onClick={() => onNavigate('expenses')}
-            className="flex items-center justify-center gap-2 rounded-xl border border-red-200 bg-[#FDE8E8]/60 px-4 py-3 text-sm font-bold text-[#E02424] hover:bg-[#FDE8E8]"
-          >
-            <Receipt className="h-4 w-4" />
-            {t.addExpense}
-          </button>
-          <button
-            onClick={() => onNavigate('accounts')}
-            className="flex items-center justify-center gap-2 rounded-xl border border-amber-200 bg-[#FEF3C7]/70 px-4 py-3 text-sm font-bold text-[#D97706] hover:bg-[#FEF3C7]"
-          >
-            <ArrowUpRight className="h-4 w-4" />
-            {t.collectDue}
-          </button>
+          {canManageProducts && (
+            <button
+              onClick={() => onNavigate('products')}
+              className="flex items-center justify-center gap-2 rounded-xl border border-[#1565C0]/30 bg-[#DCE8FF]/60 px-4 py-3 text-sm font-bold text-[#0D2B5C] hover:bg-[#DCE8FF]"
+            >
+              <PackagePlus className="h-4 w-4" />
+              {t.addProduct}
+            </button>
+          )}
+          {canManageExpenses && (
+            <button
+              onClick={() => onNavigate('expenses')}
+              className="flex items-center justify-center gap-2 rounded-xl border border-red-200 bg-[#FDE8E8]/60 px-4 py-3 text-sm font-bold text-[#E02424] hover:bg-[#FDE8E8]"
+            >
+              <Receipt className="h-4 w-4" />
+              {t.addExpense}
+            </button>
+          )}
+          {canManagePayments && (
+            <button
+              onClick={() => onNavigate('accounts')}
+              className="flex items-center justify-center gap-2 rounded-xl border border-amber-200 bg-[#FEF3C7]/70 px-4 py-3 text-sm font-bold text-[#D97706] hover:bg-[#FEF3C7]"
+            >
+              <ArrowUpRight className="h-4 w-4" />
+              {t.collectDue}
+            </button>
+          )}
         </div>
       </div>
 
@@ -413,13 +441,15 @@ export function DashboardPage({
         <div className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm">
           <div className="mb-3 flex items-center justify-between gap-2">
             <h2 className="text-sm font-bold text-[#0D2B5C]">{t.lowStockProducts}</h2>
-            <button
-              onClick={openThresholdModal}
-              className="inline-flex items-center gap-1 rounded-lg bg-blue-50 px-2.5 py-1 text-[11px] font-bold text-[#1565C0] hover:bg-blue-100"
-            >
-              <SlidersHorizontal className="h-3 w-3" />
-              {t.configureThreshold}
-            </button>
+            {canManageStock && (
+              <button
+                onClick={openThresholdModal}
+                className="inline-flex items-center gap-1 rounded-lg bg-blue-50 px-2.5 py-1 text-[11px] font-bold text-[#1565C0] hover:bg-blue-100"
+              >
+                <SlidersHorizontal className="h-3 w-3" />
+                {t.configureThreshold}
+              </button>
+            )}
           </div>
           {alertSummary.items.length === 0 ? (
             <p className="rounded-xl bg-emerald-50 p-4 text-xs text-emerald-800">{t.noLowStock}</p>
@@ -580,15 +610,19 @@ export function DashboardPage({
               )}
             </div>
             <div className="flex items-center justify-between border-t border-gray-100 px-5 py-3 text-xs">
-              <button
-                onClick={() => {
-                  setInspectModalOpen(false);
-                  openThresholdModal();
-                }}
-                className="font-bold text-[#1565C0] hover:underline"
-              >
-                {t.configureThreshold}
-              </button>
+              {canManageStock ? (
+                <button
+                  onClick={() => {
+                    setInspectModalOpen(false);
+                    openThresholdModal();
+                  }}
+                  className="font-bold text-[#1565C0] hover:underline"
+                >
+                  {t.configureThreshold}
+                </button>
+              ) : (
+                <span />
+              )}
               <button
                 onClick={() => setInspectModalOpen(false)}
                 className="rounded-xl border border-gray-300 px-4 py-1.5 font-bold text-gray-700"

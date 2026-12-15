@@ -1,10 +1,12 @@
 import { useMemo, useState } from 'react';
 import { BookOpen, Plus, Truck, Users } from 'lucide-react';
 import { formatBdt, formatDateTime, localizeInvoiceCustomerName, type WebStrings } from '../i18n/strings';
-import type { ShopState } from '../types';
+import type { ShopAccount, ShopState } from '../types';
+import { hasPermission } from '../utils/rolePermissions';
 
 interface Props {
   state: ShopState;
+  currentAccount: ShopAccount | null;
   t: WebStrings;
   onAddCustomer: (input: { name: string; phone: string; address: string }) => void;
   onCollectDue: (customerUuid: string, amount: number, method: string, notes: string) => void;
@@ -21,6 +23,7 @@ interface Props {
 
 export function AccountsPage({
   state,
+  currentAccount,
   t,
   onAddCustomer,
   onCollectDue,
@@ -28,6 +31,8 @@ export function AccountsPage({
   onPaySupplier,
   onAddCashManual,
 }: Props) {
+  const canManageCustomers = hasPermission(currentAccount, 'MANAGE_CUSTOMERS');
+  const canManagePayments = hasPermission(currentAccount, 'MANAGE_PAYMENTS');
   const [subTab, setSubTab] = useState<'customers' | 'suppliers' | 'cashbook'>('customers');
 
   const [custName, setCustName] = useState('');
@@ -90,89 +95,99 @@ export function AccountsPage({
 
       {subTab === 'customers' && (
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-          <div className="space-y-4 lg:col-span-4">
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!custName.trim()) return;
-                onAddCustomer({ name: custName, phone: custPhone, address: custAddr });
-                setCustName('');
-                setCustPhone('');
-                setCustAddr('');
-              }}
-              className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm space-y-2.5 text-xs"
-            >
-              <h3 className="font-extrabold text-[#0D2B5C]">{t.addCustomer}</h3>
-              <input
-                required
-                placeholder="Name *"
-                value={custName}
-                onChange={(e) => setCustName(e.target.value)}
-                className="w-full rounded-xl border border-gray-300 px-3 py-2"
-              />
-              <input
-                placeholder="Phone"
-                value={custPhone}
-                onChange={(e) => setCustPhone(e.target.value)}
-                className="w-full rounded-xl border border-gray-300 px-3 py-2"
-              />
-              <input
-                placeholder="Address"
-                value={custAddr}
-                onChange={(e) => setCustAddr(e.target.value)}
-                className="w-full rounded-xl border border-gray-300 px-3 py-2"
-              />
-              <button
-                type="submit"
-                className="flex w-full items-center justify-center gap-1 rounded-xl bg-[#1565C0] py-2 font-bold text-white"
-              >
-                <Plus className="h-4 w-4" />
-                {t.addCustomer}
-              </button>
-            </form>
+          {(canManageCustomers || canManagePayments) && (
+            <div className="space-y-4 lg:col-span-4">
+              {canManageCustomers && (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!custName.trim()) return;
+                    onAddCustomer({ name: custName, phone: custPhone, address: custAddr });
+                    setCustName('');
+                    setCustPhone('');
+                    setCustAddr('');
+                  }}
+                  className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm space-y-2.5 text-xs"
+                >
+                  <h3 className="font-extrabold text-[#0D2B5C]">{t.addCustomer}</h3>
+                  <input
+                    required
+                    placeholder="Name *"
+                    value={custName}
+                    onChange={(e) => setCustName(e.target.value)}
+                    className="w-full rounded-xl border border-gray-300 px-3 py-2"
+                  />
+                  <input
+                    placeholder="Phone"
+                    value={custPhone}
+                    onChange={(e) => setCustPhone(e.target.value)}
+                    className="w-full rounded-xl border border-gray-300 px-3 py-2"
+                  />
+                  <input
+                    placeholder="Address"
+                    value={custAddr}
+                    onChange={(e) => setCustAddr(e.target.value)}
+                    className="w-full rounded-xl border border-gray-300 px-3 py-2"
+                  />
+                  <button
+                    type="submit"
+                    className="flex w-full items-center justify-center gap-1 rounded-xl bg-[#1565C0] py-2 font-bold text-white"
+                  >
+                    <Plus className="h-4 w-4" />
+                    {t.addCustomer}
+                  </button>
+                </form>
+              )}
 
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                const target = dueCustUuid || defaultDueCustUuid;
-                const amt = Number(dueAmount) || 0;
-                if (!target || amt <= 0) return;
-                onCollectDue(target, amt, 'CASH', 'Due payment');
-                setDueAmount('');
-              }}
-              className="rounded-2xl border border-amber-200 bg-white p-4 shadow-sm space-y-2.5 text-xs"
-            >
-              <h3 className="font-extrabold text-[#D97706]">{t.collectDue}</h3>
-              <select
-                value={dueCustUuid || defaultDueCustUuid}
-                onChange={(e) => setDueCustUuid(e.target.value)}
-                className="w-full rounded-xl border border-gray-300 px-3 py-2"
-              >
-                {state.customers.map((c) => (
-                  <option key={c.uuid} value={c.uuid}>
-                    {localizeInvoiceCustomerName(c.name, state.settings.language)} (Due: {formatBdt(c.totalDue)})
-                  </option>
-                ))}
-              </select>
-              <input
-                type="number"
-                min={1}
-                step="any"
-                placeholder={t.amount}
-                value={dueAmount}
-                onChange={(e) => setDueAmount(e.target.value)}
-                className="w-full rounded-xl border border-gray-300 px-3 py-2 font-mono-num"
-              />
-              <button
-                type="submit"
-                className="w-full rounded-xl bg-[#D97706] py-2 font-bold text-white hover:bg-amber-700"
-              >
-                {t.collectDue}
-              </button>
-            </form>
-          </div>
+              {canManagePayments && (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const target = dueCustUuid || defaultDueCustUuid;
+                    const amt = Number(dueAmount) || 0;
+                    if (!target || amt <= 0) return;
+                    onCollectDue(target, amt, 'CASH', 'Due payment');
+                    setDueAmount('');
+                  }}
+                  className="rounded-2xl border border-amber-200 bg-white p-4 shadow-sm space-y-2.5 text-xs"
+                >
+                  <h3 className="font-extrabold text-[#D97706]">{t.collectDue}</h3>
+                  <select
+                    value={dueCustUuid || defaultDueCustUuid}
+                    onChange={(e) => setDueCustUuid(e.target.value)}
+                    className="w-full rounded-xl border border-gray-300 px-3 py-2"
+                  >
+                    {state.customers.map((c) => (
+                      <option key={c.uuid} value={c.uuid}>
+                        {localizeInvoiceCustomerName(c.name, state.settings.language)} (Due: {formatBdt(c.totalDue)})
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="number"
+                    min={1}
+                    step="any"
+                    placeholder={t.amount}
+                    value={dueAmount}
+                    onChange={(e) => setDueAmount(e.target.value)}
+                    className="w-full rounded-xl border border-gray-300 px-3 py-2 font-mono-num"
+                  />
+                  <button
+                    type="submit"
+                    className="w-full rounded-xl bg-[#D97706] py-2 font-bold text-white hover:bg-amber-700"
+                  >
+                    {t.collectDue}
+                  </button>
+                </form>
+              )}
+            </div>
+          )}
 
-          <div className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm lg:col-span-8 space-y-2.5">
+          <div
+            className={`rounded-2xl border border-gray-200 bg-white p-4 shadow-sm space-y-2.5 ${
+              canManageCustomers || canManagePayments ? 'lg:col-span-8' : 'lg:col-span-12'
+            }`}
+          >
             {state.customers.slice(0, visibleCustomers).map((c) => (
               <div
                 key={c.uuid}
@@ -209,98 +224,106 @@ export function AccountsPage({
 
       {subTab === 'suppliers' && (
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-          <div className="space-y-4 lg:col-span-4">
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!supName.trim()) return;
-                onAddSupplier({
-                  name: supName,
-                  phone: supPhone,
-                  address: '',
-                  companyName: supCompany,
-                  totalDue: Number(supDueInit) || 0,
-                });
-                setSupName('');
-                setSupPhone('');
-                setSupCompany('');
-                setSupDueInit('');
-              }}
-              className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm space-y-2.5 text-xs"
-            >
-              <h3 className="font-extrabold text-[#0D2B5C]">{t.addSupplier}</h3>
-              <input
-                required
-                placeholder="Supplier Name *"
-                value={supName}
-                onChange={(e) => setSupName(e.target.value)}
-                className="w-full rounded-xl border border-gray-300 px-3 py-2"
-              />
-              <input
-                placeholder="Company"
-                value={supCompany}
-                onChange={(e) => setSupCompany(e.target.value)}
-                className="w-full rounded-xl border border-gray-300 px-3 py-2"
-              />
-              <input
-                placeholder="Phone"
-                value={supPhone}
-                onChange={(e) => setSupPhone(e.target.value)}
-                className="w-full rounded-xl border border-gray-300 px-3 py-2"
-              />
-              <input
-                type="number"
-                min={0}
-                placeholder="Opening Payable / Due (৳)"
-                value={supDueInit}
-                onChange={(e) => setSupDueInit(e.target.value)}
-                className="w-full rounded-xl border border-gray-300 px-3 py-2 font-mono-num"
-              />
-              <button type="submit" className="w-full rounded-xl bg-[#1565C0] py-2 font-bold text-white">
-                {t.addSupplier}
-              </button>
-            </form>
-
-            {state.suppliers.length > 0 && (
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  const target = paySupUuid || state.suppliers[0].uuid;
-                  const amt = Number(paySupAmount) || 0;
-                  if (amt <= 0) return;
-                  onPaySupplier(target, amt, 'CASH', 'Supplier payment');
-                  setPaySupAmount('');
-                }}
-                className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm space-y-2.5 text-xs"
-              >
-                <h3 className="font-extrabold text-[#0D2B5C]">{t.paySupplier}</h3>
-                <select
-                  value={paySupUuid || state.suppliers[0].uuid}
-                  onChange={(e) => setPaySupUuid(e.target.value)}
-                  className="w-full rounded-xl border border-gray-300 px-3 py-2"
+          {(canManageCustomers || canManagePayments) && (
+            <div className="space-y-4 lg:col-span-4">
+              {canManageCustomers && (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!supName.trim()) return;
+                    onAddSupplier({
+                      name: supName,
+                      phone: supPhone,
+                      address: '',
+                      companyName: supCompany,
+                      totalDue: Number(supDueInit) || 0,
+                    });
+                    setSupName('');
+                    setSupPhone('');
+                    setSupCompany('');
+                    setSupDueInit('');
+                  }}
+                  className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm space-y-2.5 text-xs"
                 >
-                  {state.suppliers.map((s) => (
-                    <option key={s.uuid} value={s.uuid}>
-                      {s.name} (Due: {formatBdt(s.totalDue)})
-                    </option>
-                  ))}
-                </select>
-                <input
-                  type="number"
-                  min={1}
-                  placeholder={t.amount}
-                  value={paySupAmount}
-                  onChange={(e) => setPaySupAmount(e.target.value)}
-                  className="w-full rounded-xl border border-gray-300 px-3 py-2 font-mono-num"
-                />
-                <button type="submit" className="w-full rounded-xl bg-[#0D2B5C] py-2 font-bold text-white">
-                  {t.paySupplier}
-                </button>
-              </form>
-            )}
-          </div>
+                  <h3 className="font-extrabold text-[#0D2B5C]">{t.addSupplier}</h3>
+                  <input
+                    required
+                    placeholder="Supplier Name *"
+                    value={supName}
+                    onChange={(e) => setSupName(e.target.value)}
+                    className="w-full rounded-xl border border-gray-300 px-3 py-2"
+                  />
+                  <input
+                    placeholder="Company"
+                    value={supCompany}
+                    onChange={(e) => setSupCompany(e.target.value)}
+                    className="w-full rounded-xl border border-gray-300 px-3 py-2"
+                  />
+                  <input
+                    placeholder="Phone"
+                    value={supPhone}
+                    onChange={(e) => setSupPhone(e.target.value)}
+                    className="w-full rounded-xl border border-gray-300 px-3 py-2"
+                  />
+                  <input
+                    type="number"
+                    min={0}
+                    placeholder="Opening Payable / Due (৳)"
+                    value={supDueInit}
+                    onChange={(e) => setSupDueInit(e.target.value)}
+                    className="w-full rounded-xl border border-gray-300 px-3 py-2 font-mono-num"
+                  />
+                  <button type="submit" className="w-full rounded-xl bg-[#1565C0] py-2 font-bold text-white">
+                    {t.addSupplier}
+                  </button>
+                </form>
+              )}
 
-          <div className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm lg:col-span-8 space-y-2.5">
+              {canManagePayments && state.suppliers.length > 0 && (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const target = paySupUuid || state.suppliers[0].uuid;
+                    const amt = Number(paySupAmount) || 0;
+                    if (amt <= 0) return;
+                    onPaySupplier(target, amt, 'CASH', 'Supplier payment');
+                    setPaySupAmount('');
+                  }}
+                  className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm space-y-2.5 text-xs"
+                >
+                  <h3 className="font-extrabold text-[#0D2B5C]">{t.paySupplier}</h3>
+                  <select
+                    value={paySupUuid || state.suppliers[0].uuid}
+                    onChange={(e) => setPaySupUuid(e.target.value)}
+                    className="w-full rounded-xl border border-gray-300 px-3 py-2"
+                  >
+                    {state.suppliers.map((s) => (
+                      <option key={s.uuid} value={s.uuid}>
+                        {s.name} (Due: {formatBdt(s.totalDue)})
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="number"
+                    min={1}
+                    placeholder={t.amount}
+                    value={paySupAmount}
+                    onChange={(e) => setPaySupAmount(e.target.value)}
+                    className="w-full rounded-xl border border-gray-300 px-3 py-2 font-mono-num"
+                  />
+                  <button type="submit" className="w-full rounded-xl bg-[#0D2B5C] py-2 font-bold text-white">
+                    {t.paySupplier}
+                  </button>
+                </form>
+              )}
+            </div>
+          )}
+
+          <div
+            className={`rounded-2xl border border-gray-200 bg-white p-4 shadow-sm space-y-2.5 ${
+              canManageCustomers || canManagePayments ? 'lg:col-span-8' : 'lg:col-span-12'
+            }`}
+          >
             {state.suppliers.slice(0, visibleSuppliers).map((s) => (
               <div
                 key={s.uuid}
@@ -336,48 +359,54 @@ export function AccountsPage({
 
       {subTab === 'cashbook' && (
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              const amt = Number(cashAmount) || 0;
-              if (amt <= 0) return;
-              onAddCashManual(cashType, amt, cashDesc || cashType);
-              setCashAmount('');
-              setCashDesc('');
-            }}
-            className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm lg:col-span-4 space-y-3 text-xs h-fit"
-          >
-            <h3 className="text-sm font-extrabold text-[#0D2B5C]">{t.cashBook}</h3>
-            <select
-              value={cashType}
-              onChange={(e) => setCashType(e.target.value as 'OPENING' | 'CASH_IN' | 'CASH_OUT')}
-              className="w-full rounded-xl border border-gray-300 px-3 py-2"
+          {canManagePayments && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const amt = Number(cashAmount) || 0;
+                if (amt <= 0) return;
+                onAddCashManual(cashType, amt, cashDesc || cashType);
+                setCashAmount('');
+                setCashDesc('');
+              }}
+              className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm lg:col-span-4 space-y-3 text-xs h-fit"
             >
-              <option value="OPENING">{t.openingBalance}</option>
-              <option value="CASH_IN">{t.cashIn}</option>
-              <option value="CASH_OUT">{t.cashOut}</option>
-            </select>
-            <input
-              type="number"
-              min={1}
-              step="any"
-              placeholder={t.amount}
-              value={cashAmount}
-              onChange={(e) => setCashAmount(e.target.value)}
-              className="w-full rounded-xl border border-gray-300 px-3 py-2 font-mono-num"
-            />
-            <input
-              placeholder="Description"
-              value={cashDesc}
-              onChange={(e) => setCashDesc(e.target.value)}
-              className="w-full rounded-xl border border-gray-300 px-3 py-2"
-            />
-            <button type="submit" className="w-full rounded-xl bg-[#1565C0] py-2 font-bold text-white">
-              {t.save}
-            </button>
-          </form>
+              <h3 className="text-sm font-extrabold text-[#0D2B5C]">{t.cashBook}</h3>
+              <select
+                value={cashType}
+                onChange={(e) => setCashType(e.target.value as 'OPENING' | 'CASH_IN' | 'CASH_OUT')}
+                className="w-full rounded-xl border border-gray-300 px-3 py-2"
+              >
+                <option value="OPENING">{t.openingBalance}</option>
+                <option value="CASH_IN">{t.cashIn}</option>
+                <option value="CASH_OUT">{t.cashOut}</option>
+              </select>
+              <input
+                type="number"
+                min={1}
+                step="any"
+                placeholder={t.amount}
+                value={cashAmount}
+                onChange={(e) => setCashAmount(e.target.value)}
+                className="w-full rounded-xl border border-gray-300 px-3 py-2 font-mono-num"
+              />
+              <input
+                placeholder="Description"
+                value={cashDesc}
+                onChange={(e) => setCashDesc(e.target.value)}
+                className="w-full rounded-xl border border-gray-300 px-3 py-2"
+              />
+              <button type="submit" className="w-full rounded-xl bg-[#1565C0] py-2 font-bold text-white">
+                {t.save}
+              </button>
+            </form>
+          )}
 
-          <div className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm lg:col-span-8 space-y-2 max-h-[520px] overflow-y-auto">
+          <div
+            className={`rounded-2xl border border-gray-200 bg-white p-4 shadow-sm space-y-2 max-h-[520px] overflow-y-auto ${
+              canManagePayments ? 'lg:col-span-8' : 'lg:col-span-12'
+            }`}
+          >
             {state.cashBook.slice(0, 80).map((entry) => (
               <div
                 key={entry.uuid}

@@ -16,8 +16,18 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    function hasVerifiedEmail() {
+      return isSignedIn() &&
+             request.auth.token.email is string &&
+             request.auth.token.email_verified == true;
+    }
+
+    function verifiedEmailLower() {
+      return request.auth.token.email.lower();
+    }
+
     function isValidId(id) {
-      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+      return id is string && id.size() >= 1 && id.size() <= 160 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
     function incoming() {
@@ -28,9 +38,135 @@ service cloud.firestore {
       return resource.data;
     }
 
-    function isValidShopRecord(data) {
+    function hasActiveStaffAcl(userId) {
+      return isSignedIn() &&
+             exists(/databases/$(database)/documents/users/$(userId)/staff_uids/$(request.auth.uid)) &&
+             get(/databases/$(database)/documents/users/$(userId)/staff_uids/$(request.auth.uid)).data.status == 'ACTIVE';
+    }
+
+    function staffAclRole(userId) {
+      return get(/databases/$(database)/documents/users/$(userId)/staff_uids/$(request.auth.uid)).data.role;
+    }
+
+    function isNotBlockedDevice(userId, deviceId) {
+      return !(deviceId is string &&
+               deviceId.size() >= 1 &&
+               exists(/databases/$(database)/documents/users/$(userId)/devices/$(deviceId)) &&
+               get(/databases/$(database)/documents/users/$(userId)/devices/$(deviceId)).data.status in ['BLOCKED', 'REVOKED', 'PENDING']);
+    }
+
+    function isValidShopProfileIndex(data, ownerUid) {
+      return data.ownerUid is string &&
+             data.ownerUid == ownerUid &&
+             data.ownerUid.size() <= 128 &&
+             data.ownerEmail is string &&
+             data.ownerEmail.size() <= 256 &&
+             data.ownerEmailLower is string &&
+             data.ownerEmailLower == data.ownerEmail.lower() &&
+             data.ownerEmailLower.size() <= 256 &&
+             data.shopCode is string &&
+             data.shopCode.size() >= 4 &&
+             data.shopCode.size() <= 32 &&
+             data.shopName is string &&
+             data.shopName.size() >= 1 &&
+             data.shopName.size() <= 128 &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    function isValidShopAccessInvite(data) {
+      return data.ownerUid is string &&
+             data.ownerUid.size() >= 1 &&
+             data.ownerUid.size() <= 128 &&
+             data.ownerEmail is string &&
+             data.ownerEmail.size() <= 256 &&
+             data.shopName is string &&
+             data.shopName.size() <= 128 &&
+             data.staffEmail is string &&
+             data.staffEmail.size() >= 3 &&
+             data.staffEmail.size() <= 256 &&
+             data.staffEmail == data.staffEmail.lower() &&
+             data.staffUid is string &&
+             data.staffUid.size() <= 128 &&
+             data.staffName is string &&
+             data.staffName.size() <= 128 &&
+             data.role is string &&
+             data.role in ['MANAGER', 'SALES_STAFF'] &&
+             data.permissions is string &&
+             data.permissions.size() <= 1024 &&
+             data.status is string &&
+             data.status in ['PENDING', 'ACTIVE', 'BLOCKED', 'REVOKED'] &&
+             (!('requestedDeviceId' in data) || (data.requestedDeviceId is string && data.requestedDeviceId.size() <= 128)) &&
+             (!('requestedDeviceName' in data) || (data.requestedDeviceName is string && data.requestedDeviceName.size() <= 128)) &&
+             (!('requestedPlatform' in data) || (data.requestedPlatform is string && data.requestedPlatform in ['', 'ANDROID', 'WEB', 'DESKTOP'])) &&
+             (!('pinHash' in data) || (data.pinHash is string && data.pinHash.size() <= 256)) &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    function isValidStaffUidAcl(data, ownerUid, staffUid) {
+      return data.ownerUid is string &&
+             data.ownerUid == ownerUid &&
+             data.staffUid is string &&
+             data.staffUid == staffUid &&
+             data.staffEmail is string &&
+             data.staffEmail.size() >= 3 &&
+             data.staffEmail.size() <= 256 &&
+             data.staffName is string &&
+             data.staffName.size() <= 128 &&
+             data.accessDocId is string &&
+             data.accessDocId.size() >= 1 &&
+             data.accessDocId.size() <= 200 &&
+             data.role is string &&
+             data.role in ['MANAGER', 'SALES_STAFF'] &&
+             data.permissions is string &&
+             data.permissions.size() <= 1024 &&
+             data.status is string &&
+             data.status in ['ACTIVE', 'BLOCKED', 'REVOKED'] &&
+             (!('pinHash' in data) || (data.pinHash is string && data.pinHash.size() <= 256)) &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    function isValidDeviceDoc(data, ownerUid, deviceId) {
+      return data.ownerUid is string &&
+             data.ownerUid == ownerUid &&
+             data.deviceId is string &&
+             data.deviceId == deviceId &&
+             data.deviceName is string &&
+             data.deviceName.size() >= 1 &&
+             data.deviceName.size() <= 128 &&
+             data.platform is string &&
+             data.platform in ['ANDROID', 'WEB', 'DESKTOP'] &&
+             data.userUid is string &&
+             data.userUid.size() >= 1 &&
+             data.userUid.size() <= 128 &&
+             data.userEmail is string &&
+             data.userEmail.size() <= 256 &&
+             data.userName is string &&
+             data.userName.size() <= 128 &&
+             data.role is string &&
+             data.role in ['ADMINISTRATOR', 'MANAGER', 'SALES_STAFF'] &&
+             (!('appVersion' in data) || (data.appVersion is string && data.appVersion.size() <= 64)) &&
+             data.status is string &&
+             data.status in ['ACTIVE', 'PENDING', 'BLOCKED', 'REVOKED'] &&
+             data.lastActiveAt is timestamp &&
+             data.lastActiveAt <= request.time &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    function isValidShopRecord(data, ownerUid) {
       return data.userId is string &&
-             data.userId == request.auth.uid &&
+             data.userId == ownerUid &&
              data.userId.size() <= 128 &&
              data.entityType is string &&
              data.entityType in ['PRODUCTS', 'SALES', 'SALE_ITEMS', 'PAYMENTS', 'EXPENSES', 'CUSTOMERS', 'SUPPLIERS', 'STOCK_HISTORY', 'CASH_BOOK', 'TALLY_PERSONS', 'TALLY_ENTRIES', 'AUDIT_LOGS', 'USERS', 'SETTINGS'] &&
@@ -46,6 +182,8 @@ service cloud.firestore {
              data.checksum.size() >= 8 &&
              data.checksum.size() <= 128 &&
              (!('sourceDevice' in data) || (data.sourceDevice is string && data.sourceDevice.size() <= 128)) &&
+             (!('actorUid' in data) || (data.actorUid is string && data.actorUid.size() <= 128)) &&
+             (!('actorEmail' in data) || (data.actorEmail is string && data.actorEmail.size() <= 256)) &&
              data.createdAt is timestamp &&
              data.createdAt <= request.time &&
              data.updatedAt is timestamp &&
@@ -116,9 +254,9 @@ service cloud.firestore {
              data.updatedAt <= request.time;
     }
 
-    function isValidSyncMeta(data) {
+    function isValidSyncMeta(data, ownerUid) {
       return data.userId is string &&
-             data.userId == request.auth.uid &&
+             data.userId == ownerUid &&
              data.userId.size() <= 128 &&
              data.deviceName is string &&
              data.deviceName.size() >= 1 &&
@@ -136,20 +274,248 @@ service cloud.firestore {
              data.updatedAt <= request.time;
     }
 
-    match /users/{userId}/shop_records/{recordId} {
-      allow list: if isOwner(userId);
-      allow get: if isOwner(userId) && isValidId(recordId);
-      allow create: if isOwner(userId) &&
-                       isValidId(recordId) &&
-                       incoming().keys().hasAll(['userId', 'entityType', 'entityUuid', 'operation', 'payloadSummary', 'checksum', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'entityType', 'entityUuid', 'operation', 'payloadSummary', 'checksum', 'sourceDevice', 'createdAt', 'updatedAt']) &&
-                       isValidShopRecord(incoming());
-      allow update: if isOwner(userId) &&
-                       isValidId(recordId) &&
-                       isValidShopRecord(incoming()) &&
-                       incoming().userId == existing().userId &&
+    function isValidNoticeDoc(data, ownerUid, noticeId) {
+      return data.ownerUid is string &&
+             data.ownerUid == ownerUid &&
+             data.ownerUid.size() <= 128 &&
+             data.noticeUuid is string &&
+             data.noticeUuid == noticeId &&
+             data.noticeUuid.size() <= 128 &&
+             data.title is string &&
+             data.title.size() >= 1 &&
+             data.title.size() <= 160 &&
+             data.message is string &&
+             data.message.size() >= 1 &&
+             data.message.size() <= 2000 &&
+             data.targetRole is string &&
+             data.targetRole in ['ALL', 'MANAGER', 'SALES_STAFF'] &&
+             data.senderName is string &&
+             data.senderName.size() >= 1 &&
+             data.senderName.size() <= 128 &&
+             data.senderEmail is string &&
+             data.senderEmail.size() <= 256 &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    // Shop directory lookup index (by Owner Email or Shop Code)
+    match /shop_profiles_index/{ownerUid} {
+      allow get: if isSignedIn() && isValidId(ownerUid);
+      allow list: if isSignedIn();
+      allow create: if isOwner(ownerUid) &&
+                       isValidId(ownerUid) &&
+                       incoming().keys().hasAll(['ownerUid', 'ownerEmail', 'ownerEmailLower', 'shopCode', 'shopName', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['ownerUid', 'ownerEmail', 'ownerEmailLower', 'shopCode', 'shopName', 'createdAt', 'updatedAt']) &&
+                       isValidShopProfileIndex(incoming(), ownerUid);
+      allow update: if isOwner(ownerUid) &&
+                       isValidId(ownerUid) &&
+                       isValidShopProfileIndex(incoming(), ownerUid) &&
+                       incoming().ownerUid == existing().ownerUid &&
                        incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['operation', 'payloadSummary', 'checksum', 'sourceDevice', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['ownerEmail', 'ownerEmailLower', 'shopCode', 'shopName', 'updatedAt']);
+      allow delete: if isOwner(ownerUid) && isValidId(ownerUid);
+    }
+
+    // Staff personal-Gmail invites and join requests
+    match /shop_access_directory/{accessId} {
+      allow get: if isSignedIn() && isValidId(accessId) && (
+        existing().ownerUid == request.auth.uid ||
+        existing().staffUid == request.auth.uid ||
+        (hasVerifiedEmail() && existing().staffEmail == verifiedEmailLower())
+      );
+      allow list: if isSignedIn() && (
+        existing().ownerUid == request.auth.uid ||
+        existing().staffUid == request.auth.uid ||
+        (hasVerifiedEmail() && existing().staffEmail == verifiedEmailLower())
+      );
+      allow create: if isSignedIn() &&
+                       isValidId(accessId) &&
+                       incoming().keys().hasAll(['ownerUid', 'ownerEmail', 'shopName', 'staffEmail', 'staffUid', 'staffName', 'role', 'permissions', 'status', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['ownerUid', 'ownerEmail', 'shopName', 'staffEmail', 'staffUid', 'staffName', 'role', 'permissions', 'status', 'requestedDeviceId', 'requestedDeviceName', 'requestedPlatform', 'pinHash', 'createdAt', 'updatedAt']) &&
+                       isValidShopAccessInvite(incoming()) &&
+                       (
+                         incoming().ownerUid == request.auth.uid ||
+                         (
+                           !('pinHash' in incoming()) &&
+                           hasVerifiedEmail() &&
+                           incoming().staffEmail == verifiedEmailLower() &&
+                           incoming().staffUid == request.auth.uid &&
+                           incoming().status == 'PENDING' &&
+                           incoming().ownerUid != request.auth.uid &&
+                           exists(/databases/$(database)/documents/shop_profiles_index/$(incoming().ownerUid))
+                         )
+                       );
+      allow update: if isSignedIn() &&
+                       isValidId(accessId) &&
+                       isValidShopAccessInvite(incoming()) &&
+                       (
+                         (
+                           existing().ownerUid == request.auth.uid &&
+                           incoming().ownerUid == existing().ownerUid &&
+                           incoming().staffEmail == existing().staffEmail &&
+                           incoming().createdAt == existing().createdAt &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['ownerEmail', 'shopName', 'staffUid', 'staffName', 'role', 'permissions', 'status', 'requestedDeviceId', 'requestedDeviceName', 'requestedPlatform', 'pinHash', 'updatedAt'])
+                         ) ||
+                         (
+                           hasVerifiedEmail() &&
+                           existing().staffEmail == verifiedEmailLower() &&
+                           (existing().staffUid == '' || existing().staffUid == request.auth.uid) &&
+                           existing().status in ['ACTIVE', 'PENDING'] &&
+                           incoming().ownerUid == existing().ownerUid &&
+                           incoming().staffEmail == existing().staffEmail &&
+                           incoming().staffUid == request.auth.uid &&
+                           incoming().role == existing().role &&
+                           incoming().permissions == existing().permissions &&
+                           incoming().status == existing().status &&
+                           incoming().createdAt == existing().createdAt &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['staffUid', 'staffName', 'requestedDeviceId', 'requestedDeviceName', 'requestedPlatform', 'updatedAt'])
+                         )
+                       );
+      allow delete: if isSignedIn() && isValidId(accessId) && (
+        existing().ownerUid == request.auth.uid ||
+        (hasVerifiedEmail() && existing().staffEmail == verifiedEmailLower() && existing().staffUid == request.auth.uid && existing().status == 'PENDING')
+      );
+    }
+
+    // O(1) staff ACL documents used to authorize shop_records / sync_meta / devices
+    match /users/{userId}/staff_uids/{staffUid} {
+      allow get: if isValidId(staffUid) && (
+        isOwner(userId) ||
+        (isSignedIn() && request.auth.uid == staffUid)
+      );
+      allow list: if isOwner(userId);
+      allow create: if isValidId(staffUid) &&
+                       incoming().keys().hasAll(['ownerUid', 'staffUid', 'staffEmail', 'staffName', 'accessDocId', 'role', 'permissions', 'status', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['ownerUid', 'staffUid', 'staffEmail', 'staffName', 'accessDocId', 'role', 'permissions', 'status', 'pinHash', 'createdAt', 'updatedAt']) &&
+                       isValidStaffUidAcl(incoming(), userId, staffUid) &&
+                       (
+                         isOwner(userId) ||
+                         (
+                           hasVerifiedEmail() &&
+                           request.auth.uid == staffUid &&
+                           incoming().status == 'ACTIVE' &&
+                           exists(/databases/$(database)/documents/shop_access_directory/$(incoming().accessDocId)) &&
+                           get(/databases/$(database)/documents/shop_access_directory/$(incoming().accessDocId)).data.ownerUid == userId &&
+                           get(/databases/$(database)/documents/shop_access_directory/$(incoming().accessDocId)).data.staffEmail == verifiedEmailLower() &&
+                           get(/databases/$(database)/documents/shop_access_directory/$(incoming().accessDocId)).data.status == 'ACTIVE' &&
+                           get(/databases/$(database)/documents/shop_access_directory/$(incoming().accessDocId)).data.role == incoming().role &&
+                           get(/databases/$(database)/documents/shop_access_directory/$(incoming().accessDocId)).data.permissions == incoming().permissions
+                         )
+                       );
+      allow update: if isValidId(staffUid) &&
+                       isValidStaffUidAcl(incoming(), userId, staffUid) &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       incoming().staffUid == existing().staffUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         (
+                           isOwner(userId) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['staffEmail', 'staffName', 'accessDocId', 'role', 'permissions', 'status', 'pinHash', 'updatedAt'])
+                         ) ||
+                         (
+                           hasVerifiedEmail() &&
+                           request.auth.uid == staffUid &&
+                           incoming().status == 'ACTIVE' &&
+                           exists(/databases/$(database)/documents/shop_access_directory/$(incoming().accessDocId)) &&
+                           get(/databases/$(database)/documents/shop_access_directory/$(incoming().accessDocId)).data.ownerUid == userId &&
+                           get(/databases/$(database)/documents/shop_access_directory/$(incoming().accessDocId)).data.staffEmail == verifiedEmailLower() &&
+                           get(/databases/$(database)/documents/shop_access_directory/$(incoming().accessDocId)).data.status == 'ACTIVE' &&
+                           get(/databases/$(database)/documents/shop_access_directory/$(incoming().accessDocId)).data.role == incoming().role &&
+                           get(/databases/$(database)/documents/shop_access_directory/$(incoming().accessDocId)).data.permissions == incoming().permissions &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['staffName', 'role', 'permissions', 'status', 'pinHash', 'updatedAt'])
+                         )
+                       );
+      allow delete: if isOwner(userId) && isValidId(staffUid);
+    }
+
+    // Connected devices registry for Admin Device Management
+    match /users/{userId}/devices/{deviceId} {
+      allow list: if isOwner(userId);
+      allow get: if isValidId(deviceId) && (
+        isOwner(userId) ||
+        (isSignedIn() && (resource == null ? hasActiveStaffAcl(userId) : existing().userUid == request.auth.uid))
+      );
+      allow create: if isValidId(deviceId) &&
+                       incoming().keys().hasAll(['ownerUid', 'deviceId', 'deviceName', 'platform', 'userUid', 'userEmail', 'userName', 'role', 'status', 'lastActiveAt', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['ownerUid', 'deviceId', 'deviceName', 'platform', 'userUid', 'userEmail', 'userName', 'role', 'appVersion', 'status', 'lastActiveAt', 'createdAt', 'updatedAt']) &&
+                       isValidDeviceDoc(incoming(), userId, deviceId) &&
+                       (
+                         isOwner(userId) ||
+                         (
+                           hasActiveStaffAcl(userId) &&
+                           incoming().userUid == request.auth.uid &&
+                           incoming().status == 'ACTIVE' &&
+                           incoming().role == staffAclRole(userId)
+                         )
+                       );
+      allow update: if isValidId(deviceId) &&
+                       isValidDeviceDoc(incoming(), userId, deviceId) &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       incoming().deviceId == existing().deviceId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         (
+                           isOwner(userId) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['deviceName', 'userUid', 'userEmail', 'userName', 'role', 'appVersion', 'status', 'lastActiveAt', 'updatedAt'])
+                         ) ||
+                         (
+                           hasActiveStaffAcl(userId) &&
+                           existing().userUid == request.auth.uid &&
+                           existing().status == 'ACTIVE' &&
+                           incoming().userUid == existing().userUid &&
+                           incoming().status == existing().status &&
+                           incoming().role == staffAclRole(userId) &&
+                           incoming().platform == existing().platform &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['deviceName', 'userEmail', 'userName', 'role', 'appVersion', 'lastActiveAt', 'updatedAt'])
+                         )
+                       );
+      allow delete: if isOwner(userId) && isValidId(deviceId);
+    }
+
+    match /users/{userId}/shop_records/{recordId} {
+      allow list: if isOwner(userId) || hasActiveStaffAcl(userId);
+      allow get: if (isOwner(userId) || hasActiveStaffAcl(userId)) && isValidId(recordId);
+      allow create: if isValidId(recordId) &&
+                       incoming().keys().hasAll(['userId', 'entityType', 'entityUuid', 'operation', 'payloadSummary', 'checksum', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'entityType', 'entityUuid', 'operation', 'payloadSummary', 'checksum', 'sourceDevice', 'actorUid', 'actorEmail', 'createdAt', 'updatedAt']) &&
+                       isValidShopRecord(incoming(), userId) &&
+                       (
+                         (
+                           isOwner(userId) &&
+                           (!('sourceDevice' in incoming()) || isNotBlockedDevice(userId, incoming().sourceDevice))
+                         ) ||
+                         (
+                           hasActiveStaffAcl(userId) &&
+                           incoming().entityType != 'USERS' &&
+                           (incoming().entityType != 'SETTINGS' || staffAclRole(userId) == 'MANAGER') &&
+                           'sourceDevice' in incoming() &&
+                           isValidId(incoming().sourceDevice) &&
+                           isNotBlockedDevice(userId, incoming().sourceDevice)
+                         )
+                       );
+      allow update: if isValidId(recordId) &&
+                       isValidShopRecord(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().entityType == existing().entityType &&
+                       incoming().entityUuid == existing().entityUuid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['operation', 'payloadSummary', 'checksum', 'sourceDevice', 'actorUid', 'actorEmail', 'updatedAt']) &&
+                       (
+                         (
+                           isOwner(userId) &&
+                           (!('sourceDevice' in incoming()) || isNotBlockedDevice(userId, incoming().sourceDevice))
+                         ) ||
+                         (
+                           hasActiveStaffAcl(userId) &&
+                           incoming().entityType != 'USERS' &&
+                           (incoming().entityType != 'SETTINGS' || staffAclRole(userId) == 'MANAGER') &&
+                           'sourceDevice' in incoming() &&
+                           isValidId(incoming().sourceDevice) &&
+                           isNotBlockedDevice(userId, incoming().sourceDevice)
+                         )
+                       );
       allow delete: if isOwner(userId) && isValidId(recordId);
     }
 
@@ -188,20 +554,45 @@ service cloud.firestore {
     }
 
     match /users/{userId}/sync_meta/{metaId} {
-      allow list: if isOwner(userId);
-      allow get: if isOwner(userId) && isValidId(metaId);
-      allow create: if isOwner(userId) &&
-                       isValidId(metaId) &&
+      allow list: if isOwner(userId) || hasActiveStaffAcl(userId);
+      allow get: if (isOwner(userId) || hasActiveStaffAcl(userId)) && isValidId(metaId);
+      allow create: if isValidId(metaId) &&
                        incoming().keys().hasAll(['userId', 'deviceName', 'pendingCount', 'failedCount', 'lastSyncStatus', 'createdAt', 'updatedAt']) &&
                        incoming().keys().hasOnly(['userId', 'deviceName', 'pendingCount', 'failedCount', 'lastSyncStatus', 'appVersion', 'createdAt', 'updatedAt']) &&
-                       isValidSyncMeta(incoming());
-      allow update: if isOwner(userId) &&
-                       isValidId(metaId) &&
-                       isValidSyncMeta(incoming()) &&
+                       isValidSyncMeta(incoming(), userId) &&
+                       (
+                         (isOwner(userId) && isNotBlockedDevice(userId, metaId)) ||
+                         (hasActiveStaffAcl(userId) && metaId != 'primary' && isNotBlockedDevice(userId, metaId))
+                       );
+      allow update: if isValidId(metaId) &&
+                       isValidSyncMeta(incoming(), userId) &&
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['deviceName', 'pendingCount', 'failedCount', 'lastSyncStatus', 'appVersion', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['deviceName', 'pendingCount', 'failedCount', 'lastSyncStatus', 'appVersion', 'updatedAt']) &&
+                       (
+                         (isOwner(userId) && isNotBlockedDevice(userId, metaId)) ||
+                         (hasActiveStaffAcl(userId) && metaId != 'primary' && isNotBlockedDevice(userId, metaId))
+                       );
       allow delete: if isOwner(userId) && isValidId(metaId);
+    }
+
+    // Shop notices posted by Admin for Managers and Sales Staff
+    match /users/{userId}/notices/{noticeId} {
+      allow list: if isOwner(userId) || hasActiveStaffAcl(userId);
+      allow get: if isValidId(noticeId) && (isOwner(userId) || hasActiveStaffAcl(userId));
+      allow create: if isOwner(userId) &&
+                       isValidId(noticeId) &&
+                       incoming().keys().hasAll(['ownerUid', 'noticeUuid', 'title', 'message', 'targetRole', 'senderName', 'senderEmail', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['ownerUid', 'noticeUuid', 'title', 'message', 'targetRole', 'senderName', 'senderEmail', 'createdAt', 'updatedAt']) &&
+                       isValidNoticeDoc(incoming(), userId, noticeId);
+      allow update: if isOwner(userId) &&
+                       isValidId(noticeId) &&
+                       isValidNoticeDoc(incoming(), userId, noticeId) &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       incoming().noticeUuid == existing().noticeUuid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['title', 'message', 'targetRole', 'senderName', 'senderEmail', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(noticeId);
     }
   }
 }

@@ -21,11 +21,13 @@ import {
   type AiChatMessage,
 } from '../ai/businessAi';
 import { formatBdt, type WebStrings } from '../i18n/strings';
-import type { ShopState } from '../types';
+import type { ShopAccount, ShopState } from '../types';
 import { buildBusinessContext } from '../utils/businessAnalytics';
+import { hasPermission } from '../utils/rolePermissions';
 
 interface Props {
   state: ShopState;
+  currentAccount: ShopAccount | null;
   t: WebStrings;
   modalOpen: boolean;
   onOpenModal: () => void;
@@ -34,11 +36,13 @@ interface Props {
 
 export const SidebarAiAssistant = memo(function SidebarAiAssistant({
   state,
+  currentAccount,
   t,
   modalOpen,
   onOpenModal,
   onCloseModal,
 }: Props) {
+  const canViewProfit = hasPermission(currentAccount, 'VIEW_PROFIT');
   const [question, setQuestion] = useState('');
   const [messages, setMessages] = useState<AiChatMessage[]>([]);
   const [streamingText, setStreamingText] = useState('');
@@ -177,7 +181,7 @@ export const SidebarAiAssistant = memo(function SidebarAiAssistant({
     setIsGenerating(true);
 
     try {
-      const liveContext = buildBusinessContext(state).promptContext;
+      const liveContext = buildBusinessContext(state, Date.now(), { canViewProfit }).promptContext;
       const reply = await askBusinessAiStreaming({
         question: clean,
         liveContext,
@@ -222,7 +226,7 @@ export const SidebarAiAssistant = memo(function SidebarAiAssistant({
   }
 
   const quickPrompts = [
-    t.aiPromptTodayProfit,
+    ...(canViewProfit ? [t.aiPromptTodayProfit] : []),
     t.aiPromptWhoOwesMost,
     t.aiPromptLowStock,
     t.aiPromptTallySummary,
@@ -358,19 +362,21 @@ export const SidebarAiAssistant = memo(function SidebarAiAssistant({
           {setupPanelOpen && renderInlineSetupBox(true)}
 
           {/* Live KPI Snapshot Strip */}
-          <div className="grid grid-cols-2 gap-1.5">
+          <div className={`grid gap-1.5 ${canViewProfit ? 'grid-cols-2' : 'grid-cols-1'}`}>
             <div className="rounded-xl bg-blue-50/80 px-2 py-1.5">
               <p className="text-[9px] font-semibold text-gray-500">{t.aiTodaySalesShort}</p>
               <p className="font-mono-num truncate font-extrabold text-[#1565C0]">
                 {formatBdt(todayKpis.todaySalesTotal)}
               </p>
             </div>
-            <div className="rounded-xl bg-emerald-50/80 px-2 py-1.5">
-              <p className="text-[9px] font-semibold text-gray-500">{t.aiTodayProfitShort}</p>
-              <p className="font-mono-num truncate font-extrabold text-[#059669]">
-                {formatBdt(todayKpis.todayNetProfit)}
-              </p>
-            </div>
+            {canViewProfit && (
+              <div className="rounded-xl bg-emerald-50/80 px-2 py-1.5">
+                <p className="text-[9px] font-semibold text-gray-500">{t.aiTodayProfitShort}</p>
+                <p className="font-mono-num truncate font-extrabold text-[#059669]">
+                  {formatBdt(todayKpis.todayNetProfit)}
+                </p>
+              </div>
+            )}
           </div>
 
           {/* Compact Quick Question Chips */}
@@ -513,21 +519,27 @@ export const SidebarAiAssistant = memo(function SidebarAiAssistant({
                 </div>
               </div>
 
-              {/* 5 Live Metric Pills */}
+              {/* Live Metric Pills */}
               {modalMetrics && (
-                <div className="grid grid-cols-2 gap-2 border-b border-gray-100 bg-gray-50/80 px-4 py-3 text-[11px] sm:grid-cols-5">
+                <div
+                  className={`grid grid-cols-2 gap-2 border-b border-gray-100 bg-gray-50/80 px-4 py-3 text-[11px] ${
+                    canViewProfit ? 'sm:grid-cols-5' : 'sm:grid-cols-4'
+                  }`}
+                >
                   <div className="rounded-xl bg-white p-2 border border-gray-200/70">
                     <p className="text-[10px] text-gray-500">{t.aiTodaySalesShort}</p>
                     <p className="font-mono-num font-extrabold text-[#1565C0]">
                       {formatBdt(modalMetrics.todaySalesTotal)}
                     </p>
                   </div>
-                  <div className="rounded-xl bg-white p-2 border border-gray-200/70">
-                    <p className="text-[10px] text-gray-500">{t.aiTodayProfitShort}</p>
-                    <p className="font-mono-num font-extrabold text-[#059669]">
-                      {formatBdt(modalMetrics.todayNetProfit)}
-                    </p>
-                  </div>
+                  {canViewProfit && (
+                    <div className="rounded-xl bg-white p-2 border border-gray-200/70">
+                      <p className="text-[10px] text-gray-500">{t.aiTodayProfitShort}</p>
+                      <p className="font-mono-num font-extrabold text-[#059669]">
+                        {formatBdt(modalMetrics.todayNetProfit)}
+                      </p>
+                    </div>
+                  )}
                   <div className="rounded-xl bg-white p-2 border border-gray-200/70">
                     <p className="text-[10px] text-gray-500">{t.aiDueShort}</p>
                     <p className="font-mono-num font-extrabold text-[#DC2626]">

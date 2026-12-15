@@ -408,3 +408,23 @@ data class TallyEntryEntity(
     val updatedAt: Long = System.currentTimeMillis(),
     val syncStatus: String = "PENDING"
 )
+
+@Entity(
+    tableName = "notices",
+    indices = [
+        Index(value = ["uuid"], unique = true),
+        Index(value = ["createdAt"])
+    ]
+)
+data class ShopNoticeEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val uuid: String = UUID.randomUUID().toString(),
+    val ownerUid: String = "",
+    val title: String,
+    val message: String,
+    val targetRole: String = "ALL", // ALL, MANAGER, SALES_STAFF
+    val senderName: String = "",
+    val senderEmail: String = "",
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
+)

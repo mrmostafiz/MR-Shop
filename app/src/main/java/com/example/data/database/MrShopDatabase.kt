@@ -5,6 +5,7 @@ import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
+import androidx.room.withTransaction
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.example.data.dao.AppAlertDao
 import com.example.data.dao.AuditLogDao
@@ -12,6 +13,7 @@ import com.example.data.dao.CashBookDao
 import com.example.data.dao.CustomerDao
 import com.example.data.dao.DriveBackupDao
 import com.example.data.dao.ExpenseDao
+import com.example.data.dao.NoticeDao
 import com.example.data.dao.PaymentDao
 import com.example.data.dao.ProductDao
 import com.example.data.dao.SaleDao
@@ -31,6 +33,7 @@ import com.example.data.entities.PaymentEntity
 import com.example.data.entities.ProductEntity
 import com.example.data.entities.SaleEntity
 import com.example.data.entities.SaleItemEntity
+import com.example.data.entities.ShopNoticeEntity
 import com.example.data.entities.StockMovementEntity
 import com.example.data.entities.SupplierEntity
 import com.example.data.entities.SyncQueueEntity
@@ -55,9 +58,10 @@ import com.example.data.entities.UserEntity
         AppAlertEntity::class,
         DriveBackupRecordEntity::class,
         TallyPersonEntity::class,
-        TallyEntryEntity::class
+        TallyEntryEntity::class,
+        ShopNoticeEntity::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = false
 )
 abstract class MrShopDatabase : RoomDatabase() {
@@ -76,6 +80,34 @@ abstract class MrShopDatabase : RoomDatabase() {
     abstract fun driveBackupDao(): DriveBackupDao
     abstract fun tallyPersonDao(): TallyPersonDao
     abstract fun tallyEntryDao(): TallyEntryDao
+    abstract fun noticeDao(): NoticeDao
+
+    suspend fun clearBusinessDataForShopSwitch() {
+        withTransaction {
+            val sql = openHelper.writableDatabase
+            val tables = listOf(
+                "sale_items",
+                "sales",
+                "payments",
+                "stock_movements",
+                "cash_book_entries",
+                "tally_entries",
+                "tally_persons",
+                "expenses",
+                "products",
+                "customers",
+                "suppliers",
+                "sync_queue",
+                "audit_logs",
+                "app_alerts",
+                "notices"
+            )
+            tables.forEach { table ->
+                sql.execSQL("DELETE FROM `$table`")
+            }
+        }
+        invalidationTracker.refreshVersionsAsync()
+    }
 
     companion object {
         val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -172,6 +204,29 @@ abstract class MrShopDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `notices` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `uuid` TEXT NOT NULL,
+                        `ownerUid` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `message` TEXT NOT NULL,
+                        `targetRole` TEXT NOT NULL,
+                        `senderName` TEXT NOT NULL,
+                        `senderEmail` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_notices_uuid` ON `notices` (`uuid`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_notices_createdAt` ON `notices` (`createdAt`)")
+            }
+        }
+
         @Volatile
         private var INSTANCE: MrShopDatabase? = null
 
@@ -182,7 +237,7 @@ abstract class MrShopDatabase : RoomDatabase() {
                     MrShopDatabase::class.java,
                     "mr_shop_offline.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                     .build()
                     .also { INSTANCE = it }
             }

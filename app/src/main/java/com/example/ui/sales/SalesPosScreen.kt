@@ -140,11 +140,13 @@ fun SalesPosScreen(
     repository: ShopRepository,
     isOnline: Boolean,
     syncSummary: SyncSummary,
+    unreadNotices: Int = 0,
     canCreateSales: Boolean,
     canViewProfit: Boolean,
     onToggleLanguage: () -> Unit,
     onSetInvoiceLanguage: (AppLanguage) -> Unit = {},
-    onSyncNow: () -> Unit
+    onSyncNow: () -> Unit,
+    onNoticesClick: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val strings = LocalAppStrings.current
@@ -261,8 +263,10 @@ fun SalesPosScreen(
             subtitle = "${strings.salesHistory}: ${sales.size}",
             isOnline = isOnline,
             syncSummary = syncSummary,
+            unreadNotices = unreadNotices,
             onToggleLanguage = onToggleLanguage,
-            onSyncClick = onSyncNow
+            onSyncClick = onSyncNow,
+            onNoticesClick = onNoticesClick
         )
 
         OfflineStatusBanner(

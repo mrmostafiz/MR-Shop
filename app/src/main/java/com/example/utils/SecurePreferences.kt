@@ -76,7 +76,18 @@ data class ShopSettingsState(
     val lastAuthTime: Long = 0L,
     val lastBiometricUserUuid: String = "",
     // Cross-device backup key fingerprint
-    val backupKeyFingerprint: String = ""
+    val backupKeyFingerprint: String = "",
+    // Multi-user Staff / Admin Cloud Shop binding & device status
+    val shopOwnerUid: String = "",
+    val shopOwnerEmail: String = "",
+    val shopCode: String = "",
+    val cloudMemberRole: String = "",
+    val cloudDeviceStatus: String = "ACTIVE",
+    val cloudAccessDocId: String = "",
+    val cloudDeviceName: String = "",
+    // Notice & Monthly Audit PDF tracking
+    val readNoticeUuids: Set<String> = emptySet(),
+    val uploadedMonthlyAuditPeriods: Set<String> = emptySet()
 )
 
 class SecurePreferences(private val context: Context) {
@@ -135,6 +146,19 @@ class SecurePreferences(private val context: Context) {
         val LAST_BACKGROUND_TIME = longPreferencesKey("last_background_time")
         val LAST_AUTH_TIME = longPreferencesKey("last_auth_time")
         val LAST_BIOMETRIC_USER_UUID = stringPreferencesKey("last_biometric_user_uuid")
+
+        // Multi-user Cloud Shop binding & device status
+        val SHOP_OWNER_UID = stringPreferencesKey("shop_owner_uid")
+        val SHOP_OWNER_EMAIL = stringPreferencesKey("shop_owner_email")
+        val SHOP_CODE = stringPreferencesKey("shop_code")
+        val CLOUD_MEMBER_ROLE = stringPreferencesKey("cloud_member_role")
+        val CLOUD_DEVICE_STATUS = stringPreferencesKey("cloud_device_status")
+        val CLOUD_ACCESS_DOC_ID = stringPreferencesKey("cloud_access_doc_id")
+        val CLOUD_DEVICE_NAME = stringPreferencesKey("cloud_device_name")
+
+        // Notice & Monthly Audit PDF tracking
+        val READ_NOTICE_UUIDS = stringPreferencesKey("read_notice_uuids")
+        val UPLOADED_MONTHLY_AUDIT_PERIODS = stringPreferencesKey("uploaded_monthly_audit_periods")
     }
 
     private fun bioTokenKey(userUuid: String) =
@@ -191,7 +215,24 @@ class SecurePreferences(private val context: Context) {
             lastBackgroundTime = prefs[Keys.LAST_BACKGROUND_TIME] ?: 0L,
             lastAuthTime = prefs[Keys.LAST_AUTH_TIME] ?: 0L,
             lastBiometricUserUuid = prefs[Keys.LAST_BIOMETRIC_USER_UUID] ?: "",
-            backupKeyFingerprint = prefs[Keys.BACKUP_KEY_FINGERPRINT] ?: ""
+            backupKeyFingerprint = prefs[Keys.BACKUP_KEY_FINGERPRINT] ?: "",
+            shopOwnerUid = prefs[Keys.SHOP_OWNER_UID] ?: "",
+            shopOwnerEmail = prefs[Keys.SHOP_OWNER_EMAIL] ?: "",
+            shopCode = prefs[Keys.SHOP_CODE] ?: "",
+            cloudMemberRole = prefs[Keys.CLOUD_MEMBER_ROLE] ?: "",
+            cloudDeviceStatus = prefs[Keys.CLOUD_DEVICE_STATUS] ?: "ACTIVE",
+            cloudAccessDocId = prefs[Keys.CLOUD_ACCESS_DOC_ID] ?: "",
+            cloudDeviceName = prefs[Keys.CLOUD_DEVICE_NAME] ?: "",
+            readNoticeUuids = (prefs[Keys.READ_NOTICE_UUIDS] ?: "")
+                .split(',')
+                .map { it.trim() }
+                .filter { it.isNotBlank() }
+                .toSet(),
+            uploadedMonthlyAuditPeriods = (prefs[Keys.UPLOADED_MONTHLY_AUDIT_PERIODS] ?: "")
+                .split(',')
+                .map { it.trim() }
+                .filter { it.isNotBlank() }
+                .toSet()
         )
     }
 
@@ -410,6 +451,49 @@ class SecurePreferences(private val context: Context) {
             it.remove(Keys.FIREBASE_UID)
             it.remove(Keys.FIREBASE_CONNECTED_EMAIL)
             it.remove(Keys.FIREBASE_LAST_SYNC_STATUS)
+            it.remove(Keys.SHOP_OWNER_UID)
+            it.remove(Keys.SHOP_OWNER_EMAIL)
+            it.remove(Keys.SHOP_CODE)
+            it.remove(Keys.CLOUD_MEMBER_ROLE)
+            it.remove(Keys.CLOUD_DEVICE_STATUS)
+            it.remove(Keys.CLOUD_ACCESS_DOC_ID)
+        }
+    }
+
+    suspend fun setCloudShopSession(
+        ownerUid: String,
+        ownerEmail: String,
+        shopCode: String,
+        memberRole: String,
+        deviceStatus: String,
+        accessDocId: String = ""
+    ) {
+        context.dataStore.edit {
+            it[Keys.SHOP_OWNER_UID] = ownerUid
+            it[Keys.SHOP_OWNER_EMAIL] = ownerEmail
+            it[Keys.SHOP_CODE] = shopCode
+            it[Keys.CLOUD_MEMBER_ROLE] = memberRole
+            it[Keys.CLOUD_DEVICE_STATUS] = deviceStatus
+            it[Keys.CLOUD_ACCESS_DOC_ID] = accessDocId
+        }
+    }
+
+    suspend fun updateCloudDeviceStatus(
+        deviceStatus: String,
+        memberRole: String? = null,
+        deviceName: String? = null
+    ) {
+        context.dataStore.edit {
+            it[Keys.CLOUD_DEVICE_STATUS] = deviceStatus
+            if (memberRole != null) it[Keys.CLOUD_MEMBER_ROLE] = memberRole
+            if (deviceName != null) it[Keys.CLOUD_DEVICE_NAME] = deviceName
+        }
+    }
+
+    suspend fun resetFirebaseLastSyncTime() {
+        context.dataStore.edit {
+            it[Keys.FIREBASE_LAST_SYNC_TIME] = 0L
+            it.remove(Keys.FIREBASE_LAST_SYNC_STATUS)
         }
     }
 
@@ -481,6 +565,33 @@ class SecurePreferences(private val context: Context) {
         context.dataStore.edit { prefs ->
             userUuids.forEach { prefs.remove(bioTokenKey(it)) }
             prefs.remove(Keys.LAST_BIOMETRIC_USER_UUID)
+        }
+    }
+
+    suspend fun markNoticeIdsRead(noticeUuids: Collection<String>) {
+        if (noticeUuids.isEmpty()) return
+        context.dataStore.edit { prefs ->
+            val current = (prefs[Keys.READ_NOTICE_UUIDS] ?: "")
+                .split(',')
+                .map { it.trim() }
+                .filter { it.isNotBlank() }
+                .toMutableSet()
+            current.addAll(noticeUuids.map { it.trim() }.filter { it.isNotBlank() })
+            prefs[Keys.READ_NOTICE_UUIDS] = current.take(400).joinToString(",")
+        }
+    }
+
+    suspend fun addUploadedMonthlyAuditPeriod(periodKey: String) {
+        val clean = periodKey.trim()
+        if (clean.isBlank()) return
+        context.dataStore.edit { prefs ->
+            val current = (prefs[Keys.UPLOADED_MONTHLY_AUDIT_PERIODS] ?: "")
+                .split(',')
+                .map { it.trim() }
+                .filter { it.isNotBlank() }
+                .toMutableSet()
+            current.add(clean)
+            prefs[Keys.UPLOADED_MONTHLY_AUDIT_PERIODS] = current.sorted().joinToString(",")
         }
     }
 

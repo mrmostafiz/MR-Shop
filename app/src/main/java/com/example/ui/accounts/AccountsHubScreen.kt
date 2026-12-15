@@ -20,6 +20,7 @@ import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Book
+import androidx.compose.material.icons.filled.FactCheck
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.ReceiptLong
@@ -59,6 +60,7 @@ enum class AccountsSubScreen {
     CASH_DUE,
     CUSTOMERS,
     REPORTS,
+    AUDIT,
     TALLY_KHATA,
     AI_ASSISTANT
 }
@@ -68,8 +70,10 @@ fun AccountsHubScreen(
     isOnline: Boolean,
     syncSummary: SyncSummary,
     canViewReports: Boolean,
+    unreadNotices: Int = 0,
     onToggleLanguage: () -> Unit,
     onSyncNow: () -> Unit,
+    onNoticesClick: (() -> Unit)? = null,
     onOpenSubScreen: (AccountsSubScreen) -> Unit
 ) {
     val strings = LocalAppStrings.current
@@ -83,8 +87,10 @@ fun AccountsHubScreen(
             title = strings.accountsTitle,
             isOnline = isOnline,
             syncSummary = syncSummary,
+            unreadNotices = unreadNotices,
             onToggleLanguage = onToggleLanguage,
-            onSyncClick = onSyncNow
+            onSyncClick = onSyncNow,
+            onNoticesClick = onNoticesClick
         )
 
         OfflineStatusBanner(
@@ -167,15 +173,26 @@ fun AccountsHubScreen(
             }
             if (canViewReports) {
                 item {
-                    HubTile(
-                        title = strings.reportsTitle,
-                        icon = Icons.Default.Assessment,
-                        color = ProfitEmerald,
-                        bg = ProfitEmeraldSoft,
-                        tag = "hub_reports",
-                        modifier = Modifier.fillMaxWidth(),
-                        onClick = { onOpenSubScreen(AccountsSubScreen.REPORTS) }
-                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+                        HubTile(
+                            title = strings.reportsTitle,
+                            icon = Icons.Default.Assessment,
+                            color = ProfitEmerald,
+                            bg = ProfitEmeraldSoft,
+                            tag = "hub_reports",
+                            modifier = Modifier.weight(1f),
+                            onClick = { onOpenSubScreen(AccountsSubScreen.REPORTS) }
+                        )
+                        HubTile(
+                            title = strings.auditTitle,
+                            icon = Icons.Default.FactCheck,
+                            color = PrimaryBlue,
+                            bg = PrimaryBlueContainer,
+                            tag = "hub_audit",
+                            modifier = Modifier.weight(1f),
+                            onClick = { onOpenSubScreen(AccountsSubScreen.AUDIT) }
+                        )
+                    }
                 }
             }
         }

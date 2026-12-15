@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CloudSync
@@ -68,10 +69,12 @@ fun MrShopYellowHeader(
     isOnline: Boolean,
     syncSummary: SyncSummary,
     unreadAlerts: Int = 0,
+    unreadNotices: Int = 0,
     onBack: (() -> Unit)? = null,
     onToggleLanguage: () -> Unit,
     onSyncClick: () -> Unit,
-    onAlertsClick: (() -> Unit)? = null
+    onAlertsClick: (() -> Unit)? = null,
+    onNoticesClick: (() -> Unit)? = null
 ) {
     val language = LocalAppLanguage.current
     val strings = LocalAppStrings.current
@@ -200,6 +203,29 @@ fun MrShopYellowHeader(
                             color = PrimaryBlue,
                             fontWeight = FontWeight.Bold
                         )
+                    }
+                }
+
+                if (onNoticesClick != null) {
+                    IconButton(
+                        onClick = onNoticesClick,
+                        modifier = Modifier.testTag("header_notices_button")
+                    ) {
+                        BadgedBox(
+                            badge = {
+                                if (unreadNotices > 0) {
+                                    Badge(containerColor = PrimaryBlue, contentColor = Color.White) {
+                                        Text("$unreadNotices")
+                                    }
+                                }
+                            }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Campaign,
+                                contentDescription = strings.noticesTitle,
+                                tint = NavyInk
+                            )
+                        }
                     }
                 }
 

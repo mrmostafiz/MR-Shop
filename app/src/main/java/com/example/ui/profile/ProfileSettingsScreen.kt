@@ -35,6 +35,7 @@ import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.CloudQueue
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.History
@@ -100,6 +101,9 @@ import com.example.domain.models.UserRole
 import com.example.sync.api.PingResult
 import com.example.sync.drive.BackupProgressState
 import com.example.sync.drive.PreparedRestorePayload
+import com.example.sync.firebase.DeviceRegistrationCloud
+import com.example.sync.firebase.ShopAccessInviteCloud
+import com.example.ui.auth.ForgotPinViaGmailDialog
 import com.example.ui.components.MrShopYellowHeader
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.BrandYellowSoft
@@ -171,8 +175,25 @@ fun ProfileSettingsScreen(
     onSetCurrentUserBiometric: (Boolean, (Result<Unit>) -> Unit) -> Unit,
     onUpdateSecurityPreferences: (Boolean, Boolean, Long) -> Unit,
     onSetUserPin: (String, String, (Result<Unit>) -> Unit) -> Unit,
+    onChangeOwnPin: (String, String, (Result<Unit>) -> Unit) -> Unit = { _, _, _ -> },
+    onVerifyEmailForForgotPin: (Activity, String, (Result<String>) -> Unit) -> Unit = { _, _, _ -> },
+    onResetPinAfterEmailVerification: (String, String, (Result<Unit>) -> Unit) -> Unit = { _, _, _ -> },
     onRevokeUserSessions: (String, (Result<Unit>) -> Unit) -> Unit,
     onChangeOwnPassword: (String, String, (Boolean) -> Unit) -> Unit,
+    unreadNotices: Int = 0,
+    onNoticesClick: (() -> Unit)? = null,
+    isAdminCloudOwner: Boolean = false,
+    currentDeviceId: String = "",
+    ownerStaffInvites: List<ShopAccessInviteCloud> = emptyList(),
+    ownerDevices: List<DeviceRegistrationCloud> = emptyList(),
+    onInviteOrApproveStaff: (String, String, UserRole, Set<AppPermission>, String, String, (Result<ShopAccessInviteCloud>) -> Unit) -> Unit = { _, _, _, _, _, _, _ -> },
+    onChangeStaffGmail: (ShopAccessInviteCloud, String, String, UserRole, Set<AppPermission>, String, String, (Result<ShopAccessInviteCloud>) -> Unit) -> Unit = { _, _, _, _, _, _, _, _ -> },
+    onUpdateStaffPin: (ShopAccessInviteCloud, String, (Result<Unit>) -> Unit) -> Unit = { _, _, _ -> },
+    onRemoveStaffAccess: (ShopAccessInviteCloud, (Result<Unit>) -> Unit) -> Unit = { _, _ -> },
+    onUpdateCloudDeviceStatus: (String, String, (Result<Unit>) -> Unit) -> Unit = { _, _, _ -> },
+    onRenameCloudDevice: (String, String, (Result<Unit>) -> Unit) -> Unit = { _, _, _ -> },
+    onRemoveCloudDevice: (String, (Result<Unit>) -> Unit) -> Unit = { _, _ -> },
+    onSignOutCloudAndLogout: () -> Unit = {},
     onLogout: () -> Unit
 ) {
     val context = LocalContext.current
@@ -230,6 +251,7 @@ fun ProfileSettingsScreen(
     var showPinSetupDialog by remember { mutableStateOf(false) }
     var showNotificationsDialog by remember { mutableStateOf(false) }
     var showAboutDialog by remember { mutableStateOf(false) }
+    var showStaffDeviceDialog by remember { mutableStateOf(false) }
 
     val restoreLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
@@ -264,10 +286,12 @@ fun ProfileSettingsScreen(
             subtitle = settings.shopName,
             isOnline = isOnline,
             syncSummary = syncSummary,
+            unreadNotices = unreadNotices,
             onToggleLanguage = {
                 onSetLanguage(if (language == AppLanguage.BANGLA) AppLanguage.ENGLISH else AppLanguage.BANGLA)
             },
-            onSyncClick = onSyncNow
+            onSyncClick = onSyncNow,
+            onNoticesClick = onNoticesClick
         )
 
         LazyColumn(
@@ -334,6 +358,140 @@ fun ProfileSettingsScreen(
                             modifier = Modifier.testTag("logout_button")
                         ) {
                             Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = strings.logout, tint = ExpenseCoral)
+                        }
+                    }
+                }
+            }
+
+            // Admin Staff Gmail & Device Management OR Staff Connected Shop Info
+            if (isAdminCloudOwner) {
+                val bn = language == AppLanguage.BANGLA
+                val pendingCount = ownerStaffInvites.count { it.status == "PENDING" }
+                val activeDeviceCount = ownerDevices.count { it.status == "ACTIVE" }
+                item {
+                    Card(
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+                    ) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth().padding(16.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                    Icon(Icons.Default.Devices, contentDescription = null, tint = PrimaryBlue)
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = if (bn) "স্টাফ জিমেইল ও ডিভাইস" else "Staff Gmail & Devices",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                if (pendingCount > 0) {
+                                    StatusPill(
+                                        text = if (bn) "$pendingCount অনুরোধ" else "$pendingCount Pending",
+                                        color = DueAmber,
+                                        background = DueAmberSoft
+                                    )
+                                } else if (settings.firebaseUid.isNotBlank()) {
+                                    StatusPill(
+                                        text = if (bn) "$activeDeviceCount ডিভাইস" else "$activeDeviceCount Active",
+                                        color = ProfitEmerald,
+                                        background = ProfitEmeraldSoft
+                                    )
+                                }
+                            }
+                            if (settings.firebaseUid.isNotBlank()) {
+                                val displayCode = settings.shopCode.ifBlank { settings.firebaseUid.filter { it.isLetterOrDigit() }.uppercase().take(8) }
+                                Surface(color = BrandYellowSoft, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
+                                    Text(
+                                        text = if (bn) {
+                                            "অ্যাডমিন Gmail: ${settings.firebaseConnectedEmail}\nShop Code: $displayCode"
+                                        } else {
+                                            "Admin Gmail: ${settings.firebaseConnectedEmail}\nShop Code: $displayCode"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = NavyInk,
+                                        fontWeight = FontWeight.Medium,
+                                        modifier = Modifier.padding(10.dp)
+                                    )
+                                }
+                            } else {
+                                Text(
+                                    text = if (bn) {
+                                        "ম্যানেজার/সেলসম্যানের ব্যক্তিগত জিমেইল অনুমোদন ও কানেক্টেড ডিভাইস নিয়ন্ত্রণ করুন।"
+                                    } else {
+                                        "Authorize Manager/Salesman personal Gmail accounts and manage connected devices."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Button(
+                                onClick = { showStaffDeviceDialog = true },
+                                colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),
+                                modifier = Modifier.fillMaxWidth().testTag("open_staff_device_manager_button")
+                            ) {
+                                Icon(Icons.Default.Devices, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    if (bn) "স্টাফ অ্যাক্সেস ও ডিভাইস ম্যানেজ করুন"
+                                    else "Manage Staff Gmail & Devices"
+                                )
+                            }
+                        }
+                    }
+                }
+            } else if (settings.shopOwnerUid.isNotBlank() && settings.firebaseUid.isNotBlank()) {
+                val bn = language == AppLanguage.BANGLA
+                item {
+                    Card(
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+                    ) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth().padding(16.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = if (bn) "যুক্ত দোকান (Admin Shop)" else "Connected Admin Shop",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                StatusPill(
+                                    text = settings.cloudDeviceStatus.ifBlank { "ACTIVE" },
+                                    color = ProfitEmerald,
+                                    background = ProfitEmeraldSoft
+                                )
+                            }
+                            Text(
+                                text = "${settings.shopName} (${settings.shopOwnerEmail})\n" +
+                                    "${if (bn) "ডিভাইস" else "Device"}: ${settings.cloudDeviceName.ifBlank { "Android" }} • ${UserRole.fromName(user.role).displayTitle(language)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            OutlinedButton(
+                                onClick = onSignOutCloudAndLogout,
+                                modifier = Modifier.fillMaxWidth().testTag("staff_switch_shop_button")
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null, tint = ExpenseCoral, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = if (bn) "অন্য দোকান / সাইন আউট" else "Switch Shop / Sign Out",
+                                    color = ExpenseCoral
+                                )
+                            }
                         }
                     }
                 }
@@ -653,6 +811,14 @@ fun ProfileSettingsScreen(
                             SettingsRow(Icons.AutoMirrored.Filled.HelpOutline, strings.setupWizard) { showSetupWizard = true }
                             HorizontalDivider()
                         }
+                        if (isAdminCloudOwner) {
+                            SettingsRow(
+                                Icons.Default.Devices,
+                                if (language == AppLanguage.BANGLA) "স্টাফ জিমেইল ও ডিভাইস ম্যানেজমেন্ট" else "Staff Gmail & Devices",
+                                tag = "menu_staff_device_management"
+                            ) { showStaffDeviceDialog = true }
+                            HorizontalDivider()
+                        }
                         if (canManageUsers) {
                             SettingsRow(Icons.Default.Group, strings.userManagement) { showUsersDialog = true }
                             HorizontalDivider()
@@ -682,15 +848,46 @@ fun ProfileSettingsScreen(
     }
 
     if (showPinSetupDialog) {
+        var currentPinInput by remember { mutableStateOf("") }
         var pinInput by remember { mutableStateOf("") }
         var confirmPin by remember { mutableStateOf("") }
         var pinError by remember { mutableStateOf<String?>(null) }
+        var showForgotPinFromSettings by remember { mutableStateOf(false) }
+
+        if (showForgotPinFromSettings) {
+            ForgotPinViaGmailDialog(
+                targetUser = user,
+                activity = activity,
+                isOnline = isOnline,
+                onVerifyGmail = onVerifyEmailForForgotPin,
+                onResetPin = { targetUuid, newP, cb ->
+                    onResetPinAfterEmailVerification(targetUuid, newP) { res ->
+                        res.onSuccess {
+                            Toast.makeText(context, "PIN updated", Toast.LENGTH_SHORT).show()
+                            showPinSetupDialog = false
+                        }
+                        cb(res)
+                    }
+                },
+                onDismiss = { showForgotPinFromSettings = false }
+            )
+        }
 
         AlertDialog(
             onDismissRequest = { showPinSetupDialog = false },
-            title = { Text(strings.setupPinTitle, fontWeight = FontWeight.Bold) },
+            title = { Text(strings.changePinTitle, fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (user.pinHash.isNotBlank()) {
+                        OutlinedTextField(
+                            value = currentPinInput,
+                            onValueChange = { if (it.length <= 8 && it.all(Char::isDigit)) { currentPinInput = it; pinError = null } },
+                            label = { Text(strings.currentPinLabel) },
+                            visualTransformation = PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                            singleLine = true
+                        )
+                    }
                     OutlinedTextField(
                         value = pinInput,
                         onValueChange = { if (it.length <= 8 && it.all(Char::isDigit)) { pinInput = it; pinError = null } },
@@ -702,7 +899,7 @@ fun ProfileSettingsScreen(
                     OutlinedTextField(
                         value = confirmPin,
                         onValueChange = { if (it.length <= 8 && it.all(Char::isDigit)) { confirmPin = it; pinError = null } },
-                        label = { Text(strings.confirmPassword) },
+                        label = { Text(strings.confirmPinLabel) },
                         visualTransformation = PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                         singleLine = true
@@ -710,33 +907,29 @@ fun ProfileSettingsScreen(
                     pinError?.takeIf { it.isNotBlank() }?.let { msg ->
                         Text(msg, color = ExpenseCoral, style = MaterialTheme.typography.bodySmall)
                     }
+                    TextButton(onClick = { showForgotPinFromSettings = true }) {
+                        Text(strings.forgotPin)
+                    }
                 }
             },
             confirmButton = {
                 Button(onClick = {
                     when {
-                        pinInput.length < 4 -> pinError = strings.pinCodeHint
-                        pinInput != confirmPin -> pinError = strings.passwordMismatch
-                        else -> onSetUserPin(user.uuid, pinInput) { res ->
+                        pinInput.length !in 6..8 -> pinError = strings.pinLengthError
+                        pinInput != confirmPin -> pinError = strings.pinMismatchError
+                        else -> onChangeOwnPin(currentPinInput, pinInput) { res ->
                             res.onSuccess {
                                 Toast.makeText(context, "PIN updated", Toast.LENGTH_SHORT).show()
                                 showPinSetupDialog = false
-                            }.onFailure { pinError = it.message }
+                            }.onFailure { err ->
+                                pinError = if (err.message == "INVALID_CURRENT_PIN") strings.invalidCurrentPinError else err.message
+                            }
                         }
                     }
                 }) { Text(strings.save) }
             },
             dismissButton = {
-                Row {
-                    if (user.pinHash.isNotBlank()) {
-                        TextButton(onClick = {
-                            onSetUserPin(user.uuid, "") { res ->
-                                res.onSuccess { showPinSetupDialog = false }
-                            }
-                        }) { Text(strings.delete, color = ExpenseCoral) }
-                    }
-                    TextButton(onClick = { showPinSetupDialog = false }) { Text(strings.cancel) }
-                }
+                TextButton(onClick = { showPinSetupDialog = false }) { Text(strings.cancel) }
             }
         )
     }
@@ -1017,6 +1210,7 @@ fun ProfileSettingsScreen(
     }
 
     if (showChangePasswordDialog) {
+        val isGoogleAccount = user.username.contains("@") && settings.firebaseUid.isNotBlank()
         var curPass by remember { mutableStateOf("") }
         var newPass by remember { mutableStateOf("") }
         var confPass by remember { mutableStateOf("") }
@@ -1027,7 +1221,19 @@ fun ProfileSettingsScreen(
             title = { Text(strings.changePassword, fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = curPass, onValueChange = { curPass = it; err = null }, label = { Text(strings.currentPassword) }, visualTransformation = PasswordVisualTransformation(), singleLine = true)
+                    if (!isGoogleAccount) {
+                        OutlinedTextField(value = curPass, onValueChange = { curPass = it; err = null }, label = { Text(strings.currentPassword) }, visualTransformation = PasswordVisualTransformation(), singleLine = true)
+                    } else {
+                        Text(
+                            text = if (language == AppLanguage.BANGLA) {
+                                "Google অ্যাকাউন্টের জন্য অফলাইন ব্যাকআপ পাসওয়ার্ড সেট/আপডেট করুন।"
+                            } else {
+                                "Set or update an offline fallback password for this Google account."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                     OutlinedTextField(value = newPass, onValueChange = { newPass = it; err = null }, label = { Text(strings.newPassword) }, visualTransformation = PasswordVisualTransformation(), singleLine = true)
                     OutlinedTextField(value = confPass, onValueChange = { confPass = it; err = null }, label = { Text(strings.confirmPassword) }, visualTransformation = PasswordVisualTransformation(), singleLine = true)
                     err?.let { msg -> Text(msg, color = ExpenseCoral, style = MaterialTheme.typography.bodySmall) }
@@ -1045,6 +1251,25 @@ fun ProfileSettingsScreen(
                 }) { Text(strings.updatePassword) }
             },
             dismissButton = { TextButton(onClick = { showChangePasswordDialog = false }) { Text(strings.cancel) } }
+        )
+    }
+
+    if (showStaffDeviceDialog && isAdminCloudOwner) {
+        StaffAndDeviceManagementDialog(
+            settings = settings,
+            currentDeviceId = currentDeviceId,
+            invites = ownerStaffInvites,
+            devices = ownerDevices,
+            activity = activity,
+            onConnectAdminGoogle = onConnectFirebase,
+            onInviteOrUpdateStaff = onInviteOrApproveStaff,
+            onChangeStaffGmail = onChangeStaffGmail,
+            onUpdateStaffPin = onUpdateStaffPin,
+            onRemoveStaff = onRemoveStaffAccess,
+            onUpdateDeviceStatus = onUpdateCloudDeviceStatus,
+            onRenameDevice = onRenameCloudDevice,
+            onRemoveDevice = onRemoveDevice@{ id, cb -> onRemoveCloudDevice(id, cb) },
+            onDismiss = { showStaffDeviceDialog = false }
         )
     }
 
@@ -1121,7 +1346,7 @@ fun ProfileSettingsScreen(
             title = { Text(strings.appName, fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("MR Shop v1.1 — Offline-First Electronics Retail & Wholesale Management")
+                    Text("MR Shop v1.9.6 — Offline-First Electronics Retail & Wholesale Management")
                     Text(
                         "Security & Cloud Architecture:\n" +
                             "• Local Room SQLite persistence with atomic transactions.\n" +
@@ -1260,7 +1485,7 @@ private fun UserManagementDialog(
                         OutlinedTextField(
                             value = newPin,
                             onValueChange = { if (it.length <= 8 && it.all(Char::isDigit)) newPin = it },
-                            label = { Text("${strings.pinLogin} (4-8 digits, optional)") },
+                            label = { Text("${strings.pinLogin} (6-8 digits, optional)") },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                             visualTransformation = PasswordVisualTransformation(),
                             singleLine = true
@@ -1316,7 +1541,7 @@ private fun UserManagementDialog(
                     onClick = {
                         scope.launch {
                             repository.saveUser(actor, existing?.uuid, username, fullName, rawPassword.ifBlank { null }, role, perms, isActive)
-                            if (existing != null && newPin.length >= 4) {
+                            if (existing != null && newPin.length in 6..8) {
                                 onSetUserPin(existing.uuid, newPin) {}
                             }
                             showUserForm = false

@@ -255,6 +255,125 @@ class GoogleDriveApi(
         }
     }
 
+    fun ensureChildFolder(
+        accessToken: String,
+        parentFolderId: String?,
+        folderName: String,
+        description: String = "MR Shop automated folder"
+    ): Result<String> {
+        return runCatching {
+            val escapedName = folderName.replace("'", "\\'")
+            val parentClause = if (!parentFolderId.isNullOrBlank()) "'$parentFolderId' in parents and " else ""
+            val query = "${parentClause}name='$escapedName' and mimeType='$FOLDER_MIME' and trashed=false"
+            val encodedQ = URLEncoder.encode(query, "UTF-8")
+            val searchReq = Request.Builder()
+                .url("https://www.googleapis.com/drive/v3/files?q=$encodedQ&fields=files(id,name)&spaces=drive")
+                .header("Authorization", "Bearer $accessToken")
+                .get()
+                .build()
+
+            client.newCall(searchReq).execute().use { resp ->
+                val bodyStr = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    throw IllegalStateException("Drive child folder search error (${resp.code}): $bodyStr")
+                }
+                val files = JSONObject(bodyStr).optJSONArray("files")
+                if (files != null && files.length() > 0) {
+                    return@runCatching files.getJSONObject(0).getString("id")
+                }
+            }
+
+            val metadata = JSONObject().apply {
+                put("name", folderName)
+                put("mimeType", FOLDER_MIME)
+                put("description", description)
+                if (!parentFolderId.isNullOrBlank()) {
+                    put("parents", JSONArray().put(parentFolderId))
+                }
+            }.toString()
+
+            val createReq = Request.Builder()
+                .url("https://www.googleapis.com/drive/v3/files?fields=id")
+                .header("Authorization", "Bearer $accessToken")
+                .post(metadata.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+
+            client.newCall(createReq).execute().use { resp ->
+                val bodyStr = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    throw IllegalStateException("Drive child folder creation error (${resp.code}): $bodyStr")
+                }
+                JSONObject(bodyStr).getString("id")
+            }
+        }
+    }
+
+    fun findFileInFolder(accessToken: String, folderId: String, fileName: String): Result<DriveFileItem?> {
+        return runCatching {
+            val escaped = fileName.replace("'", "\\'")
+            val query = "'$folderId' in parents and name='$escaped' and trashed=false"
+            val encodedQ = URLEncoder.encode(query, "UTF-8")
+            val req = Request.Builder()
+                .url("https://www.googleapis.com/drive/v3/files?q=$encodedQ&pageSize=1&fields=files(id,name,size,md5Checksum,createdTime,appProperties)")
+                .header("Authorization", "Bearer $accessToken")
+                .get()
+                .build()
+            client.newCall(req).execute().use { resp ->
+                val bodyStr = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    throw IllegalStateException("Drive file lookup error (${resp.code}): $bodyStr")
+                }
+                val arr = JSONObject(bodyStr).optJSONArray("files") ?: return@runCatching null
+                if (arr.length() == 0) return@runCatching null
+                parseFileItem(arr.getJSONObject(0))
+            }
+        }
+    }
+
+    fun uploadPdfFile(
+        accessToken: String,
+        folderId: String,
+        fileName: String,
+        pdfBytes: ByteArray,
+        periodKey: String
+    ): Result<DriveFileItem> {
+        return runCatching {
+            val metadata = JSONObject().apply {
+                put("name", fileName)
+                put("parents", JSONArray().put(folderId))
+                put("description", "MR Shop monthly Audit Report ($periodKey)")
+                put(
+                    "appProperties",
+                    JSONObject().apply {
+                        put("mrShopApp", "true")
+                        put("reportType", "MONTHLY_AUDIT")
+                        put("periodKey", periodKey)
+                    }
+                )
+            }.toString()
+
+            val multipartBody = MultipartBody.Builder()
+                .setType("multipart/related".toMediaType())
+                .addPart(metadata.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .addPart(pdfBytes.toRequestBody("application/pdf".toMediaType()))
+                .build()
+
+            val req = Request.Builder()
+                .url("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,size,md5Checksum,createdTime,appProperties")
+                .header("Authorization", "Bearer $accessToken")
+                .post(multipartBody)
+                .build()
+
+            client.newCall(req).execute().use { resp ->
+                val bodyStr = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    throw IllegalStateException("Drive PDF upload error (${resp.code}): $bodyStr")
+                }
+                parseFileItem(JSONObject(bodyStr), pdfBytes.size.toLong())
+            }
+        }
+    }
+
     fun deleteFile(accessToken: String, fileId: String): Result<Unit> {
         return runCatching {
             val req = Request.Builder()

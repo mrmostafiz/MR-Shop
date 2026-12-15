@@ -2,16 +2,19 @@ import { useMemo, useState } from 'react';
 import { Download, Printer } from 'lucide-react';
 import { downloadCsv } from '../db/storage';
 import { formatBdt, localizePaymentMethod, type WebStrings } from '../i18n/strings';
-import type { ShopState } from '../types';
+import type { ShopAccount, ShopState } from '../types';
+import { hasPermission } from '../utils/rolePermissions';
 
 interface Props {
   state: ShopState;
+  currentAccount: ShopAccount | null;
   t: WebStrings;
 }
 
 type RangeKey = 'today' | '7d' | 'month' | 'all';
 
-export function ReportsPage({ state, t }: Props) {
+export function ReportsPage({ state, currentAccount, t }: Props) {
+  const canViewProfit = hasPermission(currentAccount, 'VIEW_PROFIT');
   const [range, setRange] = useState<RangeKey>('month');
 
   const cutoff = useMemo(() => {
@@ -86,21 +89,38 @@ export function ReportsPage({ state, t }: Props) {
   }, [sales, expenses, state.settings.language]);
 
   function handleExportSalesCsv() {
+    const headers = canViewProfit
+      ? ['Invoice', 'Customer', 'Subtotal', 'Discount', 'GrandTotal', 'Paid', 'Due', 'Profit', 'Method', 'Date']
+      : ['Invoice', 'Customer', 'Subtotal', 'Discount', 'GrandTotal', 'Paid', 'Due', 'Method', 'Date'];
     downloadCsv(
       `mr-shop-report-${range}.csv`,
-      ['Invoice', 'Customer', 'Subtotal', 'Discount', 'GrandTotal', 'Paid', 'Due', 'Profit', 'Method', 'Date'],
-      sales.map((s) => [
-        s.invoiceNumber,
-        s.customerName,
-        s.subtotal,
-        s.discountAmount,
-        s.grandTotal,
-        s.paidAmount,
-        s.dueAmount,
-        s.grossProfit,
-        s.customPaymentMethod || s.paymentMethod,
-        new Date(s.saleDate).toISOString(),
-      ])
+      headers,
+      sales.map((s) =>
+        canViewProfit
+          ? [
+              s.invoiceNumber,
+              s.customerName,
+              s.subtotal,
+              s.discountAmount,
+              s.grandTotal,
+              s.paidAmount,
+              s.dueAmount,
+              s.grossProfit,
+              s.customPaymentMethod || s.paymentMethod,
+              new Date(s.saleDate).toISOString(),
+            ]
+          : [
+              s.invoiceNumber,
+              s.customerName,
+              s.subtotal,
+              s.discountAmount,
+              s.grandTotal,
+              s.paidAmount,
+              s.dueAmount,
+              s.customPaymentMethod || s.paymentMethod,
+              new Date(s.saleDate).toISOString(),
+            ]
+      )
     );
   }
 
@@ -148,23 +168,31 @@ export function ReportsPage({ state, t }: Props) {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div
+        className={`grid grid-cols-1 gap-4 sm:grid-cols-2 ${
+          canViewProfit ? 'lg:grid-cols-4' : 'lg:grid-cols-2'
+        }`}
+      >
         <div className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm">
           <p className="text-xs text-gray-500">{t.totalSales}</p>
           <p className="mt-1 font-mono-num text-xl font-extrabold text-[#1565C0]">
             {formatBdt(totalSales)}
           </p>
-          <p className="mt-1 text-[11px] text-gray-400">{sales.length} invoices</p>
-        </div>
-        <div className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm">
-          <p className="text-xs text-gray-500">{t.purchaseCost}</p>
-          <p className="mt-1 font-mono-num text-xl font-extrabold text-gray-800">
-            {formatBdt(totalCogs)}
-          </p>
           <p className="mt-1 text-[11px] text-gray-400">
-            {t.grossProfit}: {formatBdt(grossProfit)}
+            {sales.length} invoices • Paid: {formatBdt(totalCollected)} • Due: {formatBdt(totalDue)}
           </p>
         </div>
+        {canViewProfit && (
+          <div className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm">
+            <p className="text-xs text-gray-500">{t.purchaseCost}</p>
+            <p className="mt-1 font-mono-num text-xl font-extrabold text-gray-800">
+              {formatBdt(totalCogs)}
+            </p>
+            <p className="mt-1 text-[11px] text-gray-400">
+              {t.grossProfit}: {formatBdt(grossProfit)}
+            </p>
+          </div>
+        )}
         <div className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm">
           <p className="text-xs text-gray-500">{t.totalExpenses}</p>
           <p className="mt-1 font-mono-num text-xl font-extrabold text-[#E02424]">
@@ -172,19 +200,21 @@ export function ReportsPage({ state, t }: Props) {
           </p>
           <p className="mt-1 text-[11px] text-gray-400">{expenses.length} entries</p>
         </div>
-        <div className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm">
-          <p className="text-xs text-gray-500">{t.netProfit}</p>
-          <p
-            className={`mt-1 font-mono-num text-xl font-extrabold ${
-              netProfit >= 0 ? 'text-[#0E9F6E]' : 'text-[#E02424]'
-            }`}
-          >
-            {formatBdt(netProfit)}
-          </p>
-          <p className="mt-1 text-[11px] text-gray-400">
-            Paid: {formatBdt(totalCollected)} • Due: {formatBdt(totalDue)}
-          </p>
-        </div>
+        {canViewProfit && (
+          <div className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm">
+            <p className="text-xs text-gray-500">{t.netProfit}</p>
+            <p
+              className={`mt-1 font-mono-num text-xl font-extrabold ${
+                netProfit >= 0 ? 'text-[#0E9F6E]' : 'text-[#E02424]'
+              }`}
+            >
+              {formatBdt(netProfit)}
+            </p>
+            <p className="mt-1 text-[11px] text-gray-400">
+              Paid: {formatBdt(totalCollected)} • Due: {formatBdt(totalDue)}
+            </p>
+          </div>
+        )}
       </div>
 
       <div className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm">

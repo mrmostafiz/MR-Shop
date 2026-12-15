@@ -200,6 +200,35 @@ export async function sha256HexSafe(text: string): Promise<string> {
     .join('');
 }
 
+export function isValidPinFormat(pin: string): boolean {
+  return /^\d{6,8}$/.test(String(pin ?? '').trim());
+}
+
+export async function hashPin(pin: string): Promise<string> {
+  const clean = String(pin ?? '').trim();
+  if (!clean) return '';
+  return hashPassword(clean);
+}
+
+/**
+ * Verifies a numeric PIN against PBKDF2 `salt:hash` (Android & v1.9.6 Web parity),
+ * legacy Web `mrshop_pin_v1:` SHA-256 hex, or raw 64-char SHA-256 hex.
+ */
+export async function verifyPinFlexible(pin: string, storedHash: string): Promise<boolean> {
+  const cleanPin = String(pin ?? '').trim();
+  const cleanHash = String(storedHash ?? '').trim();
+  if (!cleanPin || !cleanHash) return false;
+  if (cleanHash.includes(':')) {
+    return verifyPassword(cleanPin, cleanHash);
+  }
+  const legacyCandidate = await sha256HexSafe(`mrshop_pin_v1:${cleanPin}`);
+  if (legacyCandidate.toLowerCase() === cleanHash.toLowerCase()) {
+    return true;
+  }
+  const rawCandidate = await sha256HexSafe(cleanPin);
+  return rawCandidate.toLowerCase() === cleanHash.toLowerCase();
+}
+
 export async function createDefaultAdminAccount(): Promise<ShopAccount> {
   const now = Date.now();
   return {

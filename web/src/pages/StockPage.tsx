@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, ArrowDownLeft, ArrowUpRight, Boxes } from 'lucide-react';
 import { formatDateTime, type WebStrings } from '../i18n/strings';
-import type { ShopState, StockMovement } from '../types';
+import type { ShopAccount, ShopState, StockMovement } from '../types';
 import { evaluateInventoryAlerts } from '../utils/inventoryAlerts';
+import { hasPermission } from '../utils/rolePermissions';
 
 interface Props {
   state: ShopState;
+  currentAccount: ShopAccount | null;
   t: WebStrings;
   focusProductUuid?: string;
   initialLowStockOnly?: boolean;
@@ -20,12 +22,14 @@ interface Props {
 
 export function StockPage({
   state,
+  currentAccount,
   t,
   focusProductUuid,
   initialLowStockOnly = false,
   onConsumedFocus,
   onAdjustStock,
 }: Props) {
+  const canManageStock = hasPermission(currentAccount, 'MANAGE_STOCK');
   const activeProducts = useMemo(
     () => state.products.filter((p) => p.status === 'ACTIVE'),
     [state.products]
@@ -78,76 +82,78 @@ export function StockPage({
 
   return (
     <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-      <form
-        onSubmit={handleSubmit}
-        className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm lg:col-span-4 space-y-3 text-xs h-fit"
-      >
-        <div className="flex items-center gap-2 border-b border-gray-100 pb-3">
-          <Boxes className="h-5 w-5 text-[#1565C0]" />
-          <h2 className="text-sm font-extrabold text-[#0D2B5C]">{t.navStock}</h2>
-        </div>
-
-        <div>
-          <label className="mb-1 block font-semibold text-gray-700">Product</label>
-          <select
-            value={selectedUuid || activeProducts[0]?.uuid || ''}
-            onChange={(e) => setSelectedUuid(e.target.value)}
-            className="w-full rounded-xl border border-gray-300 px-3 py-2"
-          >
-            {activeProducts.map((p) => (
-              <option key={p.uuid} value={p.uuid}>
-                {p.name} ({p.currentStock})
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <div>
-          <label className="mb-1 block font-semibold text-gray-700">Action</label>
-          <select
-            value={movementType}
-            onChange={(e) => setMovementType(e.target.value as StockMovement['movementType'])}
-            className="w-full rounded-xl border border-gray-300 px-3 py-2"
-          >
-            <option value="STOCK_IN">{t.stockIn} (+)</option>
-            <option value="PURCHASE">Purchase (+)</option>
-            <option value="RETURN">Return (+)</option>
-            <option value="STOCK_OUT">{t.stockOut} (-)</option>
-            <option value="DAMAGED">{t.damaged} (-)</option>
-            <option value="ADJUSTMENT">{t.adjustment} (+/-)</option>
-          </select>
-        </div>
-
-        <div>
-          <label className="mb-1 block font-semibold text-gray-700">Quantity</label>
-          <input
-            type="number"
-            value={qty}
-            onChange={(e) => setQty(e.target.value)}
-            className="w-full rounded-xl border border-gray-300 px-3 py-2 font-mono-num"
-          />
-        </div>
-
-        <div>
-          <label className="mb-1 block font-semibold text-gray-700">{t.notes}</label>
-          <input
-            type="text"
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
-            className="w-full rounded-xl border border-gray-300 px-3 py-2"
-          />
-        </div>
-
-        <button
-          type="submit"
-          disabled={activeProducts.length === 0}
-          className="w-full rounded-xl bg-[#1565C0] py-2.5 font-bold text-white hover:bg-[#0D2B5C] disabled:opacity-40"
+      {canManageStock && (
+        <form
+          onSubmit={handleSubmit}
+          className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm lg:col-span-4 space-y-3 text-xs h-fit"
         >
-          {t.save}
-        </button>
-      </form>
+          <div className="flex items-center gap-2 border-b border-gray-100 pb-3">
+            <Boxes className="h-5 w-5 text-[#1565C0]" />
+            <h2 className="text-sm font-extrabold text-[#0D2B5C]">{t.navStock}</h2>
+          </div>
 
-      <div className="space-y-4 lg:col-span-8">
+          <div>
+            <label className="mb-1 block font-semibold text-gray-700">Product</label>
+            <select
+              value={selectedUuid || activeProducts[0]?.uuid || ''}
+              onChange={(e) => setSelectedUuid(e.target.value)}
+              className="w-full rounded-xl border border-gray-300 px-3 py-2"
+            >
+              {activeProducts.map((p) => (
+                <option key={p.uuid} value={p.uuid}>
+                  {p.name} ({p.currentStock})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="mb-1 block font-semibold text-gray-700">Action</label>
+            <select
+              value={movementType}
+              onChange={(e) => setMovementType(e.target.value as StockMovement['movementType'])}
+              className="w-full rounded-xl border border-gray-300 px-3 py-2"
+            >
+              <option value="STOCK_IN">{t.stockIn} (+)</option>
+              <option value="PURCHASE">Purchase (+)</option>
+              <option value="RETURN">Return (+)</option>
+              <option value="STOCK_OUT">{t.stockOut} (-)</option>
+              <option value="DAMAGED">{t.damaged} (-)</option>
+              <option value="ADJUSTMENT">{t.adjustment} (+/-)</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="mb-1 block font-semibold text-gray-700">Quantity</label>
+            <input
+              type="number"
+              value={qty}
+              onChange={(e) => setQty(e.target.value)}
+              className="w-full rounded-xl border border-gray-300 px-3 py-2 font-mono-num"
+            />
+          </div>
+
+          <div>
+            <label className="mb-1 block font-semibold text-gray-700">{t.notes}</label>
+            <input
+              type="text"
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              className="w-full rounded-xl border border-gray-300 px-3 py-2"
+            />
+          </div>
+
+          <button
+            type="submit"
+            disabled={activeProducts.length === 0}
+            className="w-full rounded-xl bg-[#1565C0] py-2.5 font-bold text-white hover:bg-[#0D2B5C] disabled:opacity-40"
+          >
+            {t.save}
+          </button>
+        </form>
+      )}
+
+      <div className={`space-y-4 ${canManageStock ? 'lg:col-span-8' : 'lg:col-span-12'}`}>
         <div className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">

@@ -1,5 +1,5 @@
 import type { ShopState } from '../types';
-import { sha256HexSafe } from './passwordHash.ts';
+import { hashPin as hashPinPbkdf2, verifyPinFlexible } from './passwordHash.ts';
 
 export async function sha256Hex(bytes: Uint8Array): Promise<string> {
   const copy = new Uint8Array(bytes.byteLength);
@@ -11,8 +11,10 @@ export async function sha256Hex(bytes: Uint8Array): Promise<string> {
 }
 
 export async function hashPin(pin: string): Promise<string> {
-  return sha256HexSafe(`mrshop_pin_v1:${pin}`);
+  return hashPinPbkdf2(pin);
 }
+
+export { verifyPinFlexible };
 
 export function exportStateAsJson(state: ShopState): void {
   const sanitizedAccounts = (state.accounts ?? []).map((a) => ({
@@ -90,6 +92,15 @@ export function parsePlainBackupJson(rawText: string): Partial<ShopState> {
               useGlobalMinStockThreshold: Boolean(s.useGlobalMinStockThreshold),
               notifyLowStock: s.notifyLowStock !== false,
               dismissedLowStockSignature: '',
+              shopOwnerUid: '',
+              shopOwnerEmail: '',
+              shopCode: '',
+              cloudMemberRole: '',
+              cloudDeviceStatus: 'ACTIVE',
+              cloudAccessDocId: '',
+              cloudDeviceName: '',
+              firebaseConnectedUid: '',
+              firebaseConnectedEmail: '',
             };
           })()
         : undefined,

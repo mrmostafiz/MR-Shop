@@ -1,5 +1,6 @@
-import type { ShopAccount, ShopState } from '../types';
-import { createDefaultAdminAccount } from '../utils/passwordHash';
+import type { ShopAccount, ShopState } from '../types.ts';
+import { createDefaultAdminAccount } from '../utils/passwordHash.ts';
+import { deserializePermissions } from '../utils/rolePermissions.ts';
 
 const DB_NAME = 'mr_shop_web_db';
 const DB_VERSION = 1;
@@ -36,6 +37,8 @@ export function createDefaultState(): ShopState {
     tallyEntries: [],
     syncQueue: [],
     accounts: [],
+    notices: [],
+    readNoticeUuids: [],
     settings: {
       shopName: 'MR Shop Electronics',
       shopPhone: '',
@@ -55,6 +58,17 @@ export function createDefaultState(): ShopState {
       useGlobalMinStockThreshold: false,
       notifyLowStock: true,
       dismissedLowStockSignature: '',
+      shopOwnerUid: '',
+      shopOwnerEmail: '',
+      shopCode: '',
+      cloudMemberRole: '',
+      cloudDeviceStatus: 'ACTIVE',
+      cloudAccessDocId: '',
+      cloudDeviceName: '',
+      firebaseConnectedUid: '',
+      firebaseConnectedEmail: '',
+      uploadedAuditMonths: [],
+      biometricLoginEnabled: false,
     },
   };
 }
@@ -92,23 +106,81 @@ function openDatabase(): Promise<IDBDatabase> {
 
 async function normalizeAccounts(rawAccounts: unknown): Promise<ShopAccount[]> {
   if (Array.isArray(rawAccounts) && rawAccounts.length > 0) {
-    return (rawAccounts as ShopAccount[]).map((acc) => ({
-      ...acc,
-      username: String(acc.username ?? '').trim() || 'admin',
-      fullName: String(acc.fullName ?? 'Shop Administrator'),
-      role:
-        acc.role === 'MANAGER' || acc.role === 'CASHIER'
-          ? acc.role
-          : 'ADMINISTRATOR',
-      passwordHash: String(acc.passwordHash ?? ''),
-      pinHash: String(acc.pinHash ?? ''),
-      mustChangePassword: Boolean(acc.mustChangePassword),
-      isActive: acc.isActive !== false,
-      createdAt: Number(acc.createdAt ?? Date.now()),
-      updatedAt: Number(acc.updatedAt ?? Date.now()),
-    }));
+    return (rawAccounts as ShopAccount[]).map((acc) => {
+      const role =
+        acc.role === 'MANAGER' || acc.role === 'CASHIER' ? acc.role : 'ADMINISTRATOR';
+      const username = String(acc.username ?? '').trim() || 'admin';
+      const inferredEmail =
+        String(acc.email ?? '').trim().toLowerCase() ||
+        (username.includes('@') ? username.toLowerCase() : '');
+      return {
+        ...acc,
+        username,
+        email: inferredEmail || undefined,
+        fullName: String(acc.fullName ?? 'Shop Administrator'),
+        role,
+        permissions: deserializePermissions(acc.permissions, role),
+        passwordHash: String(acc.passwordHash ?? ''),
+        pinHash: String(acc.pinHash ?? ''),
+        biometricCredentialId: acc.biometricCredentialId ? String(acc.biometricCredentialId) : undefined,
+        mustChangePassword: Boolean(acc.mustChangePassword),
+        isActive: acc.isActive !== false,
+        createdAt: Number(acc.createdAt ?? Date.now()),
+        updatedAt: Number(acc.updatedAt ?? Date.now()),
+      };
+    });
   }
   return [await createDefaultAdminAccount()];
+}
+
+export function clearBusinessWorkspaceForShopSwitch(prev: ShopState): ShopState {
+  const now = Date.now();
+  const walkIn =
+    prev.customers.find((c) => c.isDefault) ?? {
+      uuid: 'walkin-default-customer',
+      name: 'সাধারণ ক্রেতা (Walk-in)',
+      phone: '',
+      address: '',
+      totalPurchase: 0,
+      totalPaid: 0,
+      totalDue: 0,
+      isDefault: true,
+      isActive: true,
+      createdAt: now,
+      updatedAt: now,
+      syncStatus: 'SYNCED' as const,
+    };
+  return {
+    ...prev,
+    products: [],
+    customers: [
+      {
+        ...walkIn,
+        totalPurchase: 0,
+        totalPaid: 0,
+        totalDue: 0,
+        updatedAt: now,
+        syncStatus: 'SYNCED',
+      },
+    ],
+    suppliers: [],
+    sales: [],
+    payments: [],
+    expenses: [],
+    stockMovements: [],
+    cashBook: [],
+    tallyPersons: [],
+    tallyEntries: [],
+    syncQueue: [],
+    notices: [],
+    readNoticeUuids: [],
+    settings: {
+      ...prev.settings,
+      lastCloudSyncAt: 0,
+      settingsUpdatedAt: 0,
+      dismissedLowStockSignature: '',
+    },
+  };
 }
 
 export async function loadShopState(): Promise<ShopState> {
@@ -155,7 +227,17 @@ export async function loadShopState(): Promise<ShopState> {
       tallyEntries: Array.isArray(raw.tallyEntries) ? raw.tallyEntries : defaults.tallyEntries,
       syncQueue: Array.isArray(raw.syncQueue) ? raw.syncQueue : defaults.syncQueue,
       accounts,
-      settings: { ...defaults.settings, ...(raw.settings ?? {}) },
+      notices: Array.isArray(raw.notices) ? raw.notices : defaults.notices,
+      readNoticeUuids: Array.isArray(raw.readNoticeUuids)
+        ? raw.readNoticeUuids
+        : defaults.readNoticeUuids,
+      settings: {
+        ...defaults.settings,
+        ...(raw.settings ?? {}),
+        uploadedAuditMonths: Array.isArray(raw.settings?.uploadedAuditMonths)
+          ? raw.settings.uploadedAuditMonths
+          : defaults.settings.uploadedAuditMonths,
+      },
     };
   } catch {
     return { ...createDefaultState(), accounts: [await createDefaultAdminAccount()] };

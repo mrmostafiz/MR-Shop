@@ -417,6 +417,50 @@ interface AppStrings {
     val invoicePriceHeader: String
     val invoiceTotalHeader: String
     val invoicePaidLabel: String
+
+    val mandatoryPinTitle: String
+    val mandatoryPinSubtitle: String
+    val confirmPinLabel: String
+    val pinLengthError: String
+    val pinMismatchError: String
+    val currentPinLabel: String
+    val invalidCurrentPinError: String
+    val changePinTitle: String
+    val forgotPin: String
+    val forgotPinSubtitle: String
+    val verifyWithGmail: String
+    val setNewPinTitle: String
+    val gmailOnlyOnboardingHint: String
+    val pinUnlockHint: String
+
+    val noticesTitle: String
+    val noNoticesMsg: String
+    val sendNotice: String
+    val noticeTitleLabel: String
+    val noticeMessageLabel: String
+    val noticeTargetLabel: String
+    val noticeTargetAll: String
+    val noticeTargetManager: String
+    val noticeTargetSalesman: String
+    val noticeSentMsg: String
+
+    val auditTitle: String
+    val auditSubtitle: String
+    val last1Month: String
+    val dateToDate: String
+    val stockedProductsCol: String
+    val purchasePriceCol: String
+    val totalCostCol: String
+    val stockedTotalRowLabel: String
+    val totalSalesLabel: String
+    val totalPurchaseLabel: String
+    val totalProfitLabel: String
+    val uploadMonthlyAuditDrive: String
+    val downloadAuditPdf: String
+    val noStockedProductsMsg: String
+
+    val directPinChangeTitle: String
+    val optionalInitialPinLabel: String
 }
 
 object BanglaStrings : AppStrings {
@@ -718,11 +762,11 @@ object BanglaStrings : AppStrings {
     override val biometricEnableNow = "চালু করুন"
     override val biometricChangedMsg = "নিরাপত্তার কারণে ডিভাইসের বায়োমেট্রিক পরিবর্তিত হয়েছে। পুনরায় পাসওয়ার্ড দিয়ে লগইন করুন।"
     override val pinLogin = "পিন (PIN) লগইন"
-    override val pinCodeHint = "৪–৮ সংখ্যার পিন লিখুন"
-    override val setupPinTitle = "লগইন পিন সেট করুন"
+    override val pinCodeHint = "৬–৮ সংখ্যার পিন লিখুন"
+    override val setupPinTitle = "লগইন পিন পরিবর্তন করুন"
     override val securitySettingsTitle = "নিরাপত্তা ও বায়োমেট্রিক সেটিংস"
     override val enableBiometricGlobal = "ফিঙ্গারপ্রিন্ট / বায়োমেট্রিক লগইন অনুমতি"
-    override val enablePinGlobal = "অপশনাল পিন (PIN) লগইন অনুমতি"
+    override val enablePinGlobal = "পিন (PIN) লগইন সক্রিয় রাখুন"
     override val autoLockTimeoutLabel = "অ্যাপ অটো-লক সময়"
     override val sessionLockedTitle = "সেশন লক করা হয়েছে"
     override val sessionLockedSubtitle = "নিরাপত্তার জন্য পুনরায় আনলক করুন"
@@ -817,6 +861,50 @@ object BanglaStrings : AppStrings {
     override val invoicePriceHeader = "দর"
     override val invoiceTotalHeader = "মোট"
     override val invoicePaidLabel = "পরিশোধিত"
+
+    override val mandatoryPinTitle = "নিরাপত্তা পিন সেট করুন"
+    override val mandatoryPinSubtitle = "পরবর্তীতে অনলাইন বা অফলাইনে দ্রুত লগইনের জন্য ৬ থেকে ৮ সংখ্যার পিন সেট করা বাধ্যতামূলক।"
+    override val confirmPinLabel = "পিন নিশ্চিত করুন"
+    override val pinLengthError = "পিন অবশ্যই ৬ থেকে ৮ সংখ্যার হতে হবে"
+    override val pinMismatchError = "পিন দুটি মেলেনি"
+    override val currentPinLabel = "বর্তমান পিন"
+    override val invalidCurrentPinError = "বর্তমান পিন সঠিক নয়"
+    override val changePinTitle = "পিন পরিবর্তন করুন"
+    override val forgotPin = "পিন ভুলে গেছেন?"
+    override val forgotPinSubtitle = "নিরাপত্তার জন্য আপনার Gmail অ্যাকাউন্ট ভেরিফাই করে নতুন ৬–৮ সংখ্যার পিন সেট করুন।"
+    override val verifyWithGmail = "Gmail দিয়ে ভেরিফাই করুন"
+    override val setNewPinTitle = "নতুন পিন সেট করুন"
+    override val gmailOnlyOnboardingHint = "শুরু করতে আপনার ব্যক্তিগত Gmail দিয়ে লগইন করুন। এরপর ৬–৮ সংখ্যার পিন ও ফিঙ্গারপ্রিন্ট দিয়ে অফলাইন/অনলাইন লগইন করা যাবে।"
+    override val pinUnlockHint = "অনলাইন ও অফলাইন লগইনের জন্য ৬–৮ সংখ্যার পিন বা ফিঙ্গারপ্রিন্ট ব্যবহার করুন"
+
+    override val noticesTitle = "দোকান নোটিশ বোর্ড"
+    override val noNoticesMsg = "এখনো কোনো নোটিশ নেই।"
+    override val sendNotice = "নতুন নোটিশ পাঠান"
+    override val noticeTitleLabel = "নোটিশের শিরোনাম *"
+    override val noticeMessageLabel = "বিস্তারিত বার্তা *"
+    override val noticeTargetLabel = "যাদের জন্য নোটিশ"
+    override val noticeTargetAll = "সব স্টাফ"
+    override val noticeTargetManager = "ম্যানেজার"
+    override val noticeTargetSalesman = "সেলসম্যান"
+    override val noticeSentMsg = "নোটিশ পাঠানো হয়েছে"
+
+    override val auditTitle = "অডিট রিপোর্ট"
+    override val auditSubtitle = "স্টক ক্রয়মূল্য ও নির্দিষ্ট সময়ের হিসাব"
+    override val last1Month = "গত ১ মাস"
+    override val dateToDate = "তারিখ থেকে তারিখ"
+    override val stockedProductsCol = "স্টক পণ্য ও পরিমাণ"
+    override val purchasePriceCol = "ক্রয়মূল্য"
+    override val totalCostCol = "মোট টাকা"
+    override val stockedTotalRowLabel = "সর্বমোট স্টক মূল্য"
+    override val totalSalesLabel = "মোট বিক্রি"
+    override val totalPurchaseLabel = "মোট ক্রয়"
+    override val totalProfitLabel = "মোট লাভ"
+    override val uploadMonthlyAuditDrive = "মাসিক PDF Drive-এ সেভ করুন"
+    override val downloadAuditPdf = "অডিট PDF ডাউনলোড"
+    override val noStockedProductsMsg = "বর্তমানে স্টকে কোনো পণ্য নেই।"
+
+    override val directPinChangeTitle = "স্টাফের পিন পরিবর্তন"
+    override val optionalInitialPinLabel = "৬–৮ সংখ্যার পিন (ঐচ্ছিক)"
 }
 
 object EnglishStrings : AppStrings {
@@ -1118,11 +1206,11 @@ object EnglishStrings : AppStrings {
     override val biometricEnableNow = "Enable Biometrics"
     override val biometricChangedMsg = "Device biometrics changed. Please sign in with your password to re-enroll securely."
     override val pinLogin = "PIN Sign-In"
-    override val pinCodeHint = "Enter 4–8 digit PIN"
-    override val setupPinTitle = "Configure Login PIN"
+    override val pinCodeHint = "Enter 6–8 digit PIN"
+    override val setupPinTitle = "Change Security PIN"
     override val securitySettingsTitle = "Security & Biometrics"
     override val enableBiometricGlobal = "Allow Fingerprint / Biometric Login"
-    override val enablePinGlobal = "Allow Optional PIN Login"
+    override val enablePinGlobal = "Keep PIN Sign-In Active"
     override val autoLockTimeoutLabel = "Auto-Lock Timeout"
     override val sessionLockedTitle = "Session Locked"
     override val sessionLockedSubtitle = "Verify your identity to resume MR Shop"
@@ -1217,6 +1305,50 @@ object EnglishStrings : AppStrings {
     override val invoicePriceHeader = "Price"
     override val invoiceTotalHeader = "Total"
     override val invoicePaidLabel = "Paid"
+
+    override val mandatoryPinTitle = "Set Security PIN"
+    override val mandatoryPinSubtitle = "Create a 6–8 digit PIN to unlock MR Shop anytime online or offline."
+    override val confirmPinLabel = "Confirm PIN"
+    override val pinLengthError = "PIN must be 6 to 8 digits"
+    override val pinMismatchError = "PINs do not match"
+    override val currentPinLabel = "Current PIN"
+    override val invalidCurrentPinError = "Current PIN is incorrect"
+    override val changePinTitle = "Change Security PIN"
+    override val forgotPin = "Forgot PIN?"
+    override val forgotPinSubtitle = "Verify your Gmail account first to reset your 6–8 digit security PIN."
+    override val verifyWithGmail = "Verify with Gmail"
+    override val setNewPinTitle = "Set New PIN"
+    override val gmailOnlyOnboardingHint = "Sign in with your Gmail account first. Then set a 6–8 digit PIN & optional fingerprint for fast online/offline login."
+    override val pinUnlockHint = "Sign in online or offline with your 6–8 digit PIN or Fingerprint"
+
+    override val noticesTitle = "Shop Notices"
+    override val noNoticesMsg = "No notices published yet."
+    override val sendNotice = "Send Notice"
+    override val noticeTitleLabel = "Notice Title *"
+    override val noticeMessageLabel = "Message *"
+    override val noticeTargetLabel = "Target Role"
+    override val noticeTargetAll = "All Staff"
+    override val noticeTargetManager = "Managers"
+    override val noticeTargetSalesman = "Salesmen"
+    override val noticeSentMsg = "Notice published"
+
+    override val auditTitle = "Audit Report"
+    override val auditSubtitle = "Stock Purchase Valuation & Period Profit"
+    override val last1Month = "Last 1 Month"
+    override val dateToDate = "Date to Date"
+    override val stockedProductsCol = "Stocked Product & Qty"
+    override val purchasePriceCol = "Purchase Price"
+    override val totalCostCol = "Total Value"
+    override val stockedTotalRowLabel = "Grand Total Stock Value"
+    override val totalSalesLabel = "Total Sales"
+    override val totalPurchaseLabel = "Total Purchase"
+    override val totalProfitLabel = "Total Profit"
+    override val uploadMonthlyAuditDrive = "Save Monthly PDF to Drive"
+    override val downloadAuditPdf = "Download Audit PDF"
+    override val noStockedProductsMsg = "No stocked products available."
+
+    override val directPinChangeTitle = "Change Staff PIN"
+    override val optionalInitialPinLabel = "6–8 digit PIN (optional)"
 }
 
 fun stringsFor(language: AppLanguage): AppStrings =

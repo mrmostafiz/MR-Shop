@@ -12,9 +12,12 @@ import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import com.example.data.database.MrShopDatabase
 import com.example.data.entities.DriveBackupRecordEntity
+import com.example.domain.models.AuditReportHelper
+import com.example.domain.models.CompletedMonthPeriod
 import com.example.sync.firebase.FirebaseSyncRepository
 import com.example.utils.BackupHelper
 import com.example.utils.BackupInspection
+import com.example.utils.PdfAndExportHelper
 import com.example.utils.SecurePreferences
 import com.example.utils.ShopNotificationHelper
 import kotlinx.coroutines.Dispatchers
@@ -544,5 +547,102 @@ class DriveBackupManager(
             due.add("MONTHLY" to monthlyKey)
         }
         return due
+    }
+
+    suspend fun syncMonthlyAuditReports(
+        db: MrShopDatabase,
+        prefs: SecurePreferences,
+        accessToken: String,
+        canViewProfit: Boolean = true
+    ): Result<List<CompletedMonthPeriod>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val settings = prefs.getSnapshot()
+            val sales = db.saleDao().getAllSales()
+            val products = db.productDao().getAll()
+            val movements = db.stockMovementDao().getAll()
+            val expenses = db.expenseDao().getAll()
+
+            val earliestMs = listOfNotNull(
+                sales.minOfOrNull { it.saleDate },
+                movements.minOfOrNull { it.createdAt },
+                expenses.minOfOrNull { it.expenseDate },
+                products.minOfOrNull { it.createdAt }
+            ).minOrNull() ?: 0L
+
+            if (earliestMs <= 0L) return@runCatching emptyList()
+
+            val duePeriods = AuditReportHelper.completedMonthsNeedingReport(
+                nowMs = System.currentTimeMillis(),
+                earliestActivityMs = earliestMs,
+                uploadedPeriods = settings.uploadedMonthlyAuditPeriods
+            )
+            if (duePeriods.isEmpty()) return@runCatching emptyList()
+
+            val reportsRootId = driveApi.ensureChildFolder(
+                accessToken = accessToken,
+                parentFolderId = null,
+                folderName = "Reports",
+                description = "MR Shop Monthly Audit PDF Reports"
+            ).getOrThrow()
+
+            val uploaded = mutableListOf<CompletedMonthPeriod>()
+            for (period in duePeriods) {
+                val monthFolderId = driveApi.ensureChildFolder(
+                    accessToken = accessToken,
+                    parentFolderId = reportsRootId,
+                    folderName = period.folderName,
+                    description = "MR Shop Audit Report (${period.folderName})"
+                ).getOrThrow()
+
+                val existing = driveApi.findFileInFolder(
+                    accessToken = accessToken,
+                    folderId = monthFolderId,
+                    fileName = period.fileName
+                ).getOrNull()
+
+                if (existing != null) {
+                    prefs.addUploadedMonthlyAuditPeriod(period.periodKey)
+                    continue
+                }
+
+                val audit = AuditReportHelper.compute(
+                    products = products,
+                    sales = sales,
+                    stockMovements = movements,
+                    expenses = expenses,
+                    startMs = period.startMs,
+                    endMs = period.endMs
+                )
+                val pdfFile = PdfAndExportHelper.generateAuditReportPdf(
+                    context = appContext,
+                    fileName = period.fileName.removeSuffix(".pdf"),
+                    settings = settings,
+                    language = settings.language,
+                    audit = audit,
+                    canViewProfit = canViewProfit
+                )
+                val pdfBytes = pdfFile.readBytes()
+                driveApi.uploadPdfFile(
+                    accessToken = accessToken,
+                    folderId = monthFolderId,
+                    fileName = period.fileName,
+                    pdfBytes = pdfBytes,
+                    periodKey = period.periodKey
+                ).getOrThrow()
+
+                prefs.addUploadedMonthlyAuditPeriod(period.periodKey)
+                uploaded.add(period)
+            }
+
+            if (uploaded.isNotEmpty()) {
+                ShopNotificationHelper.notifyOnce(
+                    context = appContext,
+                    dedupKey = "monthly_audit_pdf_${uploaded.last().periodKey}",
+                    title = "MR Shop Monthly Audit PDF",
+                    message = "Uploaded ${uploaded.size} monthly Audit report(s) to Drive/Reports/${uploaded.last().folderName}"
+                )
+            }
+            uploaded
+        }
     }
 }

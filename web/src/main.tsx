@@ -7,15 +7,17 @@ import './index.css';
 const params = new URLSearchParams(window.location.search);
 let desktopAuthState = params.get('desktopAuthState');
 let desktopPort = params.get('desktopPort');
+let desktopScope = params.get('scope');
 
 if (!desktopAuthState) {
   try {
     const saved = sessionStorage.getItem('mr_shop_desktop_bridge_ctx');
     if (saved) {
-      const parsed = JSON.parse(saved) as { state?: string; port?: string };
+      const parsed = JSON.parse(saved) as { state?: string; port?: string; scope?: string };
       if (parsed.state) {
         desktopAuthState = parsed.state;
         desktopPort = parsed.port ?? null;
+        desktopScope = parsed.scope ?? null;
       }
     }
   } catch {
@@ -32,7 +34,11 @@ if ('serviceWorker' in navigator && !desktopAuthState) {
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     {desktopAuthState ? (
-      <DesktopAuthBridge authState={desktopAuthState} desktopPort={desktopPort} />
+      <DesktopAuthBridge
+        authState={desktopAuthState}
+        desktopPort={desktopPort}
+        includeDriveScope={desktopScope === 'drive'}
+      />
     ) : (
       <App />
     )}

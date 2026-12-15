@@ -1,5 +1,5 @@
 import { Suspense, lazy, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
-import { Languages, Camera, Minus, Plus, Printer, Search, ShoppingCart, Trash2 } from 'lucide-react';
+import { Languages, Camera, Minus, Plus, Printer, ScanBarcode, Search, ShoppingCart, Trash2 } from 'lucide-react';
 import { InvoiceModal } from '../components/InvoiceModal';
 import {
   formatBdt,
@@ -8,8 +8,10 @@ import {
   localizePaymentMethod,
   type WebStrings,
 } from '../i18n/strings';
-import type { LanguageCode, Product, Sale, ShopState } from '../types';
+import type { LanguageCode, Product, Sale, ShopAccount, ShopState } from '../types';
+import { attachHardwareBarcodeScanner, queryHidScannerSupport } from '../utils/hardwareScanner';
 import { isProductBelowThreshold } from '../utils/inventoryAlerts';
+import { hasPermission } from '../utils/rolePermissions';
 
 import {
   findProductByScan,
@@ -23,6 +25,7 @@ const LazyBarcodeScannerModal = lazy(() =>
 
 interface Props {
   state: ShopState;
+  currentAccount: ShopAccount | null;
   t: WebStrings;
   onSetInvoiceLanguage: (lang: LanguageCode) => void;
   onCompleteSale: (params: {
@@ -37,7 +40,9 @@ interface Props {
   }) => Sale | null;
 }
 
-export function PosPage({ state, t, onSetInvoiceLanguage, onCompleteSale }: Props) {
+export function PosPage({ state, currentAccount, t, onSetInvoiceLanguage, onCompleteSale }: Props) {
+  const canCreateSales = hasPermission(currentAccount, 'CREATE_SALES');
+  const canViewAllSales = hasPermission(currentAccount, 'VIEW_ALL_SALES');
   const [search, setSearch] = useState('');
   const deferredSearch = useDeferredValue(search);
   const [visibleLimit, setVisibleLimit] = useState(60);
@@ -58,6 +63,8 @@ export function PosPage({ state, t, onSetInvoiceLanguage, onCompleteSale }: Prop
   const [cartBanner, setCartBanner] = useState<{ ok: boolean; text: string } | null>(null);
   const [lastAddedUuid, setLastAddedUuid] = useState<string | null>(null);
   const [activeInvoice, setActiveInvoice] = useState<Sale | null>(null);
+  const [hidDeviceNames, setHidDeviceNames] = useState<string[]>([]);
+  const scanCallbackRef = useRef<(codes: string[], keepOpen?: boolean) => void>(() => undefined);
 
   useEffect(() => {
     if (!lastAddedUuid) return;
@@ -70,6 +77,25 @@ export function PosPage({ state, t, onSetInvoiceLanguage, onCompleteSale }: Prop
     const id = window.setTimeout(() => setCartBanner(null), 2800);
     return () => window.clearTimeout(id);
   }, [cartBanner]);
+
+  useEffect(() => {
+    let active = true;
+    void queryHidScannerSupport().then((info) => {
+      if (active && info.deviceNames.length > 0) {
+        setHidDeviceNames(info.deviceNames);
+      }
+    });
+    const cleanup = attachHardwareBarcodeScanner({
+      enabled: canCreateSales && !scannerOpen,
+      onBarcode: (code) => {
+        scanCallbackRef.current([code], true);
+      },
+    });
+    return () => {
+      active = false;
+      cleanup();
+    };
+  }, [canCreateSales, scannerOpen]);
 
   const savedCustomers = useMemo(
     () => state.customers.filter((c) => !c.isDefault),
@@ -109,6 +135,11 @@ export function PosPage({ state, t, onSetInvoiceLanguage, onCompleteSale }: Prop
   const dueAmount = Math.max(0, grandTotal - paidAmount);
 
   function addToCartChecked(prod: Product): { ok: boolean; text: string } {
+    if (!canCreateSales) {
+      const fb = { ok: false, text: t.permissionRestrictedNotice };
+      setCartBanner(fb);
+      return fb;
+    }
     if (prod.currentStock <= 0) {
       const fb = { ok: false, text: `${t.outOfStockMsg}: ${prod.name}` };
       setCartBanner(fb);
@@ -182,9 +213,10 @@ export function PosPage({ state, t, onSetInvoiceLanguage, onCompleteSale }: Prop
       setScannerOpen(false);
     }
   }
+  scanCallbackRef.current = handleBarcodeMatchCandidates;
 
   function handleCheckout() {
-    if (cart.length === 0) return;
+    if (!canCreateSales || cart.length === 0) return;
     const sale = onCompleteSale({
       cart,
       customerUuid: effectiveSavedCustomerUuid,
@@ -208,8 +240,25 @@ export function PosPage({ state, t, onSetInvoiceLanguage, onCompleteSale }: Prop
     }
   }
 
+  const visibleSales = useMemo(() => {
+    if (canViewAllSales || !currentAccount) return state.sales.slice(0, 10);
+    const idCandidates = new Set(
+      [currentAccount.fullName, currentAccount.username, state.settings.operatorName]
+        .map((x) => x.trim().toLowerCase())
+        .filter(Boolean)
+    );
+    return state.sales
+      .filter((s) => idCandidates.has((s.userId || '').trim().toLowerCase()))
+      .slice(0, 10);
+  }, [state.sales, canViewAllSales, currentAccount, state.settings.operatorName]);
+
   return (
     <div className="space-y-5">
+      {!canCreateSales && (
+        <div className="rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs font-bold text-amber-900">
+          {t.permissionRestrictedNotice}
+        </div>
+      )}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
         {/* Product Grid */}
         <div className="space-y-4 lg:col-span-7">
@@ -218,6 +267,7 @@ export function PosPage({ state, t, onSetInvoiceLanguage, onCompleteSale }: Prop
               <Search className="absolute left-3 top-2.5 h-4 w-4 text-gray-400" />
               <input
                 type="text"
+                data-pos-barcode-input="true"
                 value={search}
                 onChange={(e) => {
                   setSearch(e.target.value);
@@ -273,6 +323,17 @@ export function PosPage({ state, t, onSetInvoiceLanguage, onCompleteSale }: Prop
             >
               {wholesaleMode ? t.wholesaleMode : t.retailMode}
             </button>
+
+            <span
+              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-[11px] font-bold text-emerald-800"
+              title={hidDeviceNames.join(', ') || t.scannerAutoReadyLabel}
+            >
+              <ScanBarcode className="h-3.5 w-3.5 shrink-0 text-[#0E9F6E]" />
+              <span>
+                {t.scannerAutoReadyLabel}
+                {hidDeviceNames.length > 0 ? ` (${hidDeviceNames.length})` : ''}
+              </span>
+            </span>
           </div>
 
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
@@ -283,7 +344,7 @@ export function PosPage({ state, t, onSetInvoiceLanguage, onCompleteSale }: Prop
               return (
                 <button
                   key={p.uuid}
-                  disabled={outOfStock}
+                  disabled={outOfStock || !canCreateSales}
                   onClick={() => addToCart(p)}
                   className={`flex flex-col justify-between rounded-xl border px-3 py-2 text-left transition shadow-xs ${
                     outOfStock
@@ -671,7 +732,7 @@ export function PosPage({ state, t, onSetInvoiceLanguage, onCompleteSale }: Prop
             </div>
 
             <button
-              disabled={cart.length === 0}
+              disabled={cart.length === 0 || !canCreateSales}
               onClick={handleCheckout}
               className="w-full rounded-xl bg-[#1565C0] py-3 text-sm font-extrabold text-white shadow-sm hover:bg-[#0D2B5C] disabled:opacity-40"
             >
@@ -682,11 +743,11 @@ export function PosPage({ state, t, onSetInvoiceLanguage, onCompleteSale }: Prop
       </div>
 
       {/* Recent Invoices */}
-      {state.sales.length > 0 && (
+      {visibleSales.length > 0 && (
         <div className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm">
           <h3 className="mb-3 text-sm font-bold text-[#0D2B5C]">{t.recentSales}</h3>
           <div className="space-y-2">
-            {state.sales.slice(0, 10).map((s) => (
+            {visibleSales.map((s) => (
               <div
                 key={s.uuid}
                 className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-gray-100 bg-gray-50/70 px-3.5 py-2.5 text-xs"

@@ -128,13 +128,16 @@ fun DashboardScreen(
     syncSummary: SyncSummary,
     alerts: List<AppAlertEntity>,
     unreadAlerts: Int,
+    unreadNotices: Int = 0,
     canViewProfit: Boolean,
     canManageProducts: Boolean = false,
+    canManageExpenses: Boolean = false,
     onSelectPeriod: (DashboardPeriod) -> Unit,
     onSelectCustomRange: (Long, Long) -> Unit,
     onToggleLanguage: () -> Unit,
     onSyncNow: () -> Unit,
     onMarkAlertsRead: () -> Unit,
+    onNoticesClick: (() -> Unit)? = null,
     onDismissLowStockBanner: (String) -> Unit = {},
     onUpdateThresholdSettings: (Int, Boolean, Boolean, Boolean, (Result<Int>) -> Unit) -> Unit = { _, _, _, _, cb ->
         cb(Result.success(0))
@@ -171,9 +174,11 @@ fun DashboardScreen(
             isOnline = isOnline,
             syncSummary = syncSummary,
             unreadAlerts = unreadAlerts,
+            unreadNotices = unreadNotices,
             onToggleLanguage = onToggleLanguage,
             onSyncClick = onSyncNow,
-            onAlertsClick = { showAlertsDialog = true }
+            onAlertsClick = { showAlertsDialog = true },
+            onNoticesClick = onNoticesClick
         )
 
         OfflineStatusBanner(
@@ -273,9 +278,13 @@ fun DashboardScreen(
                     QuickActionPill(strings.newSale, Icons.Default.PointOfSale, PrimaryBlue, onNavigateToPos)
                     QuickActionPill(strings.businessAiTitle, Icons.Default.AutoAwesome, ProfitEmerald, onNavigateToAiAssistant)
                     QuickActionPill(strings.tallyKhataTitle, Icons.Default.Book, PrimaryBlue, onNavigateToTallyKhata)
-                    QuickActionPill(strings.scanBarcode, Icons.Default.QrCodeScanner, NavyInk, onNavigateToScanProduct)
-                    QuickActionPill(strings.addProduct, Icons.Default.AddBox, ProfitEmerald, onNavigateToAddProduct)
-                    QuickActionPill(strings.addExpense, Icons.Default.ReceiptLong, ExpenseCoral, onNavigateToExpenses)
+                    if (canManageProducts) {
+                        QuickActionPill(strings.scanBarcode, Icons.Default.QrCodeScanner, NavyInk, onNavigateToScanProduct)
+                        QuickActionPill(strings.addProduct, Icons.Default.AddBox, ProfitEmerald, onNavigateToAddProduct)
+                    }
+                    if (canManageExpenses) {
+                        QuickActionPill(strings.addExpense, Icons.Default.ReceiptLong, ExpenseCoral, onNavigateToExpenses)
+                    }
                     QuickActionPill(strings.syncNow, Icons.Default.Sync, StockCyan, onSyncNow)
                 }
             }

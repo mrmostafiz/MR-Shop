@@ -72,8 +72,10 @@ function fmtStamp(ts: number): string {
 
 export function buildBusinessContext(
   state: ShopState,
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  options: { canViewProfit?: boolean } = {}
 ): ShopAiContextSummary {
+  const canViewProfit = options.canViewProfit !== false;
   const todayStart = startOfDayMs(nowMs);
   const sevenDaysStart = startOfDaysAgoMs(nowMs, 6);
   const monthStart = startOfMonthMs(nowMs);
@@ -239,14 +241,24 @@ export function buildBusinessContext(
     `Preferred App Language: ${state.settings.language === 'bn' ? 'Bangla (বাংলা)' : 'English'}`,
     '',
     '1. SALES & PROFIT SUMMARY (Currency: BDT / ৳):',
-    `- Today (${todaySales.length} invoices): Sales=৳${fmtMoney(todaySalesTotal)}, GrossProfit=৳${fmtMoney(todayGrossProfit)}, Expenses=৳${fmtMoney(todayExpenseTotal)}, NetProfit=৳${fmtMoney(todayNetProfit)}`,
-    `- Last 7 Days (${weekSales.length} invoices): Sales=৳${fmtMoney(weekSalesTotal)}, NetProfit=৳${fmtMoney(weekNetProfit)}`,
-    `- This Month (${monthSales.length} invoices): Sales=৳${fmtMoney(monthSalesTotal)}, Expenses=৳${fmtMoney(monthExpenseTotal)}, NetProfit=৳${fmtMoney(monthNetProfit)}`,
-    `- All Time (${state.sales.length} invoices): Sales=৳${fmtMoney(allTimeSalesTotal)}, Expenses=৳${fmtMoney(allTimeExpenseTotal)}, NetProfit=৳${fmtMoney(allTimeNetProfit)}`,
+    canViewProfit
+      ? `- Today (${todaySales.length} invoices): Sales=৳${fmtMoney(todaySalesTotal)}, GrossProfit=৳${fmtMoney(todayGrossProfit)}, Expenses=৳${fmtMoney(todayExpenseTotal)}, NetProfit=৳${fmtMoney(todayNetProfit)}`
+      : `- Today (${todaySales.length} invoices): Sales=৳${fmtMoney(todaySalesTotal)}, Expenses=৳${fmtMoney(todayExpenseTotal)}`,
+    canViewProfit
+      ? `- Last 7 Days (${weekSales.length} invoices): Sales=৳${fmtMoney(weekSalesTotal)}, NetProfit=৳${fmtMoney(weekNetProfit)}`
+      : `- Last 7 Days (${weekSales.length} invoices): Sales=৳${fmtMoney(weekSalesTotal)}`,
+    canViewProfit
+      ? `- This Month (${monthSales.length} invoices): Sales=৳${fmtMoney(monthSalesTotal)}, Expenses=৳${fmtMoney(monthExpenseTotal)}, NetProfit=৳${fmtMoney(monthNetProfit)}`
+      : `- This Month (${monthSales.length} invoices): Sales=৳${fmtMoney(monthSalesTotal)}, Expenses=৳${fmtMoney(monthExpenseTotal)}`,
+    canViewProfit
+      ? `- All Time (${state.sales.length} invoices): Sales=৳${fmtMoney(allTimeSalesTotal)}, Expenses=৳${fmtMoney(allTimeExpenseTotal)}, NetProfit=৳${fmtMoney(allTimeNetProfit)}`
+      : `- All Time (${state.sales.length} invoices): Sales=৳${fmtMoney(allTimeSalesTotal)}, Expenses=৳${fmtMoney(allTimeExpenseTotal)}`,
     `- Current Cash Book Balance: ৳${fmtMoney(cashBalance)}`,
     '',
     '2. INVENTORY & STOCK:',
-    `- Active Products: ${activeProducts.length} | Total Stock Units: ${totalStockQty} | Stock Purchase Value: ৳${fmtMoney(stockPurchaseValue)} | Stock Sale Value: ৳${fmtMoney(stockSaleValue)}`,
+    canViewProfit
+      ? `- Active Products: ${activeProducts.length} | Total Stock Units: ${totalStockQty} | Stock Purchase Value: ৳${fmtMoney(stockPurchaseValue)} | Stock Sale Value: ৳${fmtMoney(stockSaleValue)}`
+      : `- Active Products: ${activeProducts.length} | Total Stock Units: ${totalStockQty} | Stock Sale Value: ৳${fmtMoney(stockSaleValue)}`,
     `- Low/Out-of-Stock Alerts (${lowStockItems.length}): ${lowStockLines || 'None (all stock healthy)'}`,
     `- Top Selling Products: ${topProducts || 'No sales items yet'}`,
     '',

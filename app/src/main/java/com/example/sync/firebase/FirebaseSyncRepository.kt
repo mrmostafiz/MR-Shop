@@ -116,6 +116,18 @@ class FirebaseSyncRepository(
         return resolved
     }
 
+    suspend fun effectiveShopOwnerUid(): String {
+        val uid = auth.currentUser?.uid.orEmpty()
+        if (uid.isBlank()) return ""
+        val snap = prefs.getSnapshot()
+        return snap.shopOwnerUid.ifBlank { uid }
+    }
+
+    private suspend fun isCloudSyncAllowedForSession(): Boolean {
+        val status = prefs.getSnapshot().cloudDeviceStatus
+        return status !in listOf("BLOCKED", "REVOKED", "PENDING")
+    }
+
     /**
      * Authenticates with Firebase using Google Sign-In via Jetpack Credential Manager.
      * Uses R.string.default_web_client_id generated from google-services.json.
@@ -152,7 +164,6 @@ class FirebaseSyncRepository(
                 ?: return Result.failure(IllegalStateException("Firebase sign-in returned no user"))
 
             knownRemoteDocIds.clear()
-            updateSyncMeta(0L, 0L, "CONNECTED").getOrNull()
 
             Result.success(
                 FirebaseUserSummary(
@@ -168,6 +179,10 @@ class FirebaseSyncRepository(
         }
     }
 
+    fun clearKnownRemoteDocsCache() {
+        knownRemoteDocIds.clear()
+    }
+
     suspend fun signOut() {
         knownRemoteDocIds.clear()
         runCatching {
@@ -179,13 +194,17 @@ class FirebaseSyncRepository(
     }
 
     suspend fun testConnection(): Result<String> {
-        val uid = auth.currentUser?.uid
+        val actor = auth.currentUser
             ?: return Result.failure(IllegalStateException("Not signed in to Firebase"))
-        val path = "users/$uid/sync_meta/primary"
+        if (!isCloudSyncAllowedForSession()) {
+            return Result.failure(IllegalStateException("Device access is pending or blocked by Admin"))
+        }
+        val uid = effectiveShopOwnerUid()
         val deviceId = deviceSourceId()
+        val path = "users/$uid/sync_meta/$deviceId"
         return try {
             val docRef = firestore.collection("users").document(uid)
-                .collection("sync_meta").document("primary")
+                .collection("sync_meta").document(deviceId)
             val existing = docRef.get(Source.SERVER).await()
             if (existing.exists()) {
                 docRef.update(
@@ -220,9 +239,16 @@ class FirebaseSyncRepository(
      * while returning all coalesced eventUuids as accepted.
      */
     suspend fun syncQueueBatch(events: List<SyncQueueEntity>): Result<List<String>> {
-        val uid = auth.currentUser?.uid
+        val actor = auth.currentUser
             ?: return Result.failure(IllegalStateException("Firebase user not signed in"))
         if (events.isEmpty()) return Result.success(emptyList())
+        if (!isCloudSyncAllowedForSession()) {
+            return Result.failure(IllegalStateException("Cloud sync paused: device pending or blocked by Admin"))
+        }
+        val snapPrefs = prefs.getSnapshot()
+        val uid = snapPrefs.shopOwnerUid.ifBlank { actor.uid }
+        val isStaff = uid != actor.uid
+        val isSalesOnly = isStaff && snapPrefs.cloudMemberRole != "MANAGER"
 
         val sourceDevice = deviceSourceId()
         val baseCol = firestore.collection("users").document(uid).collection("shop_records")
@@ -235,7 +261,16 @@ class FirebaseSyncRepository(
         )
 
         val grouped = LinkedHashMap<String, CoalescedOp>()
+        val skippedRestrictedIds = mutableListOf<String>()
         for (ev in events) {
+            if (isStaff && ev.entityType == "USERS") {
+                skippedRestrictedIds.add(ev.eventUuid)
+                continue
+            }
+            if (isSalesOnly && ev.entityType == "SETTINGS") {
+                skippedRestrictedIds.add(ev.eventUuid)
+                continue
+            }
             val key = "${ev.entityType}::${ev.entityUuid.ifBlank { ev.eventUuid }}"
             val rawId = ev.entityUuid.ifBlank { ev.eventUuid }
             val docId = sanitizeDocId(rawId)
@@ -251,7 +286,8 @@ class FirebaseSyncRepository(
         }
 
         val ops = grouped.values.toList()
-        val acceptedAll = mutableListOf<String>()
+        val acceptedAll = mutableListOf<String>().apply { addAll(skippedRestrictedIds) }
+        if (ops.isEmpty()) return Result.success(acceptedAll)
 
         return try {
             for (chunk in ops.chunked(200)) {
@@ -287,7 +323,9 @@ class FirebaseSyncRepository(
                             operation = ev.operation,
                             payloadSummary = sanitizedSummary,
                             checksum = checksum,
-                            sourceDevice = sourceDevice
+                            sourceDevice = sourceDevice,
+                            actorUid = actor.uid,
+                            actorEmail = actor.email.orEmpty()
                         )
                         val exists = op.docId in knownRemoteDocIds
                         if (exists) {
@@ -313,7 +351,9 @@ class FirebaseSyncRepository(
                             operation = ev.operation,
                             payloadSummary = sanitizedSummary,
                             checksum = checksum,
-                            sourceDevice = sourceDevice
+                            sourceDevice = sourceDevice,
+                            actorUid = actor.uid,
+                            actorEmail = actor.email.orEmpty()
                         )
                         val snap = docRef.get(Source.SERVER).await()
                         if (snap.exists()) {
@@ -345,12 +385,15 @@ class FirebaseSyncRepository(
         failedCount: Long,
         lastSyncStatus: String
     ): Result<Unit> {
-        val uid = auth.currentUser?.uid ?: return Result.success(Unit)
-        val path = "users/$uid/sync_meta/primary"
+        auth.currentUser ?: return Result.success(Unit)
+        if (!isCloudSyncAllowedForSession()) return Result.success(Unit)
+        val uid = effectiveShopOwnerUid()
+        if (uid.isBlank()) return Result.success(Unit)
         val deviceId = deviceSourceId()
+        val path = "users/$uid/sync_meta/$deviceId"
         return try {
             val docRef = firestore.collection("users").document(uid)
-                .collection("sync_meta").document("primary")
+                .collection("sync_meta").document(deviceId)
             val snap = docRef.get().await()
             if (snap.exists()) {
                 docRef.update(
@@ -528,9 +571,18 @@ class FirebaseSyncRepository(
         db: MrShopDatabase,
         prefsOverride: SecurePreferences? = null
     ): Result<Int> {
-        val uid = auth.currentUser?.uid ?: return Result.success(0)
-        val sourceDevice = deviceSourceId()
+        val actor = auth.currentUser ?: return Result.success(0)
         val activePrefs = prefsOverride ?: prefs
+        val snapPrefs = activePrefs.getSnapshot()
+        if (snapPrefs.cloudDeviceStatus in listOf("BLOCKED", "REVOKED", "PENDING")) {
+            return Result.success(0)
+        }
+        val uid = snapPrefs.shopOwnerUid.ifBlank { actor.uid }
+        // Only the Shop Owner backfills initial offline records into their shop
+        if (uid != actor.uid) {
+            return Result.success(0)
+        }
+        val sourceDevice = deviceSourceId()
         return try {
             val baseCol = firestore.collection("users").document(uid).collection("shop_records")
             val remoteSnap = baseCol.get(Source.SERVER).await()
@@ -605,7 +657,9 @@ class FirebaseSyncRepository(
                         operation = "UPSERT",
                         payloadSummary = sanitized,
                         checksum = checksum,
-                        sourceDevice = sourceDevice
+                        sourceDevice = sourceDevice,
+                        actorUid = actor.uid,
+                        actorEmail = actor.email.orEmpty()
                     )
                     batch.set(docRef, cloud.toCreateMap())
                     knownRemoteDocIds.add(docId)
@@ -625,9 +679,13 @@ class FirebaseSyncRepository(
      * Real-time Firestore delta listener using documentChanges() so ONLY newly added or
      * modified remote records are streamed immediately (< 1s latency) while ignoring self-echoes.
      */
-    fun observeRemoteShopDeltas(selfDeviceId: String): Flow<List<ShopRecordCloud>> = callbackFlow {
-        val uid = auth.currentUser?.uid
-        if (uid.isNullOrBlank()) {
+    fun observeRemoteShopDeltas(
+        selfDeviceId: String,
+        targetOwnerUid: String = ""
+    ): Flow<List<ShopRecordCloud>> = callbackFlow {
+        val actorUid = auth.currentUser?.uid
+        val uid = targetOwnerUid.ifBlank { effectiveShopOwnerUid() }
+        if (actorUid.isNullOrBlank() || uid.isBlank() || !isCloudSyncAllowedForSession()) {
             close()
             return@callbackFlow
         }
@@ -667,7 +725,14 @@ class FirebaseSyncRepository(
         sinceMs: Long = 0L,
         prefsOverride: SecurePreferences? = null
     ): Result<Int> {
-        val uid = auth.currentUser?.uid ?: return Result.success(0)
+        auth.currentUser ?: return Result.success(0)
+        val activePrefs = prefsOverride ?: prefs
+        val snapPrefs = activePrefs.getSnapshot()
+        if (snapPrefs.cloudDeviceStatus in listOf("BLOCKED", "REVOKED", "PENDING")) {
+            return Result.success(0)
+        }
+        val uid = snapPrefs.shopOwnerUid.ifBlank { auth.currentUser?.uid.orEmpty() }
+        if (uid.isBlank()) return Result.success(0)
         val path = "users/$uid/shop_records"
         return try {
             val baseCol = firestore.collection("users").document(uid).collection("shop_records")

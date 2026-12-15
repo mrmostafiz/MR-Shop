@@ -53,6 +53,14 @@ class DriveBackupWorker(
             firebaseSync = if (firebaseRepo.currentUserSummary() != null) firebaseRepo else null
         )
 
+        runCatching {
+            manager.syncMonthlyAuditReports(
+                db = db,
+                prefs = prefs,
+                accessToken = accessToken
+            )
+        }
+
         return if (backupResult.isSuccess) {
             Result.success()
         } else {

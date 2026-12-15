@@ -1,10 +1,12 @@
 import { useMemo, useState } from 'react';
 import { Receipt, Trash2 } from 'lucide-react';
 import { formatBdt, formatDateTime, localizePaymentMethod, type WebStrings } from '../i18n/strings';
-import type { ShopState } from '../types';
+import type { ShopAccount, ShopState } from '../types';
+import { hasPermission } from '../utils/rolePermissions';
 
 interface Props {
   state: ShopState;
+  currentAccount: ShopAccount | null;
   t: WebStrings;
   onAddExpense: (input: {
     title: string;
@@ -18,7 +20,8 @@ interface Props {
 
 const CATEGORIES = ['Shop Rent', 'Electricity', 'Staff Salary', 'Transport', 'Maintenance', 'Tea/Snacks', 'Other'];
 
-export function ExpensesPage({ state, t, onAddExpense, onDeleteExpense }: Props) {
+export function ExpensesPage({ state, currentAccount, t, onAddExpense, onDeleteExpense }: Props) {
+  const canManageExpenses = hasPermission(currentAccount, 'MANAGE_EXPENSES');
   const [title, setTitle] = useState('');
   const [category, setCategory] = useState(CATEGORIES[0]);
   const [amount, setAmount] = useState('');
@@ -53,10 +56,11 @@ export function ExpensesPage({ state, t, onAddExpense, onDeleteExpense }: Props)
 
   return (
     <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-      <form
-        onSubmit={handleSubmit}
-        className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm lg:col-span-4 space-y-3 text-xs h-fit"
-      >
+      {canManageExpenses && (
+        <form
+          onSubmit={handleSubmit}
+          className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm lg:col-span-4 space-y-3 text-xs h-fit"
+        >
         <div className="flex items-center justify-between border-b border-gray-100 pb-3">
           <div className="flex items-center gap-2">
             <Receipt className="h-5 w-5 text-[#E02424]" />
@@ -134,9 +138,14 @@ export function ExpensesPage({ state, t, onAddExpense, onDeleteExpense }: Props)
         >
           {t.save}
         </button>
-      </form>
+        </form>
+      )}
 
-      <div className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm lg:col-span-8 space-y-2.5">
+      <div
+        className={`rounded-2xl border border-gray-200 bg-white p-5 shadow-sm space-y-2.5 ${
+          canManageExpenses ? 'lg:col-span-8' : 'lg:col-span-12'
+        }`}
+      >
         <h2 className="text-sm font-extrabold text-[#0D2B5C]">{t.navExpenses}</h2>
         {visibleExpenses.map((exp) => (
           <div
@@ -154,12 +163,14 @@ export function ExpensesPage({ state, t, onAddExpense, onDeleteExpense }: Props)
               <span className="font-mono-num font-extrabold text-[#E02424]">
                 -{formatBdt(exp.amount)}
               </span>
-              <button
-                onClick={() => onDeleteExpense(exp.uuid)}
-                className="rounded-lg p-1.5 text-red-500 hover:bg-red-50"
-              >
-                <Trash2 className="h-4 w-4" />
-              </button>
+              {canManageExpenses && (
+                <button
+                  onClick={() => onDeleteExpense(exp.uuid)}
+                  className="rounded-lg p-1.5 text-red-500 hover:bg-red-50"
+                >
+                  <Trash2 className="h-4 w-4" />
+                </button>
+              )}
             </div>
           </div>
         ))}

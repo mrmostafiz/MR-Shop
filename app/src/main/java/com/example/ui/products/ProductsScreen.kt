@@ -113,13 +113,15 @@ fun ProductsScreen(
     repository: ShopRepository,
     isOnline: Boolean,
     syncSummary: SyncSummary,
+    unreadNotices: Int = 0,
     canManageProducts: Boolean,
     canViewProfit: Boolean,
     initialOpenScanner: Boolean = false,
     initialOpenAdd: Boolean = false,
     onConsumedInitialAction: () -> Unit,
     onToggleLanguage: () -> Unit,
-    onSyncNow: () -> Unit
+    onSyncNow: () -> Unit,
+    onNoticesClick: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val strings = LocalAppStrings.current
@@ -214,8 +216,10 @@ fun ProductsScreen(
                 subtitle = "${products.size} ${strings.totalItems}",
                 isOnline = isOnline,
                 syncSummary = syncSummary,
+                unreadNotices = unreadNotices,
                 onToggleLanguage = onToggleLanguage,
-                onSyncClick = onSyncNow
+                onSyncClick = onSyncNow,
+                onNoticesClick = onNoticesClick
             )
 
             OfflineStatusBanner(

@@ -52,7 +52,7 @@ if (!gotSingleInstanceLock) {
   });
 }
 
-ipcMain.handle('desktop-google-auth', async () => {
+ipcMain.handle('desktop-google-auth', async (_event, options) => {
   if (!appOrigin || !offlineServer) {
     throw new Error('Desktop server is not ready yet');
   }
@@ -66,7 +66,8 @@ ipcMain.handle('desktop-google-auth', async () => {
 
   const state = crypto.randomBytes(24).toString('hex');
   const authBridgeBase = 'https://mr-shop-sigma.vercel.app';
-  const authUrl = `${authBridgeBase}/?desktopAuthState=${encodeURIComponent(state)}&desktopPort=${encodeURIComponent(String(offlineServer.port))}`;
+  const scopeParam = options && options.includeDriveScope ? '&scope=drive' : '';
+  const authUrl = `${authBridgeBase}/?desktopAuthState=${encodeURIComponent(state)}&desktopPort=${encodeURIComponent(String(offlineServer.port))}${scopeParam}`;
 
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
