@@ -13,6 +13,7 @@ import com.example.data.entities.PaymentEntity
 import com.example.data.entities.ProductEntity
 import com.example.data.entities.SaleEntity
 import com.example.data.entities.SaleItemEntity
+import com.example.data.entities.ShopNoticeEntity
 import com.example.data.entities.StockMovementEntity
 import com.example.data.entities.SupplierEntity
 import com.example.data.entities.SyncQueueEntity
@@ -31,6 +32,8 @@ import com.example.sync.api.AppsScriptApi
 import com.example.sync.drive.DriveBackupManager
 import com.example.sync.firebase.FirebaseSyncRepository
 import com.example.sync.firebase.FirebaseUserSummary
+import com.example.sync.firebase.ShopCloudAccessRepository
+import com.example.sync.firebase.ShopNoticeCloud
 import com.example.sync.firebase.SyncCoordinatorLock
 import com.example.sync.queue.SyncPayloadMapper
 import com.example.utils.DateTimeUtils
@@ -62,6 +65,7 @@ class ShopRepository(
     val firebaseSync: FirebaseSyncRepository = FirebaseSyncRepository(context)
 ) {
     private val alertReconcileMutex = Mutex()
+    val cloudAccess: ShopCloudAccessRepository by lazy { ShopCloudAccessRepository(firebaseSync) }
 
     val usersFlow: Flow<List<UserEntity>> = db.userDao().observeAll()
     val productsFlow: Flow<List<ProductEntity>> = db.productDao().observeAll()
@@ -86,6 +90,7 @@ class ShopRepository(
     val driveBackupsFlow: Flow<List<DriveBackupRecordEntity>> = db.driveBackupDao().observeAll()
     val tallyPersonsFlow: Flow<List<TallyPersonEntity>> = db.tallyPersonDao().observeAll()
     val tallyEntriesFlow: Flow<List<TallyEntryEntity>> = db.tallyEntryDao().observeAll()
+    val noticesFlow: Flow<List<ShopNoticeEntity>> = db.noticeDao().observeAll()
 
     fun observeTallyEntriesForPerson(personUuid: String): Flow<List<TallyEntryEntity>> =
         db.tallyEntryDao().observeForPerson(personUuid)
@@ -136,6 +141,7 @@ class ShopRepository(
             return AuthResult.Error("INVALID_CREDENTIALS")
         }
         prefs.setLoggedInUserUuid(user.uuid)
+        prefs.recordAuthTime(System.currentTimeMillis())
         logAudit(user, "LOGIN", "USERS", user.uuid, "User signed in with password")
         return AuthResult.Success(user)
     }
@@ -153,6 +159,7 @@ class ShopRepository(
         val token = prefs.getBiometricToken(user.uuid)
         if (token.isBlank()) return AuthResult.Error("BIOMETRIC_REVOKED")
         prefs.setLoggedInUserUuid(user.uuid)
+        prefs.recordAuthTime(System.currentTimeMillis())
         logAudit(user, "LOGIN_BIOMETRIC", "USERS", user.uuid, "User signed in with biometric")
         return AuthResult.Success(user)
     }
@@ -163,13 +170,30 @@ class ShopRepository(
         if (!settings.pinLoginEnabled) {
             return AuthResult.Error("PIN_DISABLED")
         }
-        val user = db.userDao().findByUsername(username.trim())
-            ?: return AuthResult.Error("INVALID_CREDENTIALS")
+        val cleanPin = pin.trim()
+        if (!PasswordHasher.isValidPinFormat(cleanPin) && cleanPin.length !in 4..8) {
+            return AuthResult.Error("INVALID_PIN")
+        }
+        val cleanUser = username.trim()
+        val allUsers = db.userDao().getAll()
+        val user = if (cleanUser.isNotBlank()) {
+            allUsers.firstOrNull {
+                it.username.equals(cleanUser, ignoreCase = true) ||
+                    (settings.firebaseConnectedEmail.isNotBlank() &&
+                        cleanUser.equals(settings.firebaseConnectedEmail.trim(), ignoreCase = true) &&
+                        UserRole.fromName(it.role) == UserRole.ADMINISTRATOR)
+            } ?: return AuthResult.Error("INVALID_CREDENTIALS")
+        } else {
+            allUsers.firstOrNull {
+                it.isActive && it.pinHash.isNotBlank() && PasswordHasher.verifyFlexiblePin(cleanPin, it.pinHash)
+            } ?: return AuthResult.Error("INVALID_PIN")
+        }
         if (!user.isActive) return AuthResult.Error("ACCOUNT_DISABLED")
-        if (user.pinHash.isBlank() || !PasswordHasher.verifyPassword(pin.trim(), user.pinHash)) {
+        if (user.pinHash.isBlank() || !PasswordHasher.verifyFlexiblePin(cleanPin, user.pinHash)) {
             return AuthResult.Error("INVALID_PIN")
         }
         prefs.setLoggedInUserUuid(user.uuid)
+        prefs.recordAuthTime(System.currentTimeMillis())
         logAudit(user, "LOGIN_PIN", "USERS", user.uuid, "User signed in with PIN")
         return AuthResult.Success(user)
     }
@@ -179,7 +203,6 @@ class ShopRepository(
         val allUsers = db.userDao().getAll()
         val normalizedEmail = googleUser.email.trim().lowercase()
 
-        // 1. Match exact email if an account uses that email as username
         val emailMatch = if (normalizedEmail.isNotBlank()) {
             allUsers.firstOrNull { it.username.trim().lowercase() == normalizedEmail }
         } else {
@@ -189,7 +212,6 @@ class ShopRepository(
             return AuthResult.Error("ACCOUNT_DISABLED")
         }
 
-        // 2. Otherwise sign into the primary active Administrator account (or first active user)
         val target = emailMatch
             ?: allUsers.firstOrNull {
                 it.isActive && it.username.equals("admin", ignoreCase = true)
@@ -220,10 +242,138 @@ class ShopRepository(
         }
 
         prefs.setLoggedInUserUuid(resolvedUser.uuid)
+        prefs.recordAuthTime(System.currentTimeMillis())
         prefs.setFirebaseConnected(googleUser.uid, googleUser.email)
         val emailTag = googleUser.email.ifBlank { googleUser.uid }
         logAudit(resolvedUser, "LOGIN_GOOGLE", "USERS", resolvedUser.uuid, "User signed in with Google ($emailTag)")
         return AuthResult.Success(resolvedUser)
+    }
+
+    suspend fun loginCloudMemberWithGoogle(
+        googleUser: FirebaseUserSummary,
+        role: UserRole,
+        permissions: Set<AppPermission>,
+        displayNameOverride: String = "",
+        remotePinHash: String = ""
+    ): AuthResult {
+        ensureSeeded()
+        val cleanEmail = googleUser.email.trim().lowercase()
+        val resolvedName = displayNameOverride.trim().ifBlank {
+            googleUser.displayName.trim().ifBlank {
+                cleanEmail.substringBefore("@").ifBlank { "Member" }
+            }
+        }
+        val allUsers = db.userDao().getAll()
+        val existingByEmail = if (cleanEmail.isNotBlank()) {
+            allUsers.firstOrNull { it.username.trim().lowercase() == cleanEmail }
+        } else null
+
+        val target = if (role == UserRole.ADMINISTRATOR) {
+            existingByEmail
+                ?: allUsers.firstOrNull { it.isActive && it.username.equals("admin", ignoreCase = true) }
+                ?: allUsers.firstOrNull { it.isActive && UserRole.fromName(it.role) == UserRole.ADMINISTRATOR }
+        } else {
+            existingByEmail
+        }
+
+        val now = System.currentTimeMillis()
+        val resolvedPermsRaw = AppPermission.serialize(
+            if (role == UserRole.ADMINISTRATOR) AppPermission.defaultForRole(UserRole.ADMINISTRATOR) else permissions
+        )
+
+        val resolvedUser = if (target != null) {
+            val mergedPin = remotePinHash.trim().takeIf { it.isNotBlank() } ?: target.pinHash
+            val updated = target.copy(
+                username = if (role != UserRole.ADMINISTRATOR && cleanEmail.isNotBlank()) cleanEmail else target.username,
+                fullName = if (target.fullName == "Shop Administrator" || role != UserRole.ADMINISTRATOR) resolvedName else target.fullName,
+                role = role.name,
+                permissionsRaw = resolvedPermsRaw,
+                pinHash = mergedPin,
+                mustChangePassword = false,
+                isActive = true,
+                updatedAt = now
+            )
+            db.userDao().upsert(updated)
+            updated
+        } else {
+            val created = UserEntity(
+                username = cleanEmail.ifBlank { "staff_${googleUser.uid.take(8)}" },
+                fullName = resolvedName,
+                passwordHash = PasswordHasher.hashPassword(UUID.randomUUID().toString()),
+                role = role.name,
+                permissionsRaw = resolvedPermsRaw,
+                pinHash = remotePinHash.trim(),
+                mustChangePassword = false,
+                isActive = true,
+                createdAt = now,
+                updatedAt = now
+            )
+            val newId = db.userDao().upsert(created)
+            created.copy(id = newId)
+        }
+
+        prefs.setLoggedInUserUuid(resolvedUser.uuid)
+        prefs.recordAuthTime(now)
+        prefs.setFirebaseConnected(googleUser.uid, googleUser.email)
+        val emailTag = googleUser.email.ifBlank { googleUser.uid }
+        logAudit(resolvedUser, "LOGIN_GOOGLE", "USERS", resolvedUser.uuid, "Cloud sign-in ($emailTag, ${role.name})")
+        return AuthResult.Success(resolvedUser)
+    }
+
+    suspend fun completeMandatoryPinSetup(userUuid: String, pin: String): Result<UserEntity> {
+        val cleanPin = pin.trim()
+        if (!PasswordHasher.isValidPinFormat(cleanPin)) {
+            return Result.failure(IllegalArgumentException("PIN must be 6-8 digits"))
+        }
+        return runCatching {
+            val user = db.userDao().findByUuid(userUuid) ?: throw IllegalStateException("User not found")
+            val updated = user.copy(
+                pinHash = PasswordHasher.hashPin(cleanPin),
+                mustChangePassword = false,
+                updatedAt = System.currentTimeMillis()
+            )
+            db.userDao().upsert(updated)
+            logAudit(updated, "SET_MANDATORY_PIN", "USERS", userUuid, "Mandatory 6-8 digit PIN configured")
+            updated
+        }
+    }
+
+    suspend fun changeOwnPin(userUuid: String, currentPin: String, newPin: String): Result<Unit> {
+        val cleanNewPin = newPin.trim()
+        if (!PasswordHasher.isValidPinFormat(cleanNewPin)) {
+            return Result.failure(IllegalArgumentException("PIN must be 6-8 digits"))
+        }
+        return runCatching {
+            val user = db.userDao().findByUuid(userUuid) ?: throw IllegalStateException("User not found")
+            if (user.pinHash.isNotBlank() && !PasswordHasher.verifyFlexiblePin(currentPin.trim(), user.pinHash)) {
+                throw IllegalStateException("INVALID_CURRENT_PIN")
+            }
+            val updated = user.copy(
+                pinHash = PasswordHasher.hashPin(cleanNewPin),
+                mustChangePassword = false,
+                updatedAt = System.currentTimeMillis()
+            )
+            db.userDao().upsert(updated)
+            logAudit(updated, "CHANGE_PIN", "USERS", userUuid, "User changed own PIN")
+        }
+    }
+
+    suspend fun resetPinAfterEmailVerification(targetUserUuid: String, newPin: String): Result<Unit> {
+        val cleanPin = newPin.trim()
+        if (!PasswordHasher.isValidPinFormat(cleanPin)) {
+            return Result.failure(IllegalArgumentException("PIN must be 6-8 digits"))
+        }
+        return runCatching {
+            val user = db.userDao().findByUuid(targetUserUuid) ?: throw IllegalStateException("User not found")
+            val updated = user.copy(
+                pinHash = PasswordHasher.hashPin(cleanPin),
+                mustChangePassword = false,
+                updatedAt = System.currentTimeMillis()
+            )
+            db.userDao().upsert(updated)
+            prefs.recordAuthTime(System.currentTimeMillis())
+            logAudit(updated, "FORGOT_PIN_RESET", "USERS", targetUserUuid, "PIN reset after Gmail verification")
+        }
     }
 
     suspend fun setUserBiometricEnabled(userUuid: String, enabled: Boolean): Result<Unit> {
@@ -248,12 +398,12 @@ class ShopRepository(
             return Result.failure(SecurityException("Permission denied"))
         }
         val cleanPin = pin.trim()
-        if (cleanPin.isNotEmpty() && (cleanPin.length < 4 || cleanPin.length > 8 || !cleanPin.all { it.isDigit() })) {
-            return Result.failure(IllegalArgumentException("PIN must be 4-8 digits"))
+        if (cleanPin.isNotEmpty() && !PasswordHasher.isValidPinFormat(cleanPin)) {
+            return Result.failure(IllegalArgumentException("PIN must be 6-8 digits"))
         }
         return runCatching {
             val user = db.userDao().findByUuid(targetUuid) ?: throw IllegalStateException("User not found")
-            val newHash = if (cleanPin.isEmpty()) "" else PasswordHasher.hashPassword(cleanPin)
+            val newHash = if (cleanPin.isEmpty()) "" else PasswordHasher.hashPin(cleanPin)
             val updated = user.copy(pinHash = newHash, updatedAt = System.currentTimeMillis())
             db.userDao().upsert(updated)
             logAudit(actor, if (cleanPin.isEmpty()) "CLEAR_PIN" else "SET_PIN", "USERS", targetUuid, "PIN updated for ${user.username}")
@@ -333,6 +483,9 @@ class ShopRepository(
                 passwordHash = passwordHash,
                 role = role.name,
                 permissionsRaw = AppPermission.serialize(permissions),
+                pinHash = existing?.pinHash ?: "",
+                biometricEnabled = existing?.biometricEnabled ?: false,
+                sessionRevokedAt = existing?.sessionRevokedAt ?: 0L,
                 mustChangePassword = existing?.mustChangePassword ?: false,
                 isActive = isActive,
                 createdAt = existing?.createdAt ?: now,
@@ -1269,7 +1422,8 @@ class ShopRepository(
         return SyncCoordinatorLock.mutex.withLock {
             val settings = prefs.getSnapshot()
             val sheetsConfigured = settings.appsScriptUrl.isNotBlank()
-            val firebaseSignedIn = firebaseSync.currentUserSummary() != null
+            val deviceAllowed = settings.cloudDeviceStatus !in listOf("BLOCKED", "REVOKED", "PENDING")
+            val firebaseSignedIn = firebaseSync.currentUserSummary() != null && deviceAllowed
             if (!sheetsConfigured && !firebaseSignedIn) return@withLock 0 to null
 
             // Recover any rows left in SYNCING if process was killed mid-batch
@@ -1937,5 +2091,102 @@ class ShopRepository(
                 type = type
             )
         )
+    }
+
+    suspend fun syncNoticesFromCloud(ownerUid: String, cloudNotices: List<ShopNoticeCloud>) {
+        val now = System.currentTimeMillis()
+        val entities = cloudNotices.map { c ->
+            val resolvedUuid = c.uuid.ifBlank { c.noticeUuid }.ifBlank { c.id }.ifBlank { UUID.randomUUID().toString() }
+            ShopNoticeEntity(
+                uuid = resolvedUuid,
+                ownerUid = c.ownerUid.ifBlank { ownerUid },
+                title = c.title.ifBlank { "Notice" },
+                message = c.message.ifBlank { "-" },
+                targetRole = c.targetRole.ifBlank { "ALL" },
+                senderName = c.senderName,
+                senderEmail = c.senderEmail,
+                createdAt = if (c.createdAtMs > 0L) c.createdAtMs else now,
+                updatedAt = now
+            )
+        }
+        val remoteIds = entities.map { it.uuid }.toSet()
+        db.withTransaction {
+            val local = db.noticeDao().getAll()
+            for (item in local) {
+                if ((ownerUid.isBlank() || item.ownerUid == ownerUid) && item.uuid !in remoteIds) {
+                    db.noticeDao().deleteByUuid(item.uuid)
+                }
+            }
+            if (entities.isNotEmpty()) {
+                db.noticeDao().upsertAll(entities)
+            }
+        }
+    }
+
+    suspend fun publishNotice(
+        actor: UserEntity,
+        ownerUid: String,
+        senderEmail: String,
+        title: String,
+        message: String,
+        targetRole: String
+    ): Result<Unit> {
+        if (UserRole.fromName(actor.role) != UserRole.ADMINISTRATOR) {
+            return Result.failure(SecurityException("Only Admin can send notices"))
+        }
+        val cleanTitle = title.trim()
+        val cleanMsg = message.trim()
+        if (cleanTitle.isBlank() || cleanMsg.isBlank()) {
+            return Result.failure(IllegalArgumentException("Notice title and message are required"))
+        }
+        val cleanRole = if (targetRole in listOf("ALL", "MANAGER", "SALES_STAFF")) targetRole else "ALL"
+        val now = System.currentTimeMillis()
+        val uuid = UUID.randomUUID().toString()
+        val entity = ShopNoticeEntity(
+            uuid = uuid,
+            ownerUid = ownerUid,
+            title = cleanTitle,
+            message = cleanMsg,
+            targetRole = cleanRole,
+            senderName = actor.fullName.ifBlank { actor.username },
+            senderEmail = senderEmail.trim(),
+            createdAt = now,
+            updatedAt = now
+        )
+        db.noticeDao().upsert(entity)
+        if (ownerUid.isNotBlank()) {
+            val cloudRes = cloudAccess.publishNotice(
+                ownerUid = ownerUid,
+                notice = ShopNoticeCloud(
+                    id = uuid,
+                    uuid = uuid,
+                    noticeUuid = uuid,
+                    ownerUid = ownerUid,
+                    title = cleanTitle,
+                    message = cleanMsg,
+                    targetRole = cleanRole,
+                    senderName = entity.senderName,
+                    senderEmail = entity.senderEmail,
+                    createdAtMs = now
+                )
+            )
+            if (cloudRes.isFailure) return cloudRes
+        }
+        return Result.success(Unit)
+    }
+
+    suspend fun deleteNotice(
+        actor: UserEntity,
+        ownerUid: String,
+        notice: ShopNoticeEntity
+    ): Result<Unit> {
+        if (UserRole.fromName(actor.role) != UserRole.ADMINISTRATOR) {
+            return Result.failure(SecurityException("Only Admin can delete notices"))
+        }
+        db.noticeDao().deleteByUuid(notice.uuid)
+        if (ownerUid.isNotBlank()) {
+            return cloudAccess.deleteNotice(ownerUid, notice.uuid)
+        }
+        return Result.success(Unit)
     }
 }

@@ -29,6 +29,7 @@ import {
 } from 'firebase/firestore';
 import type { ShopState, SyncQueueEvent } from '../types';
 import { sha256Hex } from '../utils/backup';
+import { getWebAppVersion } from './cloudAccessHelpers';
 import {
   decideAutoSync,
   getWebDeviceId,
@@ -52,7 +53,7 @@ declare global {
     mrShopDesktop?: {
       isDesktop?: boolean;
       platform?: string;
-      startGoogleAuth?: () => Promise<{
+      startGoogleAuth?: (options?: { includeDriveScope?: boolean }) => Promise<{
         idToken?: string | null;
         accessToken?: string | null;
       }>;
@@ -71,24 +72,80 @@ const FIREBASE_CONFIG = {
 };
 
 const FIRESTORE_DATABASE_ID = 'ai-studio-android-mrshop-d5cff2ab-0bd3-49a3-adee-f2436d326cbc';
+const DRIVE_FILE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
+const DRIVE_TOKEN_SESSION_KEY = 'mr_shop_drive_oauth_token';
 
 const app = getApps().length > 0 ? getApps()[0] : initializeApp(FIREBASE_CONFIG);
 export const firebaseApp = app;
 export const firebaseAuth = getAuth(app);
 export const firestoreDb = getFirestore(app, FIRESTORE_DATABASE_ID);
 
-// Session cache of document IDs already verified in Firestore, eliminating redundant getDoc() reads
+// Session cache of document keys (`${ownerUid}::${docId}`) already verified in Firestore
 const knownRemoteDocIds = new Set<string>();
+let cachedDriveAccessToken: string | null = null;
+let cachedDriveAccessTokenAt = 0;
+
+function setDriveAccessToken(token: string | null | undefined) {
+  const clean = (token ?? '').trim();
+  if (!clean) return;
+  cachedDriveAccessToken = clean;
+  cachedDriveAccessTokenAt = Date.now();
+  try {
+    sessionStorage.setItem(
+      DRIVE_TOKEN_SESSION_KEY,
+      JSON.stringify({ token: clean, at: cachedDriveAccessTokenAt })
+    );
+  } catch {
+    // Ignore storage error
+  }
+}
+
+export function getCachedGoogleDriveToken(): string | null {
+  if (cachedDriveAccessToken && Date.now() - cachedDriveAccessTokenAt < 45 * 60_000) {
+    return cachedDriveAccessToken;
+  }
+  try {
+    const raw = sessionStorage.getItem(DRIVE_TOKEN_SESSION_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as { token?: string; at?: number };
+      if (parsed.token && parsed.at && Date.now() - parsed.at < 45 * 60_000) {
+        cachedDriveAccessToken = parsed.token;
+        cachedDriveAccessTokenAt = parsed.at;
+        return parsed.token;
+      }
+    }
+  } catch {
+    // Ignore storage error
+  }
+  return null;
+}
+
+export function clearCachedGoogleDriveToken(): void {
+  cachedDriveAccessToken = null;
+  cachedDriveAccessTokenAt = 0;
+  try {
+    sessionStorage.removeItem(DRIVE_TOKEN_SESSION_KEY);
+  } catch {
+    // Ignore
+  }
+}
 
 export function subscribeFirebaseAuth(cb: (user: User | null) => void): () => void {
   return onAuthStateChanged(firebaseAuth, cb);
 }
 
-export async function signInWithGoogleWeb(): Promise<User> {
+export async function signInWithGoogleWeb(options?: {
+  includeDriveScope?: boolean;
+}): Promise<User> {
   if (window.mrShopDesktop?.isDesktop && typeof window.mrShopDesktop.startGoogleAuth === 'function') {
-    const tokens = await window.mrShopDesktop.startGoogleAuth();
+    const tokens = await window.mrShopDesktop.startGoogleAuth({
+      includeDriveScope: Boolean(options?.includeDriveScope),
+    });
     if (!tokens || (!tokens.idToken && !tokens.accessToken)) {
       throw new Error('Google Sign-In did not return a valid token');
+    }
+    if (options?.includeDriveScope && tokens.accessToken) {
+      setDriveAccessToken(tokens.accessToken);
     }
     const credential = GoogleAuthProvider.credential(
       tokens.idToken ?? null,
@@ -102,18 +159,58 @@ export async function signInWithGoogleWeb(): Promise<User> {
 
   const provider = new GoogleAuthProvider();
   provider.setCustomParameters({ prompt: 'select_account' });
+  if (options?.includeDriveScope) {
+    provider.addScope(DRIVE_FILE_SCOPE);
+  }
   const cred = await signInWithPopup(firebaseAuth, provider);
+  if (options?.includeDriveScope) {
+    const oauthCred = GoogleAuthProvider.credentialFromResult(cred);
+    if (oauthCred?.accessToken) {
+      setDriveAccessToken(oauthCred.accessToken);
+    }
+  }
   knownRemoteDocIds.clear();
   await updateSyncMetaWeb(cred.user.uid, 0, 0, 'CONNECTED').catch(() => undefined);
   return cred.user;
 }
 
-export async function startGooglePopupForDesktopBridge(): Promise<{
+export async function requestGoogleDriveTokenWeb(
+  promptConsentIfMissing = true
+): Promise<string | null> {
+  const existing = getCachedGoogleDriveToken();
+  if (existing) return existing;
+  if (!promptConsentIfMissing) return null;
+
+  if (window.mrShopDesktop?.isDesktop && typeof window.mrShopDesktop.startGoogleAuth === 'function') {
+    const tokens = await window.mrShopDesktop.startGoogleAuth({ includeDriveScope: true });
+    if (tokens?.accessToken) {
+      setDriveAccessToken(tokens.accessToken);
+      return tokens.accessToken;
+    }
+    return null;
+  }
+
+  const provider = new GoogleAuthProvider();
+  provider.addScope(DRIVE_FILE_SCOPE);
+  provider.setCustomParameters({ prompt: 'consent' });
+  const cred = await signInWithPopup(firebaseAuth, provider);
+  const oauthCred = GoogleAuthProvider.credentialFromResult(cred);
+  if (oauthCred?.accessToken) {
+    setDriveAccessToken(oauthCred.accessToken);
+    return oauthCred.accessToken;
+  }
+  return null;
+}
+
+export async function startGooglePopupForDesktopBridge(includeDriveScope = false): Promise<{
   idToken: string | null;
   accessToken: string | null;
 }> {
   const provider = new GoogleAuthProvider();
-  provider.setCustomParameters({ prompt: 'select_account' });
+  provider.setCustomParameters({ prompt: includeDriveScope ? 'consent' : 'select_account' });
+  if (includeDriveScope) {
+    provider.addScope(DRIVE_FILE_SCOPE);
+  }
   const result = await signInWithPopup(firebaseAuth, provider);
   const oauthCred = GoogleAuthProvider.credentialFromResult(result);
   return {
@@ -122,9 +219,12 @@ export async function startGooglePopupForDesktopBridge(): Promise<{
   };
 }
 
-export async function startGoogleRedirectForDesktopBridge(): Promise<void> {
+export async function startGoogleRedirectForDesktopBridge(includeDriveScope = false): Promise<void> {
   const provider = new GoogleAuthProvider();
-  provider.setCustomParameters({ prompt: 'select_account' });
+  provider.setCustomParameters({ prompt: includeDriveScope ? 'consent' : 'select_account' });
+  if (includeDriveScope) {
+    provider.addScope(DRIVE_FILE_SCOPE);
+  }
   await signInWithRedirect(firebaseAuth, provider);
 }
 
@@ -143,6 +243,7 @@ export async function consumeGoogleRedirectForDesktopBridge(): Promise<{
 
 export async function signOutFirebaseWeb(): Promise<void> {
   knownRemoteDocIds.clear();
+  clearCachedGoogleDriveToken();
   await fbSignOut(firebaseAuth);
 }
 
@@ -163,14 +264,15 @@ function sanitizeDocId(rawId: string): string {
 }
 
 export async function updateSyncMetaWeb(
-  uid: string,
+  ownerUid: string,
   pendingCount: number,
   failedCount: number,
   lastSyncStatus: string
 ): Promise<void> {
-  const ref = doc(firestoreDb, 'users', uid, 'sync_meta', 'primary');
-  const appVersion =
-    typeof window !== 'undefined' && window.mrShopDesktop?.isDesktop ? '1.9.4-desktop' : '1.9.4-web';
+  const user = firebaseAuth.currentUser;
+  if (!ownerUid) return;
+  const ref = doc(firestoreDb, 'users', ownerUid, 'sync_meta', 'primary');
+  const appVersion = getWebAppVersion();
   const snap = await getDoc(ref);
   if (snap.exists()) {
     await updateDoc(ref, {
@@ -183,7 +285,7 @@ export async function updateSyncMetaWeb(
     });
   } else {
     await setDoc(ref, {
-      userId: uid,
+      userId: user?.uid || ownerUid,
       deviceName: getWebDeviceId(),
       pendingCount,
       failedCount,
@@ -197,15 +299,17 @@ export async function updateSyncMetaWeb(
 
 /**
  * Coalesces pending events by (entityType, entityUuid) so ONLY changed items are pushed
- * in a single Firestore WriteBatch round-trip.
+ * in a single Firestore WriteBatch round-trip under the shop owner's UID namespace.
  */
 export async function pushSyncQueueToFirestore(
-  events: SyncQueueEvent[]
+  events: SyncQueueEvent[],
+  ownerUidOverride?: string
 ): Promise<{ acceptedUuids: string[]; error?: string }> {
   const user = firebaseAuth.currentUser;
   if (!user) return { acceptedUuids: [], error: 'Not signed in to Firebase' };
   if (events.length === 0) return { acceptedUuids: [] };
 
+  const targetOwnerUid = (ownerUidOverride ?? '').trim() || user.uid;
   const sourceDevice = getWebDeviceId();
 
   // Coalesce multiple edits for the same (entityType, entityUuid) into one latest write
@@ -230,20 +334,23 @@ export async function pushSyncQueueToFirestore(
 
   const ops = Array.from(grouped.values());
   const accepted: string[] = [];
+  const cacheKey = (docId: string) => `${targetOwnerUid}::${docId}`;
 
   try {
     // Process in chunks well under Firestore's 500-op WriteBatch limit
     for (let i = 0; i < ops.length; i += 200) {
       const chunk = ops.slice(i, i + 200);
       const unknownIds = Array.from(
-        new Set(chunk.map((op) => op.docId).filter((id) => !knownRemoteDocIds.has(id)))
+        new Set(chunk.map((op) => op.docId).filter((id) => !knownRemoteDocIds.has(cacheKey(id))))
       );
 
       if (unknownIds.length > 0) {
         await Promise.all(
           unknownIds.map(async (id) => {
-            const snap = await getDoc(doc(firestoreDb, 'users', user.uid, 'shop_records', id));
-            if (snap.exists()) knownRemoteDocIds.add(id);
+            const snap = await getDoc(
+              doc(firestoreDb, 'users', targetOwnerUid, 'shop_records', id)
+            );
+            if (snap.exists()) knownRemoteDocIds.add(cacheKey(id));
           })
         );
       }
@@ -259,8 +366,14 @@ export async function pushSyncQueueToFirestore(
       try {
         const batch = writeBatch(firestoreDb);
         for (const item of prepared) {
-          const docRef = doc(firestoreDb, 'users', user.uid, 'shop_records', item.op.docId);
-          if (knownRemoteDocIds.has(item.op.docId)) {
+          const docRef = doc(
+            firestoreDb,
+            'users',
+            targetOwnerUid,
+            'shop_records',
+            item.op.docId
+          );
+          if (knownRemoteDocIds.has(cacheKey(item.op.docId))) {
             batch.update(docRef, {
               operation: item.op.latest.operation,
               payloadSummary: item.sanitized,
@@ -270,7 +383,7 @@ export async function pushSyncQueueToFirestore(
             });
           } else {
             batch.set(docRef, {
-              userId: user.uid,
+              userId: targetOwnerUid,
               entityType: item.op.latest.entityType,
               entityUuid: item.op.latest.entityUuid,
               operation: item.op.latest.operation,
@@ -286,10 +399,16 @@ export async function pushSyncQueueToFirestore(
       } catch {
         // Fallback: re-check existence individually in case a cached remote doc was removed
         for (const item of prepared) {
-          const docRef = doc(firestoreDb, 'users', user.uid, 'shop_records', item.op.docId);
+          const docRef = doc(
+            firestoreDb,
+            'users',
+            targetOwnerUid,
+            'shop_records',
+            item.op.docId
+          );
           const snap = await getDoc(docRef);
           if (snap.exists()) {
-            knownRemoteDocIds.add(item.op.docId);
+            knownRemoteDocIds.add(cacheKey(item.op.docId));
             await updateDoc(docRef, {
               operation: item.op.latest.operation,
               payloadSummary: item.sanitized,
@@ -298,9 +417,9 @@ export async function pushSyncQueueToFirestore(
               updatedAt: serverTimestamp(),
             });
           } else {
-            knownRemoteDocIds.delete(item.op.docId);
+            knownRemoteDocIds.delete(cacheKey(item.op.docId));
             await setDoc(docRef, {
-              userId: user.uid,
+              userId: targetOwnerUid,
               entityType: item.op.latest.entityType,
               entityUuid: item.op.latest.entityUuid,
               operation: item.op.latest.operation,
@@ -310,18 +429,23 @@ export async function pushSyncQueueToFirestore(
               createdAt: serverTimestamp(),
               updatedAt: serverTimestamp(),
             });
-            knownRemoteDocIds.add(item.op.docId);
+            knownRemoteDocIds.add(cacheKey(item.op.docId));
           }
         }
       }
 
       for (const item of prepared) {
-        knownRemoteDocIds.add(item.op.docId);
+        knownRemoteDocIds.add(cacheKey(item.op.docId));
         accepted.push(...item.op.eventUuids);
       }
     }
 
-    await updateSyncMetaWeb(user.uid, 0, 0, `WEB_SYNCED_${accepted.length}`).catch(() => undefined);
+    await updateSyncMetaWeb(
+      targetOwnerUid,
+      0,
+      0,
+      `WEB_SYNCED_${accepted.length}`
+    ).catch(() => undefined);
     return { acceptedUuids: accepted };
   } catch (err) {
     return {
@@ -336,14 +460,18 @@ export async function pushSyncQueueToFirestore(
  * so callers can merge atomically inside React's functional setState(prev => ...) without racing
  * against concurrent local edits.
  */
-export async function fetchShopRecordsFromFirestore(sinceMs = 0): Promise<{
+export async function fetchShopRecordsFromFirestore(
+  sinceMs = 0,
+  ownerUidOverride?: string
+): Promise<{
   uid: string;
   docs: CloudRecordSnapshot[];
 }> {
   const user = firebaseAuth.currentUser;
   if (!user) throw new Error('Sign in with Google first');
 
-  const baseCol = collection(firestoreDb, 'users', user.uid, 'shop_records');
+  const targetOwnerUid = (ownerUidOverride ?? '').trim() || user.uid;
+  const baseCol = collection(firestoreDb, 'users', targetOwnerUid, 'shop_records');
   const q =
     sinceMs > 60_000
       ? query(
@@ -356,10 +484,10 @@ export async function fetchShopRecordsFromFirestore(sinceMs = 0): Promise<{
 
   const snap = await getDocs(q);
   const docs: CloudRecordSnapshot[] = snap.docs.map((d) => {
-    knownRemoteDocIds.add(d.id);
+    knownRemoteDocIds.add(`${targetOwnerUid}::${d.id}`);
     return { id: d.id, data: d.data() };
   });
-  return { uid: user.uid, docs };
+  return { uid: targetOwnerUid, docs };
 }
 
 /**
@@ -368,14 +496,15 @@ export async function fetchShopRecordsFromFirestore(sinceMs = 0): Promise<{
  */
 export async function pullShopRecordsFromFirestore(
   current: ShopState,
-  sinceMs = 0
+  sinceMs = 0,
+  ownerUidOverride?: string
 ): Promise<{
   merged: ShopState;
   pulledCount: number;
 }> {
-  const { uid, docs } = await fetchShopRecordsFromFirestore(sinceMs);
+  const { uid, docs } = await fetchShopRecordsFromFirestore(sinceMs, ownerUidOverride);
   const { merged, appliedCount } = mergeCloudDocsIntoState(current, docs, uid, (id) =>
-    knownRemoteDocIds.add(id)
+    knownRemoteDocIds.add(`${uid}::${id}`)
   );
   if (appliedCount === 0 && sinceMs > 0) {
     return {
@@ -401,14 +530,16 @@ export async function pullShopRecordsFromFirestore(
  */
 export function subscribeShopRecordsDelta(
   onDelta: (docs: CloudRecordSnapshot[]) => void,
-  onError?: (err: Error) => void
+  onError?: (err: Error) => void,
+  ownerUidOverride?: string
 ): () => void {
   const user = firebaseAuth.currentUser;
   if (!user) return () => undefined;
 
+  const targetOwnerUid = (ownerUidOverride ?? '').trim() || user.uid;
   const selfDeviceId = getWebDeviceId();
   const q = query(
-    collection(firestoreDb, 'users', user.uid, 'shop_records'),
+    collection(firestoreDb, 'users', targetOwnerUid, 'shop_records'),
     orderBy('updatedAt', 'desc'),
     limit(500)
   );
@@ -418,7 +549,7 @@ export function subscribeShopRecordsDelta(
     (snapshot) => {
       const changed: CloudRecordSnapshot[] = [];
       for (const change of snapshot.docChanges()) {
-        knownRemoteDocIds.add(change.doc.id);
+        knownRemoteDocIds.add(`${targetOwnerUid}::${change.doc.id}`);
         if (change.type === 'removed') continue;
         if (change.doc.metadata.hasPendingWrites) continue;
         const data = change.doc.data();

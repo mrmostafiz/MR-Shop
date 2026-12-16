@@ -17,8 +17,10 @@ import com.example.data.entities.TallyEntryEntity
 import com.example.data.entities.TallyPersonEntity
 import com.example.data.repository.AuthResult
 import com.example.data.repository.ShopRepository
+import com.example.domain.models.AppPermission
 import com.example.domain.models.PaymentMethodType
 import com.example.domain.models.PosCartItem
+import com.example.domain.models.UserRole
 import com.example.sync.SyncManager
 import com.example.sync.api.AppsScriptApi
 import com.example.sync.firebase.FirebaseSyncRepository
@@ -31,6 +33,7 @@ import com.example.utils.AppLanguage
 import com.example.utils.BackupHelper
 import com.example.utils.DateTimeUtils
 import com.example.utils.ImageCompressionHelper
+import com.example.utils.PasswordHasher
 import com.example.utils.PdfAndExportHelper
 import com.example.utils.SecurePreferences
 import com.example.utils.ShopSettingsState
@@ -790,5 +793,40 @@ class TallyKhataAndAiTest {
 
         val logs = db.auditLogDao().getAll()
         assertTrue(logs.any { it.action == "LOGIN_GOOGLE" && it.details.contains("owner@example.com") })
+    }
+
+    @Test
+    fun `v1_9_6 saveUser preserves PIN and biometric state and loginWithPin accepts admin connected Gmail`() = runTest {
+        val fbUser = FirebaseUserSummary(
+            uid = "google-uid-admin",
+            email = "owner.gmail@example.com",
+            displayName = "Owner"
+        )
+        val loginGoogleRes = repo.loginWithGoogleAccount(fbUser)
+        assertTrue(loginGoogleRes is AuthResult.Success)
+        val admin = (loginGoogleRes as AuthResult.Success).user
+
+        repo.completeMandatoryPinSetup(admin.uuid, "654321").getOrThrow()
+        repo.setUserBiometricEnabled(admin.uuid, true).getOrThrow()
+        assertTrue(PasswordHasher.verifyFlexiblePin("654321", db.userDao().findByUuid(admin.uuid)!!.pinHash))
+
+        val edited = repo.saveUser(
+            actor = admin,
+            existingUuid = admin.uuid,
+            username = admin.username,
+            fullName = "Owner Updated",
+            rawPassword = null,
+            role = UserRole.ADMINISTRATOR,
+            permissions = AppPermission.defaultForRole(UserRole.ADMINISTRATOR),
+            isActive = true
+        ).getOrThrow()
+
+        assertTrue(edited.pinHash.isNotBlank())
+        assertTrue(edited.biometricEnabled)
+
+        prefs.setSecuritySettings(globalBiometricEnabled = true, pinLoginEnabled = true, autoLockTimeoutSeconds = 0L)
+        val pinLoginByGmail = repo.loginWithPin("owner.gmail@example.com", "654321")
+        assertTrue(pinLoginByGmail is AuthResult.Success)
+        assertEquals(admin.uuid, (pinLoginByGmail as AuthResult.Success).user.uuid)
     }
 }

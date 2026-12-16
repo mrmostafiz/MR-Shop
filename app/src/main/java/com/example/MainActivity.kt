@@ -58,14 +58,19 @@ import com.example.domain.models.AppPermission
 import com.example.ui.MainViewModel
 import com.example.ui.accounts.AccountsHubScreen
 import com.example.ui.accounts.AccountsSubScreen
+import com.example.ui.accounts.AuditScreen
 import com.example.ui.accounts.CashBookAndDueScreen
 import com.example.ui.accounts.TallyKhataScreen
 import com.example.ui.ai.AiAssistantScreen
 import com.example.ui.auth.BiometricOptInDialog
+import com.example.ui.auth.CloudAccessBlockedOverlay
 import com.example.ui.auth.ForcePasswordChangeDialog
+import com.example.ui.auth.GoogleShopConnectDialog
 import com.example.ui.auth.LoginScreen
+import com.example.ui.auth.MandatoryPinSetupDialog
 import com.example.ui.auth.SessionLockScreen
 import com.example.ui.auth.SplashScreen
+import com.example.ui.notices.NoticeCenterDialog
 import com.example.ui.customers.CustomersSuppliersScreen
 import com.example.ui.dashboard.DashboardScreen
 import com.example.ui.dashboard.DashboardViewModel
@@ -133,6 +138,15 @@ private fun MrShopRoot(
     val isAuthLoading by mainViewModel.isAuthLoading.collectAsStateWithLifecycle()
     val showBiometricOptIn by mainViewModel.showBiometricOptIn.collectAsStateWithLifecycle()
     val isSessionLocked by mainViewModel.isSessionLocked.collectAsStateWithLifecycle()
+    val visibleNotices by mainViewModel.visibleNotices.collectAsStateWithLifecycle()
+    val unreadNoticesCount by mainViewModel.unreadNoticesCount.collectAsStateWithLifecycle()
+    val isAdminCloudOwner by mainViewModel.isAdminCloudOwner.collectAsStateWithLifecycle()
+    val currentDeviceId by mainViewModel.currentDeviceId.collectAsStateWithLifecycle()
+    val googleShopSetup by mainViewModel.googleShopSetup.collectAsStateWithLifecycle()
+    val isCloudAccessLoading by mainViewModel.isCloudAccessLoading.collectAsStateWithLifecycle()
+    val isShopLookupLoading by mainViewModel.isShopLookupLoading.collectAsStateWithLifecycle()
+    val ownerStaffInvites by mainViewModel.ownerStaffInvites.collectAsStateWithLifecycle()
+    val ownerDevices by mainViewModel.ownerDevices.collectAsStateWithLifecycle()
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -147,6 +161,7 @@ private fun MrShopRoot(
     }
 
     var splashDone by rememberSaveable { mutableStateOf(false) }
+    var showNoticesDialog by remember { mutableStateOf(false) }
 
     // Request POST_NOTIFICATIONS smoothly on Android 13+ once signed in
     val notifLauncher = rememberLauncherForActivityResult(
@@ -183,6 +198,12 @@ private fun MrShopRoot(
             onBiometricLogin = { userUuid -> mainViewModel.loginWithBiometric(userUuid) },
             onPinLogin = { u, pin -> mainViewModel.loginWithPin(u, pin) },
             onBiometricInvalidated = { allUuids -> mainViewModel.handleBiometricEnrollmentInvalidated(allUuids) },
+            onVerifyGmailForForgotPin = { act, expectedEmail, cb ->
+                mainViewModel.verifyEmailForForgotPin(act, expectedEmail, cb)
+            },
+            onResetPinAfterGmailVerify = { targetUuid, newPin, cb ->
+                mainViewModel.resetPinAfterEmailVerification(targetUuid, newPin, cb)
+            },
             onClearError = { mainViewModel.clearAuthMessage() },
             onToggleLanguage = {
                 mainViewModel.setLanguage(
@@ -190,18 +211,48 @@ private fun MrShopRoot(
                 )
             }
         )
+        googleShopSetup?.let { setupState ->
+            GoogleShopConnectDialog(
+                state = setupState,
+                isLoading = isCloudAccessLoading,
+                isLookupLoading = isShopLookupLoading,
+                onLookupShop = { query -> mainViewModel.lookupAdminShopByQuery(query) },
+                onSendJoinRequest = { shop, role -> mainViewModel.sendStaffJoinRequest(shop, role) },
+                onStartOwnShop = { mainViewModel.startOwnAdminShopFromGoogle() },
+                onRefreshStatus = { mainViewModel.refreshPendingShopApproval() },
+                onCancelPendingAndSignOut = { mainViewModel.cancelPendingJoinRequestAndSignOut() },
+                onSignOut = { mainViewModel.signOutGoogleCloudSetup() }
+            )
+        }
         return
     }
 
+    if (settings.firebaseUid.isNotBlank() && settings.cloudDeviceStatus in listOf("BLOCKED", "REVOKED")) {
+        CloudAccessBlockedOverlay(
+            status = settings.cloudDeviceStatus,
+            ownerEmail = settings.shopOwnerEmail,
+            onRetryCheck = { mainViewModel.retryCloudAccessCheck() },
+            onSignOut = { mainViewModel.signOutCloudAndLogout() }
+        )
+        return
+    }
+
+    val needsMandatoryPin = user.pinHash.isBlank() && !user.mustChangePassword
     if (user.mustChangePassword) {
         ForcePasswordChangeDialog(
             onUpdatePassword = { newPass ->
                 mainViewModel.updateForcedPassword(newPass) {}
             }
         )
+    } else if (needsMandatoryPin) {
+        MandatoryPinSetupDialog(
+            user = user,
+            onSetPin = { pin, cb -> mainViewModel.completeMandatoryPinSetup(pin, cb) },
+            onLogout = { mainViewModel.logout() }
+        )
     }
 
-    if (showBiometricOptIn && !user.mustChangePassword) {
+    if (showBiometricOptIn && !user.mustChangePassword && !needsMandatoryPin) {
         BiometricOptInDialog(
             user = user,
             onEnable = { mainViewModel.setCurrentUserBiometricEnabled(true) },
@@ -311,6 +362,7 @@ private fun MrShopRoot(
                                 syncSummary = syncSummary,
                                 alerts = alerts,
                                 unreadAlerts = unreadAlerts,
+                                unreadNotices = unreadNoticesCount,
                                 canViewProfit = mainViewModel.hasPermission(AppPermission.VIEW_PROFIT),
                                 canManageProducts = mainViewModel.hasPermission(AppPermission.MANAGE_PRODUCTS),
                                 onSelectPeriod = { dashboardViewModel.selectPeriod(it) },
@@ -318,6 +370,7 @@ private fun MrShopRoot(
                                 onToggleLanguage = toggleLang,
                                 onSyncNow = { mainViewModel.triggerSyncNow() },
                                 onMarkAlertsRead = { mainViewModel.markAlertsRead() },
+                                onNoticesClick = { showNoticesDialog = true },
                                 onDismissLowStockBanner = { sig -> mainViewModel.dismissDashboardLowStockBanner(sig) },
                                 onUpdateThresholdSettings = { threshold, useGlobal, notifyLow, applyAll, onDone ->
                                     mainViewModel.updateInventoryThresholdSettings(
@@ -380,11 +433,13 @@ private fun MrShopRoot(
                                 repository = app.repository,
                                 isOnline = isOnline,
                                 syncSummary = syncSummary,
+                                unreadNotices = unreadNoticesCount,
                                 canCreateSales = mainViewModel.hasPermission(AppPermission.CREATE_SALES),
                                 canViewProfit = mainViewModel.hasPermission(AppPermission.VIEW_PROFIT),
                                 onToggleLanguage = toggleLang,
                                 onSetInvoiceLanguage = { lang -> mainViewModel.setInvoiceLanguage(lang) },
-                                onSyncNow = { mainViewModel.triggerSyncNow() }
+                                onSyncNow = { mainViewModel.triggerSyncNow() },
+                                onNoticesClick = { showNoticesDialog = true }
                             )
                         }
                         MainTab.PRODUCTS -> {
@@ -398,6 +453,7 @@ private fun MrShopRoot(
                                 repository = app.repository,
                                 isOnline = isOnline,
                                 syncSummary = syncSummary,
+                                unreadNotices = unreadNoticesCount,
                                 canManageProducts = mainViewModel.hasPermission(AppPermission.MANAGE_PRODUCTS),
                                 canViewProfit = mainViewModel.hasPermission(AppPermission.VIEW_PROFIT),
                                 initialOpenScanner = productInitialScan,
@@ -407,7 +463,8 @@ private fun MrShopRoot(
                                     productInitialAdd = false
                                 },
                                 onToggleLanguage = toggleLang,
-                                onSyncNow = { mainViewModel.triggerSyncNow() }
+                                onSyncNow = { mainViewModel.triggerSyncNow() },
+                                onNoticesClick = { showNoticesDialog = true }
                             )
                         }
                         MainTab.ACCOUNTS -> {
@@ -416,8 +473,10 @@ private fun MrShopRoot(
                                     isOnline = isOnline,
                                     syncSummary = syncSummary,
                                     canViewReports = mainViewModel.hasPermission(AppPermission.VIEW_REPORTS),
+                                    unreadNotices = unreadNoticesCount,
                                     onToggleLanguage = toggleLang,
                                     onSyncNow = { mainViewModel.triggerSyncNow() },
+                                    onNoticesClick = { showNoticesDialog = true },
                                     onOpenSubScreen = { accountsSubScreen = it }
                                 )
                                 AccountsSubScreen.STOCK -> {
@@ -439,6 +498,37 @@ private fun MrShopRoot(
                                         onConsumedInitialLowStock = { stockInitialLowStockOnly = false },
                                         onToggleLanguage = toggleLang,
                                         onSyncNow = { mainViewModel.triggerSyncNow() },
+                                        onBack = { accountsSubScreen = AccountsSubScreen.HUB }
+                                    )
+                                }
+                                AccountsSubScreen.AUDIT -> {
+                                    val products by mainViewModel.products.collectAsStateWithLifecycle()
+                                    val sales by mainViewModel.sales.collectAsStateWithLifecycle()
+                                    val stockMovements by mainViewModel.stockMovements.collectAsStateWithLifecycle()
+                                    val expenses by mainViewModel.expenses.collectAsStateWithLifecycle()
+                                    val isBackingUpToDrive by mainViewModel.isBackingUpToDrive.collectAsStateWithLifecycle()
+                                    val driveActionMessage by mainViewModel.driveActionMessage.collectAsStateWithLifecycle()
+                                    AuditScreen(
+                                        settings = settings,
+                                        products = products,
+                                        sales = sales,
+                                        stockMovements = stockMovements,
+                                        expenses = expenses,
+                                        isOnline = isOnline,
+                                        syncSummary = syncSummary,
+                                        unreadNotices = unreadNoticesCount,
+                                        canViewProfit = mainViewModel.hasPermission(AppPermission.VIEW_PROFIT),
+                                        isBackingUpToDrive = isBackingUpToDrive,
+                                        driveActionMessage = driveActionMessage,
+                                        onToggleLanguage = toggleLang,
+                                        onSyncNow = { mainViewModel.triggerSyncNow() },
+                                        onNoticesClick = { showNoticesDialog = true },
+                                        onSyncMonthlyAuditDrive = { onConsent ->
+                                            mainViewModel.syncMonthlyAuditReportsToDrive(context, onConsent)
+                                        },
+                                        onDriveConsentResult = { act, data ->
+                                            mainViewModel.handleDriveConsentResult(act, data)
+                                        },
                                         onBack = { accountsSubScreen = AccountsSubScreen.HUB }
                                     )
                                 }
@@ -645,8 +735,45 @@ private fun MrShopRoot(
                                     mainViewModel.updateSecurityPreferences(bio, pin, lockSec)
                                 },
                                 onSetUserPin = { uuid, pin, cb -> mainViewModel.setUserPin(uuid, pin, cb) },
+                                onChangeOwnPin = { curPin, newPin, cb ->
+                                    mainViewModel.changeOwnPin(curPin, newPin, cb)
+                                },
+                                onVerifyEmailForForgotPin = { act, expectedEmail, cb ->
+                                    mainViewModel.verifyEmailForForgotPin(act, expectedEmail, cb)
+                                },
+                                onResetPinAfterEmailVerification = { targetUuid, newPin, cb ->
+                                    mainViewModel.resetPinAfterEmailVerification(targetUuid, newPin, cb)
+                                },
                                 onRevokeUserSessions = { uuid, cb -> mainViewModel.revokeUserSessions(uuid, cb) },
                                 onChangeOwnPassword = { cur, newP, cb -> mainViewModel.changeOwnPassword(cur, newP, cb) },
+                                unreadNotices = unreadNoticesCount,
+                                onNoticesClick = { showNoticesDialog = true },
+                                isAdminCloudOwner = isAdminCloudOwner,
+                                currentDeviceId = currentDeviceId,
+                                ownerStaffInvites = ownerStaffInvites,
+                                ownerDevices = ownerDevices,
+                                onInviteOrApproveStaff = { email, name, role, perms, status, pin, cb ->
+                                    mainViewModel.inviteOrApproveStaff(email, name, role, perms, status, pin, cb)
+                                },
+                                onChangeStaffGmail = { oldInv, newEmail, name, role, perms, status, newPin, cb ->
+                                    mainViewModel.changeStaffGmail(oldInv, newEmail, name, role, perms, status, newPin, cb)
+                                },
+                                onUpdateStaffPin = { inv, newPin, cb ->
+                                    mainViewModel.updateStaffPinDirect(inv, newPin, cb)
+                                },
+                                onRemoveStaffAccess = { inv, cb ->
+                                    mainViewModel.removeStaffAccess(inv, cb)
+                                },
+                                onUpdateCloudDeviceStatus = { devId, status, cb ->
+                                    mainViewModel.updateCloudDeviceStatus(devId, status, cb)
+                                },
+                                onRenameCloudDevice = { devId, newName, cb ->
+                                    mainViewModel.renameCloudDevice(devId, newName, cb)
+                                },
+                                onRemoveCloudDevice = { devId, cb ->
+                                    mainViewModel.removeCloudDevice(devId, cb)
+                                },
+                                onSignOutCloudAndLogout = { mainViewModel.signOutCloudAndLogout() },
                                 onLogout = { mainViewModel.logout() }
                             )
                         }
@@ -660,10 +787,31 @@ private fun MrShopRoot(
             SessionLockScreen(
                 user = user,
                 settings = settings,
+                isOnline = isOnline,
                 onBiometricUnlocked = { mainViewModel.unlockSessionWithBiometricSuccess() },
                 onUnlockWithPassword = { pass, cb -> mainViewModel.unlockSessionWithPassword(pass, cb) },
                 onUnlockWithPin = { pin, cb -> mainViewModel.unlockSessionWithPin(pin, cb) },
+                onVerifyGmailForForgotPin = { act, expectedEmail, cb ->
+                    mainViewModel.verifyEmailForForgotPin(act, expectedEmail, cb)
+                },
+                onResetPinAfterGmailVerify = { targetUuid, newPin, cb ->
+                    mainViewModel.resetPinAfterEmailVerification(targetUuid, newPin, cb)
+                },
                 onLogout = { mainViewModel.logout() }
+            )
+        }
+
+        if (showNoticesDialog) {
+            NoticeCenterDialog(
+                isAdmin = isAdminCloudOwner || mainViewModel.hasPermission(AppPermission.MANAGE_USERS),
+                notices = visibleNotices,
+                readNoticeUuids = settings.readNoticeUuids,
+                onMarkAllRead = { mainViewModel.markVisibleNoticesRead() },
+                onPublishNotice = { title, message, targetRole, cb ->
+                    mainViewModel.publishNotice(title, message, targetRole, cb)
+                },
+                onDeleteNotice = { notice -> mainViewModel.deleteNotice(notice) },
+                onDismiss = { showNoticesDialog = false }
             )
         }
     }

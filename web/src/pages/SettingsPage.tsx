@@ -27,7 +27,6 @@ import { shopCodeForOwner } from '../sync/cloudAccessHelpers';
 import {
   decryptAndroidBackupEnvelope,
   exportStateAsJson,
-  hashPin,
   parsePlainBackupJson,
 } from '../utils/backup';
 import { isPlatformBiometricSupported } from '../utils/biometricWeb';
@@ -375,8 +374,11 @@ export function SettingsPage({
       return;
     }
     setLockPinError('');
-    const hashed = await hashPin(cleaned);
-    onUpdateSettings({ pinEnabled: true, pinHash: hashed });
+    const res = await onChangeOwnPin('', cleaned, true);
+    if (!res.ok) {
+      setLockPinError(res.error === 'INVALID_PIN_FORMAT' ? t.pinFormatError : res.error || t.pinFormatError);
+      return;
+    }
     setNewPin('');
   }
 
@@ -410,7 +412,9 @@ export function SettingsPage({
           ? t.invalidCredentialsMsg
           : res.error === 'INVALID_PIN_FORMAT'
             ? t.pinFormatError
-            : res.error || t.invalidCredentialsMsg;
+            : res.error === 'NO_MATCHING_GMAIL_ACCOUNT'
+              ? t.noMatchingGmailPinResetMsg
+              : res.error || t.invalidCredentialsMsg;
       setPinMsg({ ok: false, text: msg });
       return;
     }
@@ -425,7 +429,12 @@ export function SettingsPage({
     setPinMsg(null);
     setForgotVerifying(true);
     try {
-      const res = await onVerifyGmailForForgotPin(currentAccount?.email);
+      const expectedEmail =
+        currentAccount?.email ||
+        (currentAccount?.role === 'ADMINISTRATOR'
+          ? state.settings.shopOwnerEmail || state.settings.firebaseConnectedEmail
+          : undefined);
+      const res = await onVerifyGmailForForgotPin(expectedEmail);
       if (!res.ok || !res.verifiedEmail) {
         setPinMsg({ ok: false, text: res.error || t.googleLoginFailedMsg });
         return;
@@ -491,6 +500,7 @@ export function SettingsPage({
         USERNAME_REQUIRED: t.usernameRequiredMsg,
         USERNAME_TAKEN: t.usernameTakenMsg,
         PASSWORD_TOO_SHORT: t.passwordTooShortMsg,
+        INVALID_PIN_FORMAT: t.pinFormatError,
         CANNOT_DISABLE_SELF: t.cannotDeleteSelfMsg,
       };
       setStaffMsg({ ok: false, text: errMap[res.error ?? ''] || res.error || 'Error' });
@@ -827,10 +837,11 @@ export function SettingsPage({
                     <input
                       type="password"
                       inputMode="numeric"
+                      minLength={staffPin.trim() ? 6 : undefined}
                       maxLength={8}
                       placeholder={t.optionalPinLabel}
                       value={staffPin}
-                      onChange={(e) => setStaffPin(e.target.value)}
+                      onChange={(e) => setStaffPin(e.target.value.replace(/\D/g, '').slice(0, 8))}
                       className="rounded-xl border border-gray-300 bg-white px-3 py-2 font-mono-num"
                     />
                   </div>
@@ -1267,7 +1278,7 @@ export function SettingsPage({
                   </button>
                   <button
                     type="button"
-                    onClick={() => onUpdateSettings({ pinEnabled: false, pinHash: '' })}
+                    onClick={() => onUpdateSettings({ pinEnabled: false })}
                     className="rounded-lg bg-red-100 px-2.5 py-1 font-bold text-red-700"
                   >
                     Disable

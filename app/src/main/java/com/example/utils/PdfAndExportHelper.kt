@@ -16,6 +16,7 @@ import android.print.PrintDocumentAdapter
 import android.print.PrintDocumentInfo
 import android.print.PrintManager
 import android.text.TextPaint
+import android.text.TextUtils
 import androidx.core.content.FileProvider
 import androidx.core.content.res.ResourcesCompat
 import com.example.R
@@ -504,11 +505,19 @@ object PdfAndExportHelper {
                     canvas.drawText(strings.noDataYet, col1X, y + 6f, mutedPaint)
                     y += 24f
                 } else {
-                    while (rowIdx < rows.size && y < pageHeight - 155f) {
+                    while (rowIdx < rows.size && y < pageHeight - 72f) {
                         val row = rows[rowIdx]
-                        val namePart = if (row.productName.length > 34) row.productName.take(32) + ".." else row.productName
                         val qtyText = if (language == AppLanguage.BANGLA) "${row.stockedQty} পিস" else "${row.stockedQty} pcs"
-                        canvas.drawText("$namePart ($qtyText)", col1X, y, bodyPaint)
+                        val suffix = " ($qtyText)"
+                        val maxCol1Width = (col2RightX - col1X - 96f).coerceAtLeast(140f)
+                        val maxNameWidth = (maxCol1Width - bodyPaint.measureText(suffix)).coerceAtLeast(60f)
+                        val namePart = TextUtils.ellipsize(
+                            row.productName,
+                            bodyPaint,
+                            maxNameWidth,
+                            TextUtils.TruncateAt.END
+                        ).toString()
+                        canvas.drawText("$namePart$suffix", col1X, y, bodyPaint)
                         canvas.drawText(CurrencyFormatter.formatBdt(row.purchasePrice), col2RightX, y, rightBodyPaint)
                         canvas.drawText(CurrencyFormatter.formatBdt(row.linePurchaseTotal), col3RightX, y, rightBoldPaint)
                         y += 14f
@@ -519,7 +528,8 @@ object PdfAndExportHelper {
                 }
             }
 
-            if (rowIdx >= rows.size && !totalsDrawn && y <= pageHeight - 155f) {
+            val neededFooterSpace = if (canViewProfit) 210f else 168f
+            if (rowIdx >= rows.size && !totalsDrawn && y <= pageHeight - neededFooterSpace) {
                 // Draw Stock Totals Row + Period Summary Block
                 canvas.drawRect(28f, y - 4f, pageWidth - 28f, y + 20f, totalRowBg)
                 canvas.drawText(totalLabel, col1X, y + 12f, boldPaint)

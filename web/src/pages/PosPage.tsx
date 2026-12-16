@@ -679,7 +679,7 @@ export function PosPage({ state, currentAccount, t, onSetInvoiceLanguage, onComp
             {paymentMethod === 'CUSTOM' && (
               <input
                 type="text"
-                placeholder="Custom payment method..."
+                placeholder={t.customPaymentPlaceholder}
                 value={customMethod}
                 onChange={(e) => setCustomMethod(e.target.value)}
                 className="w-full rounded-xl border border-gray-300 px-3 py-2 text-xs focus:border-[#1565C0] focus:outline-none"

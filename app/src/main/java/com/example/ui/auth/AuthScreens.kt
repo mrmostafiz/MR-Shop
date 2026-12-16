@@ -182,6 +182,12 @@ fun LoginScreen(
     onBiometricLogin: (String) -> Unit,
     onPinLogin: (String, String) -> Unit,
     onBiometricInvalidated: (List<String>) -> Unit,
+    onVerifyGmailForForgotPin: (Activity, String, (Result<String>) -> Unit) -> Unit = { _, _, cb ->
+        cb(Result.failure(IllegalStateException("Unavailable")))
+    },
+    onResetPinAfterGmailVerify: (String, String, (Result<Unit>) -> Unit) -> Unit = { _, _, cb ->
+        cb(Result.failure(IllegalStateException("Unavailable")))
+    },
     onClearError: () -> Unit,
     onToggleLanguage: () -> Unit
 ) {
@@ -201,12 +207,13 @@ fun LoginScreen(
     val showPinOption = settings.pinLoginEnabled && pinConfiguredUsers.isNotEmpty()
     val showBiometricOption = settings.globalBiometricEnabled && hardwareBiometricReady && bioEnrolledUsers.isNotEmpty()
 
-    var authMode by remember { mutableStateOf(0) } // 0 = Password, 1 = PIN
+    var authMode by remember(showPinOption) { mutableStateOf(if (showPinOption) 1 else 0) } // 0 = Password, 1 = PIN
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var pinCode by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
     var showForgotDialog by remember { mutableStateOf(false) }
+    var showForgotPinDialog by remember { mutableStateOf(false) }
     var localBioError by remember { mutableStateOf<String?>(null) }
 
     var selectedBioUserUuid by remember(bioEnrolledUsers, settings.lastBiometricUserUuid) {
@@ -478,8 +485,13 @@ fun LoginScreen(
                                 onLogin(username, password, hardwareBiometricReady)
                             }
                         },
-                        enabled = !isLoading && username.isNotBlank() &&
-                            (if (authMode == 1 && showPinOption) pinCode.length >= 4 else password.isNotBlank()),
+                        enabled = !isLoading && (
+                            if (authMode == 1 && showPinOption) {
+                                pinCode.length in 4..8 && (pinConfiguredUsers.size <= 1 || username.isNotBlank() || pinCode.length >= 6)
+                            } else {
+                                username.isNotBlank() && password.isNotBlank()
+                            }
+                        ),
                         colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
@@ -565,7 +577,7 @@ fun LoginScreen(
 
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = strings.googleLoginHint,
+                        text = strings.gmailOnlyOnboardingHint,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
@@ -631,9 +643,16 @@ fun LoginScreen(
                     }
 
                     Row(
-                        horizontalArrangement = Arrangement.End,
+                        horizontalArrangement = Arrangement.SpaceBetween,
                         modifier = Modifier.fillMaxWidth()
                     ) {
+                        if (pinConfiguredUsers.isNotEmpty() || settings.firebaseConnectedEmail.isNotBlank()) {
+                            TextButton(onClick = { showForgotPinDialog = true }) {
+                                Text(strings.forgotPin, style = MaterialTheme.typography.labelMedium)
+                            }
+                        } else {
+                            Spacer(modifier = Modifier.width(1.dp))
+                        }
                         TextButton(onClick = { showForgotDialog = true }) {
                             Text(strings.forgotPassword, style = MaterialTheme.typography.labelMedium)
                         }
@@ -645,7 +664,7 @@ fun LoginScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = "Default Admin: admin / ChangeMe123!",
+                            text = if (showPinOption) strings.pinUnlockHint else strings.gmailOnlyOnboardingHint,
                             style = MaterialTheme.typography.labelSmall,
                             color = NavyInk,
                             textAlign = TextAlign.Center,
@@ -665,6 +684,24 @@ fun LoginScreen(
             confirmButton = {
                 TextButton(onClick = { showForgotDialog = false }) { Text(strings.close) }
             }
+        )
+    }
+
+    if (showForgotPinDialog) {
+        val matchedByInput = remember(username, users) {
+            val clean = username.trim()
+            if (clean.isBlank()) null
+            else users.firstOrNull { it.username.equals(clean, ignoreCase = true) }
+        }
+        ForgotPinViaGmailDialog(
+            targetUser = matchedByInput,
+            users = users,
+            connectedEmailHint = settings.firebaseConnectedEmail,
+            activity = activity,
+            isOnline = isOnline,
+            onVerifyGmail = onVerifyGmailForForgotPin,
+            onResetPin = onResetPinAfterGmailVerify,
+            onDismiss = { showForgotPinDialog = false }
         )
     }
 }
@@ -791,9 +828,16 @@ fun BiometricOptInDialog(
 fun SessionLockScreen(
     user: UserEntity,
     settings: ShopSettingsState,
+    isOnline: Boolean = true,
     onBiometricUnlocked: () -> Unit,
     onUnlockWithPassword: (String, (Boolean) -> Unit) -> Unit,
     onUnlockWithPin: (String, (Boolean) -> Unit) -> Unit,
+    onVerifyGmailForForgotPin: (Activity, String, (Result<String>) -> Unit) -> Unit = { _, _, cb ->
+        cb(Result.failure(IllegalStateException("Unavailable")))
+    },
+    onResetPinAfterGmailVerify: (String, String, (Result<Unit>) -> Unit) -> Unit = { _, _, cb ->
+        cb(Result.failure(IllegalStateException("Unavailable")))
+    },
     onLogout: () -> Unit
 ) {
     val context = LocalContext.current
@@ -804,6 +848,7 @@ fun SessionLockScreen(
     var pin by remember { mutableStateOf("") }
     var usePinMode by remember { mutableStateOf(settings.pinLoginEnabled && user.pinHash.isNotBlank()) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+    var showForgotPinDialog by remember { mutableStateOf(false) }
 
     val canUseBio = settings.globalBiometricEnabled &&
         user.biometricEnabled &&
@@ -916,11 +961,30 @@ fun SessionLockScreen(
                 Text(msg, color = ExpenseCoral, style = MaterialTheme.typography.bodySmall)
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            if (user.pinHash.isNotBlank()) {
+                Spacer(modifier = Modifier.height(6.dp))
+                TextButton(onClick = { showForgotPinDialog = true }) {
+                    Text(strings.forgotPin)
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
             TextButton(onClick = onLogout) {
                 Text(strings.logout, color = ExpenseCoral)
             }
         }
+    }
+
+    if (showForgotPinDialog) {
+        ForgotPinViaGmailDialog(
+            targetUser = user,
+            connectedEmailHint = settings.firebaseConnectedEmail,
+            activity = activity,
+            isOnline = isOnline,
+            onVerifyGmail = onVerifyGmailForForgotPin,
+            onResetPin = onResetPinAfterGmailVerify,
+            onDismiss = { showForgotPinDialog = false }
+        )
     }
 }
 
@@ -1078,6 +1142,332 @@ fun ForcePasswordChangeDialog(
                 modifier = Modifier.testTag("force_update_password_button")
             ) {
                 Text(strings.updatePassword)
+            }
+        }
+    )
+}
+
+@Composable
+fun MandatoryPinSetupDialog(
+    user: UserEntity,
+    onSetPin: (String, (Result<Unit>) -> Unit) -> Unit,
+    onLogout: () -> Unit
+) {
+    val strings = LocalAppStrings.current
+    var pin by remember { mutableStateOf("") }
+    var confirmPin by remember { mutableStateOf("") }
+    var isSaving by remember { mutableStateOf(false) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = { /* Mandatory PIN setup after first login */ },
+        icon = {
+            Icon(
+                imageVector = Icons.Default.Pin,
+                contentDescription = null,
+                tint = PrimaryBlue,
+                modifier = Modifier.size(34.dp)
+            )
+        },
+        title = {
+            Text(
+                text = strings.mandatoryPinTitle,
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "${user.fullName} (@${user.username})\n${strings.mandatoryPinSubtitle}",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                OutlinedTextField(
+                    value = pin,
+                    onValueChange = { input ->
+                        if (input.length <= 8 && input.all(Char::isDigit)) {
+                            pin = input
+                            errorMsg = null
+                        }
+                    },
+                    label = { Text(strings.pinCodeHint) },
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("mandatory_pin_input")
+                )
+                OutlinedTextField(
+                    value = confirmPin,
+                    onValueChange = { input ->
+                        if (input.length <= 8 && input.all(Char::isDigit)) {
+                            confirmPin = input
+                            errorMsg = null
+                        }
+                    },
+                    label = { Text(strings.confirmPinLabel) },
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("mandatory_confirm_pin_input")
+                )
+                errorMsg?.takeIf { it.isNotBlank() }?.let { msg ->
+                    Text(
+                        text = msg,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val clean = pin.trim()
+                    when {
+                        !PasswordHasher.isValidPinFormat(clean) -> errorMsg = strings.pinLengthError
+                        clean != confirmPin.trim() -> errorMsg = strings.pinMismatchError
+                        else -> {
+                            isSaving = true
+                            onSetPin(clean) { res ->
+                                isSaving = false
+                                res.onFailure { err ->
+                                    errorMsg = err.message ?: strings.pinLengthError
+                                }
+                            }
+                        }
+                    }
+                },
+                enabled = !isSaving && pin.isNotBlank() && confirmPin.isNotBlank(),
+                colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue),
+                modifier = Modifier.testTag("mandatory_pin_save_button")
+            ) {
+                if (isSaving) {
+                    CircularProgressIndicator(
+                        color = Color.White,
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                }
+                Text(strings.save)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onLogout, enabled = !isSaving) {
+                Text(strings.logout, color = ExpenseCoral)
+            }
+        }
+    )
+}
+
+@Composable
+fun ForgotPinViaGmailDialog(
+    targetUser: UserEntity?,
+    users: List<UserEntity> = emptyList(),
+    connectedEmailHint: String = "",
+    activity: Activity?,
+    isOnline: Boolean,
+    onVerifyGmail: (Activity, String, (Result<String>) -> Unit) -> Unit,
+    onResetPin: (String, String, (Result<Unit>) -> Unit) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val strings = LocalAppStrings.current
+    var verifiedEmail by remember { mutableStateOf<String?>(null) }
+    var resolvedUser by remember(targetUser) { mutableStateOf(targetUser) }
+    var newPin by remember { mutableStateOf("") }
+    var confirmPin by remember { mutableStateOf("") }
+    var isWorking by remember { mutableStateOf(false) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    val expectedEmail = remember(targetUser, connectedEmailHint) {
+        when {
+            targetUser != null && targetUser.username.contains("@") -> targetUser.username.trim()
+            connectedEmailHint.contains("@") -> connectedEmailHint.trim()
+            else -> ""
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = Icons.Default.Pin,
+                contentDescription = null,
+                tint = PrimaryBlue,
+                modifier = Modifier.size(32.dp)
+            )
+        },
+        title = {
+            Text(
+                text = if (verifiedEmail == null) strings.forgotPin else strings.setNewPinTitle,
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (verifiedEmail == null) {
+                    Text(
+                        text = strings.forgotPinSubtitle,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    if (expectedEmail.isNotBlank()) {
+                        Surface(
+                            color = BrandYellowSoft,
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = expectedEmail,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = NavyInk,
+                                modifier = Modifier.padding(8.dp)
+                            )
+                        }
+                    }
+                    if (!isOnline) {
+                        Text(
+                            text = strings.googleLoginOfflineMsg,
+                            color = ExpenseCoral,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                } else {
+                    Surface(
+                        color = ProfitEmeraldSoft,
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Gmail: $verifiedEmail",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = ProfitEmerald,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(8.dp)
+                        )
+                    }
+                    OutlinedTextField(
+                        value = newPin,
+                        onValueChange = { input ->
+                            if (input.length <= 8 && input.all(Char::isDigit)) {
+                                newPin = input
+                                errorMsg = null
+                            }
+                        },
+                        label = { Text(strings.pinCodeHint) },
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = confirmPin,
+                        onValueChange = { input ->
+                            if (input.length <= 8 && input.all(Char::isDigit)) {
+                                confirmPin = input
+                                errorMsg = null
+                            }
+                        },
+                        label = { Text(strings.confirmPinLabel) },
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                errorMsg?.takeIf { it.isNotBlank() }?.let { msg ->
+                    Text(
+                        text = msg,
+                        color = ExpenseCoral,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            if (verifiedEmail == null) {
+                Button(
+                    onClick = {
+                        if (activity == null) {
+                            errorMsg = strings.googleLoginFailedMsg
+                            return@Button
+                        }
+                        isWorking = true
+                        errorMsg = null
+                        onVerifyGmail(activity, expectedEmail) { res ->
+                            isWorking = false
+                            res.onSuccess { email ->
+                                val cleanEmail = email.trim().lowercase()
+                                val foundUser = resolvedUser
+                                    ?: users.firstOrNull { it.isActive && it.username.trim().lowercase() == cleanEmail }
+                                    ?: users.firstOrNull {
+                                        it.isActive &&
+                                            cleanEmail.isNotBlank() &&
+                                            cleanEmail == connectedEmailHint.trim().lowercase() &&
+                                            UserRole.fromName(it.role) == UserRole.ADMINISTRATOR
+                                    }
+                                    ?: if (connectedEmailHint.isBlank() && users.none { it.isActive && it.username.contains("@") }) {
+                                        users.firstOrNull { it.isActive && UserRole.fromName(it.role) == UserRole.ADMINISTRATOR }
+                                    } else {
+                                        null
+                                    }
+                                if (foundUser == null) {
+                                    errorMsg = strings.invalidCredentials
+                                } else {
+                                    resolvedUser = foundUser
+                                    verifiedEmail = email
+                                }
+                            }.onFailure { err ->
+                                errorMsg = err.message ?: strings.googleLoginFailedMsg
+                            }
+                        }
+                    },
+                    enabled = isOnline && !isWorking && activity != null,
+                    colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue)
+                ) {
+                    if (isWorking) {
+                        CircularProgressIndicator(
+                            color = Color.White,
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                    }
+                    Text(strings.verifyWithGmail)
+                }
+            } else {
+                Button(
+                    onClick = {
+                        val userToReset = resolvedUser
+                        val clean = newPin.trim()
+                        when {
+                            userToReset == null -> errorMsg = strings.invalidCredentials
+                            !PasswordHasher.isValidPinFormat(clean) -> errorMsg = strings.pinLengthError
+                            clean != confirmPin.trim() -> errorMsg = strings.pinMismatchError
+                            else -> {
+                                isWorking = true
+                                errorMsg = null
+                                onResetPin(userToReset.uuid, clean) { res ->
+                                    isWorking = false
+                                    res.onSuccess { onDismiss() }
+                                        .onFailure { err -> errorMsg = err.message ?: strings.pinLengthError }
+                                }
+                            }
+                        }
+                    },
+                    enabled = !isWorking && newPin.isNotBlank() && confirmPin.isNotBlank(),
+                    colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue)
+                ) {
+                    Text(strings.confirm)
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !isWorking) {
+                Text(strings.cancel)
             }
         }
     )

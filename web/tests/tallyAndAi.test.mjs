@@ -25,13 +25,16 @@ import { decideAutoSync, mergeCloudDocsIntoState } from '../src/sync/cloudMerge.
 import {
   createDefaultAdminAccount,
   hashPassword,
+  sha256HexSafe,
   verifyPassword,
+  verifyPinFlexible,
 } from '../src/utils/passwordHash.ts';
 import {
   authenticateByPassword,
   authenticateByPin,
   removeStaffAccountFromList,
   resolveGoogleLoginAccount,
+  resolvePinResetTargetAccount,
   updateAccountPassword,
   upsertStaffAccountList,
 } from '../src/utils/accountAuth.ts';
@@ -435,19 +438,43 @@ test('v1.7.0 passwordHash and accountAuth handle login, password change, PIN log
   const loginBad = await authenticateByPassword([admin], 'admin', 'badpass');
   assert.deepEqual(loginBad, { ok: false, error: 'INVALID' });
 
-  const pwChangeRes = await updateAccountPassword(
+  const shortPinRes = await updateAccountPassword(
     [admin],
     admin.uuid,
     'ChangeMe123!',
     'NewAdmin@2026',
     '4321'
   );
+  assert.deepEqual(shortPinRes, { ok: false, error: 'INVALID_PIN_FORMAT' });
+
+  const pwChangeRes = await updateAccountPassword(
+    [admin],
+    admin.uuid,
+    'ChangeMe123!',
+    'NewAdmin@2026',
+    '432100'
+  );
   assert.equal(pwChangeRes.ok, true);
   if (!pwChangeRes.ok) throw new Error('Expected password change to succeed');
   assert.equal(pwChangeRes.updated?.mustChangePassword, false);
 
-  const pinLoginOk = await authenticateByPin(pwChangeRes.accounts, 'admin', '4321');
+  const pinLoginOk = await authenticateByPin(pwChangeRes.accounts, 'admin', '432100');
   assert.equal(pinLoginOk.ok, true);
+
+  const badStaffPin = await upsertStaffAccountList(
+    pwChangeRes.accounts,
+    admin.uuid,
+    {
+      username: 'cashier1',
+      fullName: 'Karim Cashier',
+      role: 'CASHIER',
+      password: 'StaffPass99',
+      pin: '1122',
+      isActive: true,
+    },
+    () => 'staff-1'
+  );
+  assert.deepEqual(badStaffPin, { ok: false, error: 'INVALID_PIN_FORMAT' });
 
   const addStaffRes = await upsertStaffAccountList(
     pwChangeRes.accounts,
@@ -457,7 +484,7 @@ test('v1.7.0 passwordHash and accountAuth handle login, password change, PIN log
       fullName: 'Karim Cashier',
       role: 'CASHIER',
       password: 'StaffPass99',
-      pin: '1122',
+      pin: '112233',
       isActive: true,
     },
     () => 'staff-1'
@@ -609,4 +636,34 @@ test('v1.9.4 resolveGoogleLoginAccount resolves owner/email accounts cleanly', a
     assert.equal(blocked.error, 'DISABLED');
   }
 });
+
+test('v1.9.6 resolvePinResetTargetAccount rejects unrelated Gmail and preserves legacy PIN verification', async () => {
+  const legacyHash = await sha256HexSafe('mrshop_pin_v1:2580');
+  assert.equal(await verifyPinFlexible('2580', legacyHash), true);
+  assert.equal(await verifyPinFlexible('9999', legacyHash), false);
+
+  const defaultAdmin = await createDefaultAdminAccount();
+  const ownerAcct = { ...defaultAdmin, email: 'owner@example.com' };
+  const staffAcct = {
+    ...defaultAdmin,
+    uuid: 'staff-gmail',
+    username: 'staff@example.com',
+    email: 'staff@example.com',
+    role: 'SALES_STAFF',
+  };
+
+  assert.equal(
+    resolvePinResetTargetAccount([ownerAcct, staffAcct], null, 'stranger@example.com', 'owner@example.com'),
+    undefined
+  );
+  assert.equal(
+    resolvePinResetTargetAccount([ownerAcct, staffAcct], null, 'STAFF@example.com', 'owner@example.com')?.uuid,
+    'staff-gmail'
+  );
+  assert.equal(
+    resolvePinResetTargetAccount([ownerAcct, staffAcct], staffAcct.uuid, 'owner@example.com', 'owner@example.com'),
+    undefined
+  );
+});
+
 

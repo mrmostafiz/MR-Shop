@@ -82,6 +82,11 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -338,6 +343,25 @@ fun SalesPosScreen(
                                 ),
                                 modifier = Modifier
                                     .weight(1f)
+                                    .onPreviewKeyEvent { event ->
+                                        if (event.key == Key.Enter || event.key == Key.NumPadEnter) {
+                                            if (event.type == KeyEventType.KeyUp) {
+                                                val q = productSearch.trim()
+                                                if (q.isNotEmpty()) {
+                                                    scope.launch {
+                                                        val found = repository.findProductForPosScan(q)
+                                                        if (found != null) {
+                                                            handleCartAddFeedback(found, fromScanner = true)
+                                                            productSearch = ""
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            true
+                                        } else {
+                                            false
+                                        }
+                                    }
                                     .testTag("pos_search_input")
                             )
                             Surface(
@@ -559,7 +583,7 @@ fun SalesPosScreen(
                                                         posViewModel.updateQuantity(item.product.id, -1, settings.allowNegativeStock)
                                                     },
                                                     modifier = Modifier
-                                                        .size(40.dp)
+                                                        .size(48.dp)
                                                         .testTag("cart_qty_dec_${item.product.id}")
                                                 ) {
                                                     Icon(Icons.Default.RemoveCircleOutline, contentDescription = "Decrease quantity", modifier = Modifier.size(21.dp))
@@ -661,7 +685,7 @@ fun SalesPosScreen(
                                                         posViewModel.updateQuantity(item.product.id, 1, settings.allowNegativeStock)
                                                     },
                                                     modifier = Modifier
-                                                        .size(40.dp)
+                                                        .size(48.dp)
                                                         .testTag("cart_qty_inc_${item.product.id}")
                                                 ) {
                                                     Icon(Icons.Default.AddCircleOutline, contentDescription = "Increase quantity", modifier = Modifier.size(21.dp))
@@ -671,7 +695,7 @@ fun SalesPosScreen(
                                                         focusManager.clearFocus()
                                                         posViewModel.removeItem(item.product.id)
                                                     },
-                                                    modifier = Modifier.size(38.dp)
+                                                    modifier = Modifier.size(48.dp)
                                                 ) {
                                                     Icon(Icons.Default.DeleteOutline, contentDescription = strings.delete, tint = ExpenseCoral, modifier = Modifier.size(20.dp))
                                                 }

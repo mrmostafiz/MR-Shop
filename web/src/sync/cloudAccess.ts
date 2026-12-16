@@ -115,6 +115,7 @@ function docToInvite(id: string, data: Record<string, unknown>): ShopAccessInvit
     requestedDeviceName: String(data.requestedDeviceName ?? ''),
     requestedPlatform: String(data.requestedPlatform ?? ''),
     pinHash: String(data.pinHash ?? ''),
+    updatedAtMs: readTimestampMs(data.updatedAt),
   };
 }
 
@@ -321,11 +322,14 @@ export async function resolveGoogleShopMembershipWeb(params: {
       updatedAt: serverTimestamp(),
     });
 
-    const resolvedPinHash = String(activeInvite.pinHash ?? '').trim();
+    const invPinHash = String(activeInvite.pinHash ?? '').trim();
+    const invUpdatedMs = activeInvite.updatedAtMs ?? 0;
     const aclRef = doc(firestoreDb, 'users', activeInvite.ownerUid, 'staff_uids', uid);
     const existingAcl = await getDoc(aclRef).catch(() => null);
+    let effectivePinHash = invPinHash;
     if (existingAcl && existingAcl.exists()) {
-      const aclStatus = String(existingAcl.data()?.status ?? '');
+      const aclData = existingAcl.data() ?? {};
+      const aclStatus = String(aclData.status ?? '');
       if (aclStatus === 'BLOCKED' || aclStatus === 'REVOKED') {
         return {
           type: 'BLOCKED_OR_REVOKED',
@@ -335,12 +339,16 @@ export async function resolveGoogleShopMembershipWeb(params: {
           accessDocId,
         };
       }
+      const aclPinHash = String(aclData.pinHash ?? '').trim();
+      const aclUpdatedMs = readTimestampMs(aclData.updatedAt);
+      const useInvitePin = Boolean(invPinHash && (!aclPinHash || invUpdatedMs >= aclUpdatedMs));
+      effectivePinHash = useInvitePin ? invPinHash : aclPinHash;
       await updateDoc(aclRef, {
         staffName: resolvedStaffName,
         role: activeInvite.role,
         permissions: activeInvite.permissions,
         status: 'ACTIVE',
-        ...(resolvedPinHash ? { pinHash: resolvedPinHash } : {}),
+        ...(useInvitePin ? { pinHash: invPinHash } : {}),
         updatedAt: serverTimestamp(),
       });
     } else {
@@ -353,7 +361,7 @@ export async function resolveGoogleShopMembershipWeb(params: {
         role: activeInvite.role,
         permissions: activeInvite.permissions,
         status: 'ACTIVE',
-        ...(resolvedPinHash ? { pinHash: resolvedPinHash } : {}),
+        ...(invPinHash ? { pinHash: invPinHash } : {}),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -379,7 +387,13 @@ export async function resolveGoogleShopMembershipWeb(params: {
 
     return {
       type: 'CONNECTED_STAFF',
-      invite: { ...activeInvite, id: accessDocId, staffUid: uid, staffName: resolvedStaffName },
+      invite: {
+        ...activeInvite,
+        id: accessDocId,
+        staffUid: uid,
+        staffName: resolvedStaffName,
+        pinHash: effectivePinHash,
+      },
       shopCode: shopCodeForOwner(activeInvite.ownerUid),
       deviceStatus: devRes.status,
       deviceName: devRes.deviceName,
@@ -817,6 +831,18 @@ export async function changeStaffGmailDirectWeb(params: {
   return created;
 }
 
+export async function updateOwnStaffPinInCloudWeb(
+  ownerUid: string,
+  staffUid: string,
+  pinHash: string
+): Promise<void> {
+  if (!ownerUid || !staffUid || ownerUid === staffUid || !pinHash.trim()) return;
+  await updateDoc(doc(firestoreDb, 'users', ownerUid, 'staff_uids', staffUid), {
+    pinHash: pinHash.trim(),
+    updatedAt: serverTimestamp(),
+  }).catch(() => undefined);
+}
+
 export async function publishNoticeWeb(notice: ShopNoticeCloud): Promise<void> {
   if (!notice.ownerUid || !notice.noticeUuid) {
     throw new Error('Missing owner UID or notice ID');
@@ -998,6 +1024,8 @@ export function subscribeMyLiveAccessStateWeb(
     return () => undefined;
   }
   const deviceId = getWebDeviceId();
+  let aclUpdatedMs = 0;
+  let invUpdatedMs = 0;
   let latest: LiveMemberAccessSnapshot = {
     deviceStatus: 'ACTIVE',
     deviceName: '',
@@ -1036,13 +1064,18 @@ export function subscribeMyLiveAccessStateWeb(
         (snap) => {
           if (snap.exists()) {
             const st = String(snap.data()?.status ?? '') || 'ACTIVE';
-            const aclPin = String(snap.data()?.pinHash ?? '');
+            const aclPin = String(snap.data()?.pinHash ?? '').trim();
+            aclUpdatedMs = readTimestampMs(snap.data()?.updatedAt);
+            const nextPin =
+              aclPin && (aclUpdatedMs >= invUpdatedMs || !latest.pinHash)
+                ? aclPin
+                : latest.pinHash;
             latest = {
               ...latest,
               staffStatus: st,
               role: String(snap.data()?.role ?? ''),
               permissions: String(snap.data()?.permissions ?? ''),
-              pinHash: aclPin || latest.pinHash,
+              pinHash: nextPin,
               isRevokedOrRemoved:
                 st === 'BLOCKED' ||
                 st === 'REVOKED' ||
@@ -1069,13 +1102,17 @@ export function subscribeMyLiveAccessStateWeb(
           (snap) => {
             if (snap.exists()) {
               const st = String(snap.data()?.status ?? '');
-              const invPin = String(snap.data()?.pinHash ?? '');
+              const invPin = String(snap.data()?.pinHash ?? '').trim();
+              invUpdatedMs = readTimestampMs(snap.data()?.updatedAt);
               const blocked = st === 'BLOCKED' || st === 'REVOKED';
-              if (blocked || (invPin && invPin !== latest.pinHash)) {
+              const shouldAdoptInvitePin = Boolean(
+                invPin && invPin !== latest.pinHash && (!latest.pinHash || invUpdatedMs >= aclUpdatedMs)
+              );
+              if (blocked || shouldAdoptInvitePin) {
                 latest = {
                   ...latest,
                   staffStatus: blocked ? st : latest.staffStatus,
-                  pinHash: invPin || latest.pinHash,
+                  pinHash: shouldAdoptInvitePin ? invPin : latest.pinHash,
                   isRevokedOrRemoved: blocked || latest.isRevokedOrRemoved,
                 };
                 cb(latest);

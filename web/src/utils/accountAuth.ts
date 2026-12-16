@@ -1,5 +1,17 @@
-import type { AccountRole, ShopAccount } from '../types';
-import { hashPassword, sha256HexSafe, verifyPassword } from './passwordHash.ts';
+import type { AccountRole, AppPermissionKey, ShopAccount } from '../types.ts';
+import {
+  hashPassword,
+  hashPin,
+  isValidPinFormat,
+  verifyPassword,
+  verifyPinFlexible,
+} from './passwordHash.ts';
+import {
+  ALL_PERMISSIONS,
+  cloudRoleToWebRole,
+  defaultPermissionsForRole,
+  deserializePermissions,
+} from './rolePermissions.ts';
 
 export type AuthAttemptResult =
   | { ok: true; account: ShopAccount }
@@ -11,6 +23,8 @@ export type AccountMutationResult =
       ok: false;
       error:
         | 'INVALID_CURRENT_PASSWORD'
+        | 'INVALID_CURRENT_PIN'
+        | 'INVALID_PIN_FORMAT'
         | 'PASSWORD_TOO_SHORT'
         | 'USERNAME_REQUIRED'
         | 'USERNAME_TAKEN'
@@ -26,7 +40,11 @@ export async function authenticateByPassword(
 ): Promise<AuthAttemptResult> {
   const cleanUser = username.trim().toLowerCase();
   if (!cleanUser || !password) return { ok: false, error: 'INVALID' };
-  const target = accounts.find((a) => a.username.trim().toLowerCase() === cleanUser);
+  const target = accounts.find(
+    (a) =>
+      a.username.trim().toLowerCase() === cleanUser ||
+      (a.email ?? '').trim().toLowerCase() === cleanUser
+  );
   if (!target) return { ok: false, error: 'INVALID' };
   if (!target.isActive) return { ok: false, error: 'DISABLED' };
   const valid = await verifyPassword(password, target.passwordHash);
@@ -40,15 +58,67 @@ export async function authenticateByPin(
 ): Promise<AuthAttemptResult> {
   const cleanUser = username.trim().toLowerCase();
   const cleanPin = pin.trim();
-  if (!cleanUser || cleanPin.length < 4) return { ok: false, error: 'INVALID' };
-  const target = accounts.find((a) => a.username.trim().toLowerCase() === cleanUser);
-  if (!target) return { ok: false, error: 'INVALID' };
-  if (!target.isActive) return { ok: false, error: 'DISABLED' };
-  if (!target.pinHash) return { ok: false, error: 'INVALID' };
-  const candidate = await sha256HexSafe(`mrshop_pin_v1:${cleanPin}`);
-  return candidate === target.pinHash
-    ? { ok: true, account: target }
-    : { ok: false, error: 'INVALID' };
+  if (cleanPin.length < 4 || cleanPin.length > 8 || !/^\d+$/.test(cleanPin)) {
+    return { ok: false, error: 'INVALID' };
+  }
+
+  if (cleanUser) {
+    const target = accounts.find(
+      (a) =>
+        a.username.trim().toLowerCase() === cleanUser ||
+        (a.email ?? '').trim().toLowerCase() === cleanUser
+    );
+    if (!target) return { ok: false, error: 'INVALID' };
+    if (!target.isActive) return { ok: false, error: 'DISABLED' };
+    if (!target.pinHash) return { ok: false, error: 'INVALID' };
+    const valid = await verifyPinFlexible(cleanPin, target.pinHash);
+    return valid ? { ok: true, account: target } : { ok: false, error: 'INVALID' };
+  }
+
+  const candidates = accounts.filter((a) => a.isActive && a.pinHash.trim().length > 0);
+  for (const candidate of candidates) {
+    if (await verifyPinFlexible(cleanPin, candidate.pinHash)) {
+      return { ok: true, account: candidate };
+    }
+  }
+  return { ok: false, error: 'INVALID' };
+}
+
+export async function updateAccountPin(
+  accounts: ShopAccount[],
+  accountUuid: string,
+  currentPin: string,
+  newPin: string,
+  skipCurrentVerify = false
+): Promise<AccountMutationResult> {
+  const target = accounts.find((a) => a.uuid === accountUuid);
+  if (!target) return { ok: false, error: 'NOT_FOUND' };
+
+  const cleanNewPin = String(newPin ?? '').trim();
+  if (!isValidPinFormat(cleanNewPin)) {
+    return { ok: false, error: 'INVALID_PIN_FORMAT' };
+  }
+
+  if (!skipCurrentVerify && target.pinHash.trim().length > 0) {
+    const currentOk = await verifyPinFlexible(currentPin, target.pinHash);
+    if (!currentOk) {
+      return { ok: false, error: 'INVALID_CURRENT_PIN' };
+    }
+  }
+
+  const nextPinHash = await hashPin(cleanNewPin);
+  const updated: ShopAccount = {
+    ...target,
+    pinHash: nextPinHash,
+    mustChangePassword: false,
+    updatedAt: Date.now(),
+  };
+
+  return {
+    ok: true,
+    updated,
+    accounts: accounts.map((a) => (a.uuid === target.uuid ? updated : a)),
+  };
 }
 
 export async function updateAccountPassword(
@@ -64,14 +134,12 @@ export async function updateAccountPassword(
   if (!currentOk) return { ok: false, error: 'INVALID_CURRENT_PASSWORD' };
   if (newPassword.length < 6) return { ok: false, error: 'PASSWORD_TOO_SHORT' };
 
-  const nextHash = await hashPassword(newPassword);
   const cleanPin = (optionalNewPin ?? '').trim();
-  const nextPinHash =
-    cleanPin.length >= 4 && cleanPin.length <= 8
-      ? await sha256HexSafe(`mrshop_pin_v1:${cleanPin}`)
-      : optionalNewPin === ''
-        ? target.pinHash
-        : target.pinHash;
+  if (cleanPin.length > 0 && !isValidPinFormat(cleanPin)) {
+    return { ok: false, error: 'INVALID_PIN_FORMAT' };
+  }
+  const nextHash = await hashPassword(newPassword);
+  const nextPinHash = cleanPin.length > 0 ? await hashPin(cleanPin) : target.pinHash;
 
   const updated: ShopAccount = {
     ...target,
@@ -96,6 +164,7 @@ export async function upsertStaffAccountList(
     username: string;
     fullName: string;
     role: AccountRole;
+    permissions?: AppPermissionKey[];
     password?: string;
     pin?: string;
     isActive: boolean;
@@ -124,22 +193,32 @@ export async function upsertStaffAccountList(
     return { ok: false, error: 'PASSWORD_TOO_SHORT' };
   }
 
+  const cleanPin = (input.pin ?? '').trim();
+  if (cleanPin.length > 0 && !isValidPinFormat(cleanPin)) {
+    return { ok: false, error: 'INVALID_PIN_FORMAT' };
+  }
   const now = Date.now();
   const passwordHash =
     rawPw.length >= 6 ? await hashPassword(rawPw) : existing?.passwordHash ?? '';
-  const cleanPin = (input.pin ?? '').trim();
   const pinHash =
-    cleanPin.length >= 4 && cleanPin.length <= 8
-      ? await sha256HexSafe(`mrshop_pin_v1:${cleanPin}`)
+    cleanPin.length > 0
+      ? await hashPin(cleanPin)
       : existing?.pinHash ?? '';
+  const permissions = deserializePermissions(
+    input.permissions ?? existing?.permissions,
+    input.role
+  );
 
   const saved: ShopAccount = {
     uuid: existing?.uuid ?? idGenerator(),
     username: cleanUser,
+    email: existing?.email || (cleanUser.includes('@') ? cleanUser.toLowerCase() : undefined),
     fullName: cleanName,
     role: input.role,
+    permissions,
     passwordHash,
     pinHash,
+    biometricCredentialId: existing?.biometricCredentialId,
     mustChangePassword:
       existing && rawPw.length >= 6
         ? false
@@ -182,7 +261,11 @@ export function resolveGoogleLoginAccount(
 ): GoogleLoginResolution {
   const normalizedEmail = (googleUser.email ?? '').trim().toLowerCase();
   const emailMatch = normalizedEmail
-    ? accounts.find((a) => (a.username ?? '').trim().toLowerCase() === normalizedEmail)
+    ? accounts.find(
+        (a) =>
+          (a.username ?? '').trim().toLowerCase() === normalizedEmail ||
+          (a.email ?? '').trim().toLowerCase() === normalizedEmail
+      )
     : undefined;
 
   if (emailMatch && !emailMatch.isActive) {
@@ -202,7 +285,8 @@ export function resolveGoogleLoginAccount(
   const cleanDisplayName = (googleUser.displayName ?? '').trim();
   const shouldUpdateProfile =
     target.mustChangePassword ||
-    (cleanDisplayName.length > 0 && target.fullName === 'Shop Administrator');
+    (cleanDisplayName.length > 0 && target.fullName === 'Shop Administrator') ||
+    (normalizedEmail.length > 0 && target.email !== normalizedEmail);
 
   if (!shouldUpdateProfile) {
     return { ok: true, account: target, accounts };
@@ -210,6 +294,7 @@ export function resolveGoogleLoginAccount(
 
   const updated: ShopAccount = {
     ...target,
+    email: normalizedEmail || target.email,
     fullName:
       cleanDisplayName.length > 0 && target.fullName === 'Shop Administrator'
         ? cleanDisplayName
@@ -223,4 +308,169 @@ export function resolveGoogleLoginAccount(
     account: updated,
     accounts: accounts.map((a) => (a.uuid === updated.uuid ? updated : a)),
   };
+}
+
+export async function resolveCloudMemberAccount(
+  accounts: ShopAccount[],
+  info: {
+    uid: string;
+    email?: string | null;
+    displayName?: string | null;
+    cloudRole: string;
+    permissionsRaw?: string;
+    isOwner: boolean;
+    remotePinHash?: string;
+  }
+): Promise<{ account: ShopAccount; accounts: ShopAccount[] }> {
+  const cleanEmail = (info.email ?? '').trim().toLowerCase();
+  const cleanDisplayName = (info.displayName ?? '').trim();
+  const cleanRemotePin = (info.remotePinHash ?? '').trim();
+  const now = Date.now();
+
+  if (info.isOwner) {
+    const emailMatch = cleanEmail
+      ? accounts.find(
+          (a) =>
+            (a.email ?? '').trim().toLowerCase() === cleanEmail ||
+            (a.username ?? '').trim().toLowerCase() === cleanEmail
+        )
+      : undefined;
+    const base =
+      emailMatch ??
+      accounts.find((a) => (a.username ?? '').trim().toLowerCase() === 'admin') ??
+      accounts.find((a) => a.isActive && a.role === 'ADMINISTRATOR') ??
+      accounts.find((a) => a.isActive);
+
+    const updated: ShopAccount = base
+      ? {
+          ...base,
+          email: cleanEmail || base.email,
+          fullName:
+            cleanDisplayName &&
+            (base.fullName === 'Shop Administrator' || !base.fullName.trim())
+              ? cleanDisplayName
+              : base.fullName,
+          role: 'ADMINISTRATOR',
+          permissions: [...ALL_PERMISSIONS],
+          pinHash: cleanRemotePin || base.pinHash,
+          mustChangePassword: false,
+          isActive: true,
+          updatedAt: now,
+        }
+      : {
+          uuid: `cloud-${info.uid}`,
+          username: cleanEmail || 'admin',
+          email: cleanEmail || undefined,
+          fullName: cleanDisplayName || 'Shop Administrator',
+          role: 'ADMINISTRATOR',
+          permissions: [...ALL_PERMISSIONS],
+          passwordHash: '',
+          pinHash: cleanRemotePin,
+          mustChangePassword: false,
+          isActive: true,
+          createdAt: now,
+          updatedAt: now,
+        };
+
+    const exists = accounts.some((a) => a.uuid === updated.uuid);
+    return {
+      account: updated,
+      accounts: exists
+        ? accounts.map((a) => (a.uuid === updated.uuid ? updated : a))
+        : [...accounts, updated],
+    };
+  }
+
+  const webRole = cloudRoleToWebRole(info.cloudRole);
+  const perms = deserializePermissions(
+    info.permissionsRaw && info.permissionsRaw.trim().length > 0
+      ? info.permissionsRaw
+      : defaultPermissionsForRole(webRole),
+    webRole
+  );
+  const cloudUuid = `cloud-${info.uid}`;
+  const existing = accounts.find(
+    (a) =>
+      a.uuid === cloudUuid ||
+      (cleanEmail.length > 0 &&
+        ((a.email ?? '').trim().toLowerCase() === cleanEmail ||
+          (a.username ?? '').trim().toLowerCase() === cleanEmail))
+  );
+
+  const memberAccount: ShopAccount = {
+    uuid: existing?.uuid || cloudUuid,
+    username: cleanEmail || existing?.username || info.uid,
+    email: cleanEmail || existing?.email,
+    fullName:
+      cleanDisplayName ||
+      existing?.fullName ||
+      (cleanEmail ? cleanEmail.split('@')[0] : 'Staff Member'),
+    role: webRole,
+    permissions: perms,
+    passwordHash: existing?.passwordHash ?? '',
+    pinHash: cleanRemotePin || existing?.pinHash || '',
+    biometricCredentialId: existing?.biometricCredentialId,
+    mustChangePassword: false,
+    isActive: true,
+    createdAt: existing?.createdAt ?? now,
+    updatedAt: now,
+  };
+
+  const exists = accounts.some((a) => a.uuid === memberAccount.uuid);
+  return {
+    account: memberAccount,
+    accounts: exists
+      ? accounts.map((a) => (a.uuid === memberAccount.uuid ? memberAccount : a))
+      : [...accounts, memberAccount],
+  };
+}
+
+export function resolvePinResetTargetAccount(
+  accounts: ShopAccount[],
+  currentAccountUuid: string | null | undefined,
+  verifiedEmail?: string,
+  ownerEmailHint?: string
+): ShopAccount | undefined {
+  const emailLower = (verifiedEmail ?? '').trim().toLowerCase();
+  const ownerHint = (ownerEmailHint ?? '').trim().toLowerCase();
+
+  if (currentAccountUuid) {
+    const current = accounts.find((a) => a.uuid === currentAccountUuid && a.isActive);
+    if (!current) return undefined;
+    if (!emailLower) return current;
+    const currEmail = (current.email ?? '').trim().toLowerCase();
+    const currUser = (current.username ?? '').trim().toLowerCase();
+    if (currEmail === emailLower || currUser === emailLower) return current;
+    if (
+      !currEmail &&
+      current.role === 'ADMINISTRATOR' &&
+      (!ownerHint || ownerHint === emailLower)
+    ) {
+      return current;
+    }
+    return undefined;
+  }
+
+  if (!emailLower) return undefined;
+
+  const directMatch = accounts.find(
+    (a) =>
+      a.isActive &&
+      ((a.email ?? '').trim().toLowerCase() === emailLower ||
+        (a.username ?? '').trim().toLowerCase() === emailLower)
+  );
+  if (directMatch) return directMatch;
+
+  if (ownerHint && ownerHint === emailLower) {
+    return accounts.find((a) => a.isActive && a.role === 'ADMINISTRATOR');
+  }
+
+  const hasAnyEmailBoundAccount = accounts.some(
+    (a) => a.isActive && ((a.email ?? '').includes('@') || (a.username ?? '').includes('@'))
+  );
+  if (!ownerHint && !hasAnyEmailBoundAccount) {
+    return accounts.find((a) => a.isActive && a.role === 'ADMINISTRATOR');
+  }
+
+  return undefined;
 }

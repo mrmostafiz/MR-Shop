@@ -123,6 +123,7 @@ import com.example.utils.DateTimeUtils
 import com.example.utils.ImageCompressionHelper
 import com.example.utils.LocalAppLanguage
 import com.example.utils.LocalAppStrings
+import com.example.utils.PasswordHasher
 import com.example.utils.PdfAndExportHelper
 import com.example.utils.ShopSettingsState
 import kotlinx.coroutines.launch
@@ -1346,7 +1347,7 @@ fun ProfileSettingsScreen(
             title = { Text(strings.appName, fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("MR Shop v1.9.6 — Offline-First Electronics Retail & Wholesale Management")
+                    Text("MR Shop v1.9.7 — Offline-First Electronics Retail & Wholesale Management")
                     Text(
                         "Security & Cloud Architecture:\n" +
                             "• Local Room SQLite persistence with atomic transactions.\n" +
@@ -1539,12 +1540,21 @@ private fun UserManagementDialog(
             confirmButton = {
                 Button(
                     onClick = {
+                        val cleanNewPin = newPin.trim()
+                        if (existing != null && cleanNewPin.isNotEmpty() && !PasswordHasher.isValidPinFormat(cleanNewPin)) {
+                            Toast.makeText(context, strings.pinLengthError, Toast.LENGTH_SHORT).show()
+                            return@Button
+                        }
                         scope.launch {
-                            repository.saveUser(actor, existing?.uuid, username, fullName, rawPassword.ifBlank { null }, role, perms, isActive)
-                            if (existing != null && newPin.length in 6..8) {
-                                onSetUserPin(existing.uuid, newPin) {}
+                            val saveRes = repository.saveUser(actor, existing?.uuid, username, fullName, rawPassword.ifBlank { null }, role, perms, isActive)
+                            saveRes.onSuccess {
+                                if (existing != null && cleanNewPin.isNotEmpty()) {
+                                    onSetUserPin(existing.uuid, cleanNewPin) {}
+                                }
+                                showUserForm = false
+                            }.onFailure { err ->
+                                Toast.makeText(context, err.message ?: "Error", Toast.LENGTH_SHORT).show()
                             }
-                            showUserForm = false
                         }
                     },
                     enabled = username.isNotBlank() && fullName.isNotBlank() && (existing != null || rawPassword.length >= 6)

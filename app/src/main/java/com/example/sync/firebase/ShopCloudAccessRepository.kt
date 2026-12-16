@@ -273,10 +273,13 @@ class ShopCloudAccessRepository(
                         )
                     ).await()
 
-                // Ensure staff_uids ACL exists & is ACTIVE
+                // Ensure staff_uids ACL exists & is ACTIVE without clobbering newer staff-set PIN
+                val invPinHash = activeInvite.pinHash.trim()
+                val invUpdatedMs = activeInvite.updatedAt?.time ?: 0L
                 val aclRef = firestore.collection("users").document(activeInvite.ownerUid)
                     .collection("staff_uids").document(uid)
                 val existingAcl = runCatching { aclRef.get(Source.SERVER).await() }.getOrNull()
+                var effectivePinHash = invPinHash
                 if (existingAcl != null && existingAcl.exists()) {
                     val aclStatus = existingAcl.getString("status").orEmpty()
                     if (aclStatus == "BLOCKED" || aclStatus == "REVOKED") {
@@ -289,15 +292,19 @@ class ShopCloudAccessRepository(
                             )
                         )
                     }
-                    aclRef.update(
-                        mapOf(
-                            "staffName" to (activeInvite.staffName.ifBlank { displayName }).take(120),
-                            "role" to activeInvite.role,
-                            "permissions" to activeInvite.permissions,
-                            "status" to "ACTIVE",
-                            "updatedAt" to FieldValue.serverTimestamp()
-                        )
-                    ).await()
+                    val aclPinHash = existingAcl.getString("pinHash").orEmpty().trim()
+                    val aclUpdatedMs = existingAcl.getTimestamp("updatedAt")?.toDate()?.time ?: 0L
+                    val useInvitePin = invPinHash.isNotBlank() && (aclPinHash.isBlank() || invUpdatedMs >= aclUpdatedMs)
+                    effectivePinHash = if (useInvitePin) invPinHash else aclPinHash
+                    val aclUpdate = buildMap<String, Any> {
+                        put("staffName", (activeInvite.staffName.ifBlank { displayName }).take(120))
+                        put("role", activeInvite.role)
+                        put("permissions", activeInvite.permissions)
+                        put("status", "ACTIVE")
+                        if (useInvitePin) put("pinHash", invPinHash)
+                        put("updatedAt", FieldValue.serverTimestamp())
+                    }
+                    aclRef.update(aclUpdate).await()
                 } else {
                     aclRef.set(
                         StaffUidAclCloud(
@@ -308,7 +315,8 @@ class ShopCloudAccessRepository(
                             accessDocId = accessDocId,
                             role = activeInvite.role,
                             permissions = activeInvite.permissions,
-                            status = "ACTIVE"
+                            status = "ACTIVE",
+                            pinHash = invPinHash
                         ).toCreateMap()
                     ).await()
                 }
@@ -337,7 +345,7 @@ class ShopCloudAccessRepository(
 
                 return Result.success(
                     GoogleShopResolution.ConnectedStaff(
-                        invite = activeInvite.copy(id = accessDocId, staffUid = uid),
+                        invite = activeInvite.copy(id = accessDocId, staffUid = uid, pinHash = effectivePinHash),
                         shopCode = shopCodeForOwner(activeInvite.ownerUid),
                         deviceStatus = devRes.status,
                         deviceName = devRes.deviceName
@@ -962,6 +970,27 @@ class ShopCloudAccessRepository(
         awaitClose { reg.remove() }
     }
 
+    suspend fun updateOwnStaffPin(
+        ownerUid: String,
+        staffUid: String,
+        pinHash: String
+    ): Result<Unit> {
+        if (ownerUid.isBlank() || staffUid.isBlank() || ownerUid == staffUid || pinHash.isBlank()) {
+            return Result.success(Unit)
+        }
+        return runCatching {
+            firestore.collection("users").document(ownerUid)
+                .collection("staff_uids").document(staffUid)
+                .update(
+                    mapOf(
+                        "pinHash" to pinHash.trim(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            Unit
+        }
+    }
+
     fun observeMyLiveAccessState(
         ownerUid: String,
         uid: String,
@@ -972,6 +1001,8 @@ class ShopCloudAccessRepository(
             close()
             return@callbackFlow
         }
+        var aclUpdatedMs = 0L
+        var invUpdatedMs = 0L
         var latest = LiveMemberAccessSnapshot()
 
         val devReg = firestore.collection("users").document(ownerUid)
@@ -999,11 +1030,18 @@ class ShopCloudAccessRepository(
                     }
                     if (snap != null && snap.exists()) {
                         val st = snap.getString("status").orEmpty().ifBlank { "ACTIVE" }
+                        val aclPin = snap.getString("pinHash").orEmpty().trim()
+                        aclUpdatedMs = snap.getTimestamp("updatedAt")?.toDate()?.time ?: 0L
+                        val nextPin = if (aclPin.isNotBlank() && (aclUpdatedMs >= invUpdatedMs || latest.pinHash.isBlank())) {
+                            aclPin
+                        } else {
+                            latest.pinHash
+                        }
                         latest = latest.copy(
                             staffStatus = st,
                             role = snap.getString("role").orEmpty(),
                             permissions = snap.getString("permissions").orEmpty(),
-                            pinHash = snap.getString("pinHash").orEmpty().ifBlank { latest.pinHash },
+                            pinHash = nextPin,
                             isRevokedOrRemoved = st in listOf("BLOCKED", "REVOKED")
                         )
                         trySend(latest)
@@ -1020,12 +1058,16 @@ class ShopCloudAccessRepository(
                     if (err != null) return@addSnapshotListener
                     if (snap != null && snap.exists()) {
                         val st = snap.getString("status").orEmpty()
-                        val invitePinHash = snap.getString("pinHash").orEmpty()
+                        val invitePinHash = snap.getString("pinHash").orEmpty().trim()
+                        invUpdatedMs = snap.getTimestamp("updatedAt")?.toDate()?.time ?: 0L
                         val blocked = st in listOf("BLOCKED", "REVOKED")
-                        if (blocked || (invitePinHash.isNotBlank() && invitePinHash != latest.pinHash)) {
+                        val shouldAdoptInvitePin = invitePinHash.isNotBlank() &&
+                            invitePinHash != latest.pinHash &&
+                            (latest.pinHash.isBlank() || invUpdatedMs >= aclUpdatedMs)
+                        if (blocked || shouldAdoptInvitePin) {
                             latest = latest.copy(
                                 staffStatus = if (blocked) st else latest.staffStatus,
-                                pinHash = invitePinHash.ifBlank { latest.pinHash },
+                                pinHash = if (shouldAdoptInvitePin) invitePinHash else latest.pinHash,
                                 isRevokedOrRemoved = blocked || latest.isRevokedOrRemoved
                             )
                             trySend(latest)

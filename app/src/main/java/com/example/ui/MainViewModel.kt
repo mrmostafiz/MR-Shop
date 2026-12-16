@@ -18,6 +18,7 @@ import com.example.data.entities.PaymentEntity
 import com.example.data.entities.ProductEntity
 import com.example.data.entities.SaleEntity
 import com.example.data.entities.SaleItemEntity
+import com.example.data.entities.ShopNoticeEntity
 import com.example.data.entities.StockMovementEntity
 import android.util.Log
 import com.example.ai.AiChatMessage
@@ -39,6 +40,11 @@ import com.example.sync.drive.BackupProgressState
 import com.example.sync.drive.DriveAuthHelper
 import com.example.sync.drive.DriveAuthState
 import com.example.sync.drive.PreparedRestorePayload
+import com.example.sync.firebase.DeviceRegistrationCloud
+import com.example.sync.firebase.FirebaseUserSummary
+import com.example.sync.firebase.GoogleShopResolution
+import com.example.sync.firebase.ShopAccessInviteCloud
+import com.example.sync.firebase.ShopProfileIndexCloud
 import com.example.ui.theme.ThemeMode
 import com.example.utils.AppLanguage
 import com.example.utils.BackupHelper
@@ -72,6 +78,28 @@ sealed class PendingDriveAction {
     data class PrepareRestore(val record: DriveBackupRecordEntity, val passphraseOverride: String) : PendingDriveAction()
     data class DeleteBackup(val record: DriveBackupRecordEntity) : PendingDriveAction()
     data object TestConnection : PendingDriveAction()
+    data object SyncMonthlyAuditPdf : PendingDriveAction()
+}
+
+sealed class GoogleShopSetupUiState {
+    data class ChooseMode(
+        val uid: String,
+        val email: String,
+        val displayName: String,
+        val lookedUpShop: ShopProfileIndexCloud? = null,
+        val lookupMessage: String? = null
+    ) : GoogleShopSetupUiState()
+
+    data class PendingApproval(
+        val invite: ShopAccessInviteCloud
+    ) : GoogleShopSetupUiState()
+
+    data class BlockedOrRevoked(
+        val reason: String,
+        val status: String,
+        val ownerUid: String,
+        val accessDocId: String
+    ) : GoogleShopSetupUiState()
 }
 
 class MainViewModel(val repository: ShopRepository) : ViewModel() {
@@ -148,6 +176,60 @@ class MainViewModel(val repository: ShopRepository) : ViewModel() {
 
     val driveProgress: StateFlow<BackupProgressState> = repository.driveBackupManager.progressState
 
+    val allNotices: StateFlow<List<ShopNoticeEntity>> = repository.noticesFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val visibleNotices: StateFlow<List<ShopNoticeEntity>> = combine(
+        allNotices,
+        currentUser
+    ) { list, user ->
+        val role = UserRole.fromName(user?.role)
+        list.filter { n ->
+            when (role) {
+                UserRole.ADMINISTRATOR -> true
+                UserRole.MANAGER, UserRole.ACCOUNTANT -> n.targetRole == "ALL" || n.targetRole == "MANAGER"
+                UserRole.SALES_STAFF -> n.targetRole == "ALL" || n.targetRole == "SALES_STAFF"
+            }
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val unreadNoticesCount: StateFlow<Int> = combine(
+        visibleNotices,
+        settings
+    ) { list, s ->
+        list.count { it.uuid !in s.readNoticeUuids }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
+    val isAdminCloudOwner: StateFlow<Boolean> = combine(
+        currentUser,
+        settings
+    ) { user, s ->
+        user != null &&
+            UserRole.fromName(user.role) == UserRole.ADMINISTRATOR &&
+            (s.shopOwnerUid.isBlank() || s.shopOwnerUid == s.firebaseUid) &&
+            s.cloudMemberRole !in listOf("MANAGER", "SALES_STAFF")
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
+    private val _currentDeviceId = MutableStateFlow("")
+    val currentDeviceId: StateFlow<String> = _currentDeviceId.asStateFlow()
+
+    private val _googleShopSetup = MutableStateFlow<GoogleShopSetupUiState?>(null)
+    val googleShopSetup: StateFlow<GoogleShopSetupUiState?> = _googleShopSetup.asStateFlow()
+
+    private val _isCloudAccessLoading = MutableStateFlow(false)
+    val isCloudAccessLoading: StateFlow<Boolean> = _isCloudAccessLoading.asStateFlow()
+
+    private val _isShopLookupLoading = MutableStateFlow(false)
+    val isShopLookupLoading: StateFlow<Boolean> = _isShopLookupLoading.asStateFlow()
+
+    private val _ownerStaffInvites = MutableStateFlow<List<ShopAccessInviteCloud>>(emptyList())
+    val ownerStaffInvites: StateFlow<List<ShopAccessInviteCloud>> = _ownerStaffInvites.asStateFlow()
+
+    private val _ownerDevices = MutableStateFlow<List<DeviceRegistrationCloud>>(emptyList())
+    val ownerDevices: StateFlow<List<DeviceRegistrationCloud>> = _ownerDevices.asStateFlow()
+
+    private var pendingGoogleUser: FirebaseUserSummary? = null
+
     private val _authMessage = MutableStateFlow<String?>(null)
     val authMessage: StateFlow<String?> = _authMessage.asStateFlow()
 
@@ -198,15 +280,32 @@ class MainViewModel(val repository: ShopRepository) : ViewModel() {
         viewModelScope.launch {
             repository.ensureSeeded()
             repository.reconcileLowStockAlerts(sendSystemNotifications = false)
-            // Ensure key fingerprint is initialized in prefs
             repository.prefs.getOrCreateDriveEncryptionKey()
-            // Sync Firebase Auth state snapshot cleanly
+            val devId = repository.firebaseSync.deviceSourceId()
+            _currentDeviceId.value = devId
             val fbUser = repository.firebaseSync.currentUserSummary()
             if (fbUser != null) {
                 repository.prefs.setFirebaseConnected(fbUser.uid, fbUser.email)
+                val snap = repository.prefs.getSnapshot()
+                val ownerUid = snap.shopOwnerUid.ifBlank { fbUser.uid }
+                val roleName = snap.cloudMemberRole.ifBlank {
+                    if (ownerUid == fbUser.uid) "ADMINISTRATOR" else "SALES_STAFF"
+                }
+                if (ownerUid == fbUser.uid) {
+                    repository.cloudAccess.ensureOwnerShopProfileIndex(fbUser.uid, fbUser.email, snap.shopName)
+                }
+                repository.cloudAccess.registerOrUpdateDevice(
+                    ownerUid = ownerUid,
+                    userUid = fbUser.uid,
+                    userEmail = fbUser.email,
+                    userName = fbUser.displayName.ifBlank { fbUser.email.substringBefore("@") },
+                    role = roleName,
+                    appVersion = "1.9.7",
+                    customDeviceName = snap.cloudDeviceName
+                )
                 val needsSync = repository.db.syncQueueDao().countUnsyncedTotal() > 0 ||
-                    repository.prefs.getSnapshot().firebaseLastSyncTime == 0L
-                if (needsSync) {
+                    snap.firebaseLastSyncTime == 0L
+                if (needsSync && snap.cloudDeviceStatus !in listOf("BLOCKED", "REVOKED", "PENDING")) {
                     repository.syncManager.scheduleImmediateSync()
                 }
             }
@@ -218,6 +317,138 @@ class MainViewModel(val repository: ShopRepository) : ViewModel() {
         }
         startRealtimePushLoop()
         startRealtimePullListener()
+        startCloudAccessAndNoticeListeners()
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun startCloudAccessAndNoticeListeners() {
+        viewModelScope.launch {
+            combine(
+                repository.firebaseSync.observeAuthUser(),
+                settings.map { Triple(it.shopOwnerUid, it.cloudMemberRole, it.cloudAccessDocId) }.distinctUntilChanged(),
+                isOnline
+            ) { fbUser, (ownerUid, role, accessDocId), online ->
+                listOf(fbUser?.uid.orEmpty(), ownerUid, role, accessDocId, online.toString())
+            }
+                .distinctUntilChanged()
+                .flatMapLatest { parts ->
+                    val uid = parts[0]
+                    val configuredOwner = parts[1]
+                    val effectiveOwner = configuredOwner.ifBlank { uid }
+                    val accessDocId = parts[3]
+                    val online = parts[4].toBoolean()
+                    if (uid.isBlank() || effectiveOwner.isBlank() || !online) {
+                        emptyFlow()
+                    } else {
+                        val devId = _currentDeviceId.value.ifBlank { repository.firebaseSync.deviceSourceId() }
+                        repository.cloudAccess.observeMyLiveAccessState(
+                            ownerUid = effectiveOwner,
+                            uid = uid,
+                            deviceId = devId,
+                            accessDocId = accessDocId
+                        ).catch { }
+                    }
+                }
+                .collect { live ->
+                    val targetStatus = when {
+                        live.deviceStatus in listOf("BLOCKED", "REVOKED") -> live.deviceStatus
+                        live.staffStatus in listOf("BLOCKED", "REVOKED") -> live.staffStatus
+                        live.isRevokedOrRemoved -> "REVOKED"
+                        else -> "ACTIVE"
+                    }
+                    repository.prefs.updateCloudDeviceStatus(
+                        deviceStatus = targetStatus,
+                        memberRole = live.role.takeIf { it.isNotBlank() },
+                        deviceName = live.deviceName.takeIf { it.isNotBlank() }
+                    )
+                    val cur = currentUser.value
+                    if (cur != null && live.role.isNotBlank() && UserRole.fromName(cur.role) != UserRole.ADMINISTRATOR) {
+                        val nextRole = UserRole.fromName(live.role)
+                        val nextPerms = AppPermission.deserialize(live.permissions, nextRole)
+                        val nextPermsRaw = AppPermission.serialize(nextPerms)
+                        val nextPin = live.pinHash.takeIf { it.isNotBlank() } ?: cur.pinHash
+                        if (cur.role != nextRole.name || cur.permissionsRaw != nextPermsRaw || cur.pinHash != nextPin) {
+                            repository.db.userDao().upsert(
+                                cur.copy(
+                                    role = nextRole.name,
+                                    permissionsRaw = nextPermsRaw,
+                                    pinHash = nextPin,
+                                    updatedAt = System.currentTimeMillis()
+                                )
+                            )
+                        }
+                    }
+                }
+        }
+
+        // Observe notices for connected shop
+        viewModelScope.launch {
+            combine(
+                repository.firebaseSync.observeAuthUser(),
+                settings.map { it.shopOwnerUid to it.cloudDeviceStatus }.distinctUntilChanged(),
+                isOnline
+            ) { fbUser, (ownerUid, status), online ->
+                Triple(
+                    if (fbUser != null && online && status !in listOf("BLOCKED", "REVOKED", "PENDING")) ownerUid.ifBlank { fbUser.uid } else "",
+                    online,
+                    fbUser?.uid.orEmpty()
+                )
+            }
+                .distinctUntilChanged()
+                .flatMapLatest { (effectiveOwner, _, _) ->
+                    if (effectiveOwner.isBlank()) {
+                        emptyFlow()
+                    } else {
+                        repository.cloudAccess.observeNotices(effectiveOwner)
+                            .map { effectiveOwner to it }
+                            .catch { }
+                    }
+                }
+                .collect { (ownerUid, cloudNotices) ->
+                    repository.syncNoticesFromCloud(ownerUid, cloudNotices)
+                }
+        }
+
+        // Observe owner staff invites & connected devices
+        viewModelScope.launch {
+            combine(
+                repository.firebaseSync.observeAuthUser(),
+                isAdminCloudOwner,
+                isOnline
+            ) { fbUser, isOwner, online ->
+                if (fbUser != null && isOwner && online) fbUser.uid else ""
+            }
+                .distinctUntilChanged()
+                .flatMapLatest { ownerUid ->
+                    if (ownerUid.isBlank()) {
+                        _ownerStaffInvites.value = emptyList()
+                        emptyFlow()
+                    } else {
+                        repository.cloudAccess.observeOwnerStaffInvites(ownerUid).catch { }
+                    }
+                }
+                .collect { list -> _ownerStaffInvites.value = list }
+        }
+
+        viewModelScope.launch {
+            combine(
+                repository.firebaseSync.observeAuthUser(),
+                isAdminCloudOwner,
+                isOnline
+            ) { fbUser, isOwner, online ->
+                if (fbUser != null && isOwner && online) fbUser.uid else ""
+            }
+                .distinctUntilChanged()
+                .flatMapLatest { ownerUid ->
+                    if (ownerUid.isBlank()) {
+                        _ownerDevices.value = emptyList()
+                        emptyFlow()
+                    } else {
+                        repository.cloudAccess.observeOwnerDevices(ownerUid).catch { }
+                    }
+                }
+                .collect { list -> _ownerDevices.value = list }
+        }
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -227,14 +458,14 @@ class MainViewModel(val repository: ShopRepository) : ViewModel() {
                 repository.db.syncQueueDao().observePendingCount(),
                 isOnline,
                 repository.firebaseSync.observeAuthUser(),
-                settings.map { it.appsScriptUrl.isNotBlank() }.distinctUntilChanged()
-            ) { pendingCount, online, fbUser, hasSheets ->
-                Triple(pendingCount > 0 && online && (fbUser != null || hasSheets), online, pendingCount)
+                settings.map { it.appsScriptUrl.isNotBlank() to it.cloudDeviceStatus }.distinctUntilChanged()
+            ) { pendingCount, online, fbUser, (hasSheets, deviceStatus) ->
+                val firebaseAllowed = fbUser != null && deviceStatus !in listOf("BLOCKED", "REVOKED", "PENDING")
+                Triple(pendingCount > 0 && online && (firebaseAllowed || hasSheets), online, pendingCount)
             }
                 .distinctUntilChanged()
                 .collectLatest { (ready, _, _) ->
                     if (ready) {
-                        // ~350ms debounce bundles rapid keystrokes/POS cart steps into a near-instant delta push
                         delay(350L)
                         repository.pushPendingDeltaNow(pullRemote = false)
                     }
@@ -247,26 +478,31 @@ class MainViewModel(val repository: ShopRepository) : ViewModel() {
         viewModelScope.launch {
             combine(
                 repository.firebaseSync.observeAuthUser().map { it?.uid }.distinctUntilChanged(),
+                settings.map { it.shopOwnerUid to it.cloudDeviceStatus }.distinctUntilChanged(),
                 isOnline
-            ) { uid, online -> uid to online }
+            ) { uid, (ownerUid, deviceStatus), online ->
+                Triple(
+                    uid.orEmpty(),
+                    ownerUid.ifBlank { uid.orEmpty() },
+                    online && deviceStatus !in listOf("BLOCKED", "REVOKED", "PENDING")
+                )
+            }
                 .distinctUntilChanged()
-                .flatMapLatest { (uid, online) ->
-                    if (uid.isNullOrBlank() || !online) {
+                .flatMapLatest { (uid, effectiveOwner, ready) ->
+                    if (uid.isBlank() || effectiveOwner.isBlank() || !ready) {
                         emptyFlow()
                     } else {
                         val deviceId = repository.firebaseSync.deviceSourceId()
                         val lastSync = repository.prefs.getSnapshot().firebaseLastSyncTime
                         val unsyncedCount = repository.db.syncQueueDao().countUnsyncedTotal()
                         if (lastSync == 0L) {
-                            // First-time cloud bootstrap: backfill local items and pull initial snapshot
                             repository.pushPendingDeltaNow(pullRemote = true)
                         } else if (unsyncedCount > 0) {
-                            // Push pending offline edits immediately; live snapshot listener streams remote changes
                             repository.pushPendingDeltaNow(pullRemote = false)
                         }
                         repository.firebaseSync.observeRemoteShopDeltas(deviceId)
-                            .map { deltas -> Triple(uid, deviceId, deltas) }
-                            .catch { /* Live listener auto-recovers on next connectivity change */ }
+                            .map { deltas -> Triple(effectiveOwner, deviceId, deltas) }
+                            .catch { }
                     }
                 }
                 .collect { (uid, deviceId, deltaRecords) ->
@@ -359,7 +595,7 @@ class MainViewModel(val repository: ShopRepository) : ViewModel() {
     fun unlockSessionWithPin(pin: String, onResult: (Boolean) -> Unit) {
         val user = currentUser.value ?: return
         viewModelScope.launch {
-            val ok = user.pinHash.isNotBlank() && PasswordHasher.verifyPassword(pin.trim(), user.pinHash)
+            val ok = user.pinHash.isNotBlank() && PasswordHasher.verifyFlexiblePin(pin.trim(), user.pinHash)
             if (ok) {
                 repository.prefs.recordAuthTime(System.currentTimeMillis())
                 _isSessionLocked.value = false
@@ -430,19 +666,8 @@ class MainViewModel(val repository: ShopRepository) : ViewModel() {
             _authMessage.value = null
             repository.firebaseSync.signInWithGoogle(activity)
                 .onSuccess { fbUser ->
-                    when (val res = repository.loginWithGoogleAccount(fbUser)) {
-                        is AuthResult.Success -> {
-                            _authMessage.value = null
-                            _isSessionLocked.value = false
-                            repository.syncManager.scheduleImmediateSync()
-                            viewModelScope.launch {
-                                repository.pushPendingDeltaNow(pullRemote = true)
-                            }
-                        }
-                        is AuthResult.Error -> {
-                            _authMessage.value = res.reason
-                        }
-                    }
+                    pendingGoogleUser = fbUser
+                    resolveAndApplyGoogleMembership(fbUser, preferOwnShop = false)
                 }
                 .onFailure { err ->
                     val rawMsg = err.message.orEmpty()
@@ -455,6 +680,483 @@ class MainViewModel(val repository: ShopRepository) : ViewModel() {
                     }
                 }
             _isAuthLoading.value = false
+        }
+    }
+
+    private suspend fun resolveAndApplyGoogleMembership(
+        fbUser: FirebaseUserSummary,
+        preferOwnShop: Boolean
+    ) {
+        val snap = repository.prefs.getSnapshot()
+        val res = repository.cloudAccess.resolveGoogleShopMembership(
+            localShopName = snap.shopName,
+            appVersion = "1.9.7",
+            preferOwnShop = preferOwnShop,
+            customDeviceName = snap.cloudDeviceName
+        )
+        res.onSuccess { resolution ->
+            when (resolution) {
+                is GoogleShopResolution.ConnectedOwner -> {
+                    val prevOwner = snap.shopOwnerUid
+                    if (prevOwner.isNotBlank() && prevOwner != resolution.ownerUid) {
+                        repository.db.clearBusinessDataForShopSwitch()
+                        repository.prefs.resetFirebaseLastSyncTime()
+                    }
+                    repository.prefs.setCloudShopSession(
+                        ownerUid = resolution.ownerUid,
+                        ownerEmail = resolution.ownerEmail,
+                        shopCode = resolution.shopCode,
+                        memberRole = UserRole.ADMINISTRATOR.name,
+                        deviceStatus = resolution.deviceStatus,
+                        accessDocId = ""
+                    )
+                    when (val auth = repository.loginCloudMemberWithGoogle(
+                        googleUser = fbUser,
+                        role = UserRole.ADMINISTRATOR,
+                        permissions = AppPermission.entries.toSet()
+                    )) {
+                        is AuthResult.Success -> {
+                            _googleShopSetup.value = null
+                            _authMessage.value = null
+                            _isSessionLocked.value = false
+                            repository.syncManager.scheduleImmediateSync()
+                            viewModelScope.launch { repository.pushPendingDeltaNow(pullRemote = true) }
+                        }
+                        is AuthResult.Error -> _authMessage.value = auth.reason
+                    }
+                }
+                is GoogleShopResolution.ConnectedStaff -> {
+                    val invite = resolution.invite
+                    val prevOwner = snap.shopOwnerUid
+                    if (prevOwner != invite.ownerUid) {
+                        repository.db.clearBusinessDataForShopSwitch()
+                        repository.prefs.resetFirebaseLastSyncTime()
+                    }
+                    val staffRole = UserRole.fromName(invite.role)
+                    val perms = AppPermission.deserialize(invite.permissions, staffRole)
+                    repository.prefs.setCloudShopSession(
+                        ownerUid = invite.ownerUid,
+                        ownerEmail = invite.ownerEmail,
+                        shopCode = resolution.shopCode,
+                        memberRole = staffRole.name,
+                        deviceStatus = resolution.deviceStatus,
+                        accessDocId = invite.id
+                    )
+                    when (val auth = repository.loginCloudMemberWithGoogle(
+                        googleUser = fbUser,
+                        role = staffRole,
+                        permissions = perms,
+                        displayNameOverride = invite.staffName,
+                        remotePinHash = invite.pinHash
+                    )) {
+                        is AuthResult.Success -> {
+                            _googleShopSetup.value = null
+                            _authMessage.value = null
+                            _isSessionLocked.value = false
+                            repository.syncManager.scheduleImmediateSync()
+                            viewModelScope.launch { repository.pushPendingDeltaNow(pullRemote = true) }
+                        }
+                        is AuthResult.Error -> _authMessage.value = auth.reason
+                    }
+                }
+                is GoogleShopResolution.PendingApproval -> {
+                    _googleShopSetup.value = GoogleShopSetupUiState.PendingApproval(resolution.invite)
+                }
+                is GoogleShopResolution.BlockedOrRevoked -> {
+                    _googleShopSetup.value = GoogleShopSetupUiState.BlockedOrRevoked(
+                        reason = resolution.reason,
+                        status = resolution.status,
+                        ownerUid = resolution.ownerUid,
+                        accessDocId = resolution.accessDocId
+                    )
+                }
+                is GoogleShopResolution.NeedsShopSelection -> {
+                    _googleShopSetup.value = GoogleShopSetupUiState.ChooseMode(
+                        uid = resolution.uid,
+                        email = resolution.email,
+                        displayName = resolution.displayName
+                    )
+                }
+            }
+        }.onFailure { err ->
+            // Fallback to local Google sign-in if cloud shop lookup fails transiently
+            when (val fallback = repository.loginWithGoogleAccount(fbUser)) {
+                is AuthResult.Success -> {
+                    _googleShopSetup.value = null
+                    _authMessage.value = null
+                    _isSessionLocked.value = false
+                    repository.syncManager.scheduleImmediateSync()
+                }
+                is AuthResult.Error -> {
+                    _authMessage.value = "GOOGLE_LOGIN_FAILED:${err.message ?: fallback.reason}"
+                }
+            }
+        }
+    }
+
+    fun lookupAdminShopByQuery(query: String) {
+        val current = _googleShopSetup.value as? GoogleShopSetupUiState.ChooseMode ?: return
+        viewModelScope.launch {
+            _isShopLookupLoading.value = true
+            repository.cloudAccess.lookupShopByEmailOrCode(query)
+                .onSuccess { shop ->
+                    _googleShopSetup.value = current.copy(
+                        lookedUpShop = shop,
+                        lookupMessage = if (shop == null) "NOT_FOUND" else null
+                    )
+                }
+                .onFailure { err ->
+                    _googleShopSetup.value = current.copy(
+                        lookedUpShop = null,
+                        lookupMessage = err.message ?: "Lookup failed"
+                    )
+                }
+            _isShopLookupLoading.value = false
+        }
+    }
+
+    fun sendStaffJoinRequest(shop: ShopProfileIndexCloud, role: UserRole) {
+        viewModelScope.launch {
+            _isCloudAccessLoading.value = true
+            val snap = repository.prefs.getSnapshot()
+            repository.cloudAccess.sendStaffJoinRequest(
+                targetShop = shop,
+                requestedRole = role,
+                customDeviceName = snap.cloudDeviceName
+            ).onSuccess { invite ->
+                _googleShopSetup.value = GoogleShopSetupUiState.PendingApproval(invite)
+            }.onFailure { err ->
+                val cur = _googleShopSetup.value as? GoogleShopSetupUiState.ChooseMode
+                if (cur != null) {
+                    _googleShopSetup.value = cur.copy(lookupMessage = err.message ?: "Request failed")
+                }
+            }
+            _isCloudAccessLoading.value = false
+        }
+    }
+
+    fun startOwnAdminShopFromGoogle() {
+        val fbUser = pendingGoogleUser ?: repository.firebaseSync.currentUserSummary() ?: return
+        viewModelScope.launch {
+            _isCloudAccessLoading.value = true
+            resolveAndApplyGoogleMembership(fbUser, preferOwnShop = true)
+            _isCloudAccessLoading.value = false
+        }
+    }
+
+    fun refreshPendingShopApproval() {
+        val fbUser = pendingGoogleUser ?: repository.firebaseSync.currentUserSummary() ?: return
+        viewModelScope.launch {
+            _isCloudAccessLoading.value = true
+            resolveAndApplyGoogleMembership(fbUser, preferOwnShop = false)
+            _isCloudAccessLoading.value = false
+        }
+    }
+
+    fun cancelPendingJoinRequestAndSignOut() {
+        val docId = (_googleShopSetup.value as? GoogleShopSetupUiState.PendingApproval)?.invite?.id.orEmpty()
+        viewModelScope.launch {
+            _isCloudAccessLoading.value = true
+            if (docId.isNotBlank()) {
+                repository.cloudAccess.cancelPendingJoinRequest(docId)
+            }
+            signOutGoogleCloudSetup()
+            _isCloudAccessLoading.value = false
+        }
+    }
+
+    fun signOutGoogleCloudSetup() {
+        viewModelScope.launch {
+            pendingGoogleUser = null
+            _googleShopSetup.value = null
+            repository.firebaseSync.signOut()
+            repository.prefs.disconnectFirebase()
+        }
+    }
+
+    fun retryCloudAccessCheck() {
+        val fbUser = repository.firebaseSync.currentUserSummary() ?: return
+        viewModelScope.launch {
+            _isCloudAccessLoading.value = true
+            resolveAndApplyGoogleMembership(fbUser, preferOwnShop = false)
+            _isCloudAccessLoading.value = false
+        }
+    }
+
+    fun signOutCloudAndLogout() {
+        viewModelScope.launch {
+            pendingGoogleUser = null
+            _googleShopSetup.value = null
+            _isSessionLocked.value = false
+            repository.firebaseSync.signOut()
+            repository.prefs.disconnectFirebase()
+            repository.logout(currentUser.value)
+        }
+    }
+
+    fun completeMandatoryPinSetup(pin: String, onDone: (Result<Unit>) -> Unit) {
+        val user = currentUser.value ?: return
+        viewModelScope.launch {
+            val res = repository.completeMandatoryPinSetup(user.uuid, pin)
+            res.onSuccess { updated ->
+                val snap = repository.prefs.getSnapshot()
+                if (snap.shopOwnerUid.isNotBlank() &&
+                    snap.firebaseUid.isNotBlank() &&
+                    snap.shopOwnerUid != snap.firebaseUid &&
+                    updated.pinHash.isNotBlank()
+                ) {
+                    repository.cloudAccess.updateOwnStaffPin(snap.shopOwnerUid, snap.firebaseUid, updated.pinHash)
+                }
+            }
+            onDone(res.map { Unit })
+        }
+    }
+
+    fun changeOwnPin(currentPin: String, newPin: String, onDone: (Result<Unit>) -> Unit) {
+        val user = currentUser.value ?: return
+        viewModelScope.launch {
+            val res = repository.changeOwnPin(user.uuid, currentPin, newPin)
+            if (res.isSuccess) {
+                val snap = repository.prefs.getSnapshot()
+                val updatedHash = repository.db.userDao().findByUuid(user.uuid)?.pinHash.orEmpty()
+                if (snap.shopOwnerUid.isNotBlank() &&
+                    snap.firebaseUid.isNotBlank() &&
+                    snap.shopOwnerUid != snap.firebaseUid &&
+                    updatedHash.isNotBlank()
+                ) {
+                    repository.cloudAccess.updateOwnStaffPin(snap.shopOwnerUid, snap.firebaseUid, updatedHash)
+                }
+            }
+            onDone(res)
+        }
+    }
+
+    fun verifyEmailForForgotPin(
+        activity: Activity,
+        expectedEmail: String,
+        onDone: (Result<String>) -> Unit
+    ) {
+        if (!isOnline.value) {
+            onDone(Result.failure(IllegalStateException("Internet connection is required for Gmail verification")))
+            return
+        }
+        viewModelScope.launch {
+            repository.firebaseSync.signInWithGoogle(activity)
+                .onSuccess { fbUser ->
+                    val verified = fbUser.email.trim()
+                    val cleanExpected = expectedEmail.trim().lowercase()
+                    if (cleanExpected.contains("@") && verified.lowercase() != cleanExpected) {
+                        onDone(Result.failure(IllegalStateException("Verified Gmail ($verified) does not match $expectedEmail")))
+                    } else {
+                        repository.prefs.setFirebaseConnected(fbUser.uid, fbUser.email)
+                        onDone(Result.success(verified.ifBlank { fbUser.uid }))
+                    }
+                }
+                .onFailure { err ->
+                    onDone(Result.failure(err))
+                }
+        }
+    }
+
+    fun resetPinAfterEmailVerification(
+        targetUserUuid: String,
+        newPin: String,
+        onDone: (Result<Unit>) -> Unit
+    ) {
+        viewModelScope.launch {
+            val res = repository.resetPinAfterEmailVerification(targetUserUuid, newPin)
+            if (res.isSuccess) {
+                _isSessionLocked.value = false
+                val snap = repository.prefs.getSnapshot()
+                val updatedHash = repository.db.userDao().findByUuid(targetUserUuid)?.pinHash.orEmpty()
+                if (snap.shopOwnerUid.isNotBlank() &&
+                    snap.firebaseUid.isNotBlank() &&
+                    snap.shopOwnerUid != snap.firebaseUid &&
+                    updatedHash.isNotBlank()
+                ) {
+                    repository.cloudAccess.updateOwnStaffPin(snap.shopOwnerUid, snap.firebaseUid, updatedHash)
+                }
+            }
+            onDone(res)
+        }
+    }
+
+    fun markVisibleNoticesRead() {
+        val ids = visibleNotices.value.map { it.uuid }
+        if (ids.isEmpty()) return
+        viewModelScope.launch {
+            repository.prefs.markNoticeIdsRead(ids)
+        }
+    }
+
+    fun publishNotice(
+        title: String,
+        message: String,
+        targetRole: String,
+        onDone: (Result<Unit>) -> Unit
+    ) {
+        val actor = currentUser.value ?: return
+        viewModelScope.launch {
+            val snap = repository.prefs.getSnapshot()
+            val ownerUid = snap.shopOwnerUid.ifBlank { snap.firebaseUid }
+            val senderEmail = snap.firebaseConnectedEmail
+            onDone(repository.publishNotice(actor, ownerUid, senderEmail, title, message, targetRole))
+        }
+    }
+
+    fun deleteNotice(notice: ShopNoticeEntity) {
+        val actor = currentUser.value ?: return
+        viewModelScope.launch {
+            val snap = repository.prefs.getSnapshot()
+            val ownerUid = snap.shopOwnerUid.ifBlank { snap.firebaseUid }
+            repository.deleteNotice(actor, ownerUid, notice)
+        }
+    }
+
+    fun inviteOrApproveStaff(
+        staffEmail: String,
+        staffName: String,
+        role: UserRole,
+        permissions: Set<AppPermission>,
+        status: String,
+        pin: String,
+        onDone: (Result<ShopAccessInviteCloud>) -> Unit
+    ) {
+        viewModelScope.launch {
+            val snap = repository.prefs.getSnapshot()
+            val fb = repository.firebaseSync.currentUserSummary()
+                ?: return@launch onDone(Result.failure(IllegalStateException("Admin Google account is not connected")))
+            val ownerUid = snap.shopOwnerUid.ifBlank { fb.uid }
+            val cleanPin = pin.trim()
+            val pinHash = when {
+                cleanPin.isBlank() -> null
+                PasswordHasher.isValidPinFormat(cleanPin) -> PasswordHasher.hashPin(cleanPin)
+                else -> return@launch onDone(Result.failure(IllegalArgumentException("PIN must be 6-8 digits")))
+            }
+            val res = repository.cloudAccess.inviteOrApproveStaffByEmail(
+                ownerUid = ownerUid,
+                ownerEmail = fb.email,
+                shopName = snap.shopName,
+                staffEmail = staffEmail,
+                staffName = staffName,
+                role = role,
+                permissions = permissions,
+                status = status,
+                pinHash = pinHash
+            )
+            onDone(res)
+        }
+    }
+
+    fun changeStaffGmail(
+        oldInvite: ShopAccessInviteCloud,
+        newEmail: String,
+        staffName: String,
+        role: UserRole,
+        permissions: Set<AppPermission>,
+        status: String,
+        newPin: String,
+        onDone: (Result<ShopAccessInviteCloud>) -> Unit
+    ) {
+        viewModelScope.launch {
+            val snap = repository.prefs.getSnapshot()
+            val fb = repository.firebaseSync.currentUserSummary()
+                ?: return@launch onDone(Result.failure(IllegalStateException("Admin Google account is not connected")))
+            val ownerUid = snap.shopOwnerUid.ifBlank { fb.uid }
+            val cleanPin = newPin.trim()
+            val pinHash = when {
+                cleanPin.isBlank() -> null
+                PasswordHasher.isValidPinFormat(cleanPin) -> PasswordHasher.hashPin(cleanPin)
+                else -> return@launch onDone(Result.failure(IllegalArgumentException("PIN must be 6-8 digits")))
+            }
+            val res = repository.cloudAccess.changeStaffGmailDirect(
+                ownerUid = ownerUid,
+                ownerEmail = fb.email,
+                shopName = snap.shopName,
+                oldInvite = oldInvite,
+                newStaffEmail = newEmail,
+                staffName = staffName,
+                role = role,
+                permissions = permissions,
+                status = status,
+                pinHashOverride = pinHash
+            )
+            onDone(res)
+        }
+    }
+
+    fun updateStaffPinDirect(
+        invite: ShopAccessInviteCloud,
+        newPin: String,
+        onDone: (Result<Unit>) -> Unit
+    ) {
+        viewModelScope.launch {
+            val cleanPin = newPin.trim()
+            if (!PasswordHasher.isValidPinFormat(cleanPin)) {
+                onDone(Result.failure(IllegalArgumentException("PIN must be 6-8 digits")))
+                return@launch
+            }
+            val snap = repository.prefs.getSnapshot()
+            val fb = repository.firebaseSync.currentUserSummary()
+            val ownerUid = snap.shopOwnerUid.ifBlank { fb?.uid.orEmpty() }
+            if (ownerUid.isBlank()) {
+                onDone(Result.failure(IllegalStateException("Admin Google account is not connected")))
+                return@launch
+            }
+            val pinHash = PasswordHasher.hashPin(cleanPin)
+            onDone(repository.cloudAccess.updateStaffPinDirect(ownerUid, invite, pinHash))
+        }
+    }
+
+    fun removeStaffAccess(invite: ShopAccessInviteCloud, onDone: (Result<Unit>) -> Unit) {
+        viewModelScope.launch {
+            val snap = repository.prefs.getSnapshot()
+            val fb = repository.firebaseSync.currentUserSummary()
+            val ownerUid = snap.shopOwnerUid.ifBlank { fb?.uid.orEmpty() }
+            if (ownerUid.isBlank()) {
+                onDone(Result.failure(IllegalStateException("Admin Google account is not connected")))
+                return@launch
+            }
+            onDone(repository.cloudAccess.removeStaffAccess(ownerUid, invite))
+        }
+    }
+
+    fun updateCloudDeviceStatus(deviceId: String, status: String, onDone: (Result<Unit>) -> Unit) {
+        viewModelScope.launch {
+            val snap = repository.prefs.getSnapshot()
+            val fb = repository.firebaseSync.currentUserSummary()
+            val ownerUid = snap.shopOwnerUid.ifBlank { fb?.uid.orEmpty() }
+            if (ownerUid.isBlank()) {
+                onDone(Result.failure(IllegalStateException("Admin Google account is not connected")))
+                return@launch
+            }
+            onDone(repository.cloudAccess.updateDeviceStatus(ownerUid, deviceId, status))
+        }
+    }
+
+    fun renameCloudDevice(deviceId: String, newName: String, onDone: (Result<Unit>) -> Unit) {
+        viewModelScope.launch {
+            val snap = repository.prefs.getSnapshot()
+            val fb = repository.firebaseSync.currentUserSummary()
+            val ownerUid = snap.shopOwnerUid.ifBlank { fb?.uid.orEmpty() }
+            if (ownerUid.isBlank()) {
+                onDone(Result.failure(IllegalStateException("Admin Google account is not connected")))
+                return@launch
+            }
+            onDone(repository.cloudAccess.renameDevice(ownerUid, deviceId, newName))
+        }
+    }
+
+    fun removeCloudDevice(deviceId: String, onDone: (Result<Unit>) -> Unit) {
+        viewModelScope.launch {
+            val snap = repository.prefs.getSnapshot()
+            val fb = repository.firebaseSync.currentUserSummary()
+            val ownerUid = snap.shopOwnerUid.ifBlank { fb?.uid.orEmpty() }
+            if (ownerUid.isBlank()) {
+                onDone(Result.failure(IllegalStateException("Admin Google account is not connected")))
+                return@launch
+            }
+            onDone(repository.cloudAccess.removeDevice(ownerUid, deviceId))
         }
     }
 
@@ -519,7 +1221,8 @@ class MainViewModel(val repository: ShopRepository) : ViewModel() {
     ) {
         val user = currentUser.value ?: return
         viewModelScope.launch {
-            if (!PasswordHasher.verifyPassword(currentPassword, user.passwordHash)) {
+            val isGoogleAccount = user.username.contains("@") && settings.value.firebaseUid.isNotBlank()
+            if (!isGoogleAccount && !PasswordHasher.verifyPassword(currentPassword, user.passwordHash)) {
                 onResult(false)
                 return@launch
             }
@@ -577,7 +1280,27 @@ class MainViewModel(val repository: ShopRepository) : ViewModel() {
             _cloudTestMessage.value = null
             repository.firebaseSync.signInWithGoogle(activity)
                 .onSuccess { user ->
+                    val snap = repository.prefs.getSnapshot()
                     repository.prefs.setFirebaseConnected(user.uid, user.email)
+                    val code = repository.cloudAccess.shopCodeForOwner(user.uid)
+                    repository.cloudAccess.ensureOwnerShopProfileIndex(user.uid, user.email, snap.shopName)
+                    repository.cloudAccess.registerOrUpdateDevice(
+                        ownerUid = user.uid,
+                        userUid = user.uid,
+                        userEmail = user.email,
+                        userName = user.displayName.ifBlank { snap.ownerName },
+                        role = UserRole.ADMINISTRATOR.name,
+                        appVersion = "1.9.7",
+                        customDeviceName = snap.cloudDeviceName
+                    )
+                    repository.prefs.setCloudShopSession(
+                        ownerUid = user.uid,
+                        ownerEmail = user.email,
+                        shopCode = code,
+                        memberRole = UserRole.ADMINISTRATOR.name,
+                        deviceStatus = "ACTIVE",
+                        accessDocId = ""
+                    )
                     _cloudTestMessage.value = "Firebase connected: ${user.email.ifBlank { user.uid }}"
                     repository.syncManager.scheduleImmediateSync()
                 }
@@ -782,12 +1505,57 @@ class MainViewModel(val repository: ShopRepository) : ViewModel() {
                             onFailure = { "Drive: ${it.message}" }
                         )
                     }
+                    PendingDriveAction.SyncMonthlyAuditPdf -> executeSyncMonthlyAuditReports(accessToken)
                 }
             }.onFailure { err ->
                 _driveActionMessage.value = err.message ?: "Google Drive authorization cancelled"
                 _isBackingUpToDrive.value = false
             }
         }
+    }
+
+    fun syncMonthlyAuditReportsToDrive(
+        context: Context,
+        onNeedsConsent: (PendingIntent) -> Unit
+    ) {
+        viewModelScope.launch {
+            _isBackingUpToDrive.value = true
+            _driveActionMessage.value = null
+            val emailHint = settings.value.driveConnectedEmail
+            when (val auth = DriveAuthHelper.requestDriveAuthorization(context, emailHint)) {
+                is DriveAuthState.Authorized -> executeSyncMonthlyAuditReports(auth.accessToken)
+                is DriveAuthState.NeedsConsent -> {
+                    pendingDriveAction = PendingDriveAction.SyncMonthlyAuditPdf
+                    _isBackingUpToDrive.value = false
+                    onNeedsConsent(auth.pendingIntent)
+                }
+                is DriveAuthState.Error -> {
+                    _driveActionMessage.value = auth.message
+                    _isBackingUpToDrive.value = false
+                }
+            }
+        }
+    }
+
+    private suspend fun executeSyncMonthlyAuditReports(accessToken: String) {
+        _isBackingUpToDrive.value = true
+        val canViewProfit = hasPermission(AppPermission.VIEW_PROFIT)
+        val res = repository.driveBackupManager.syncMonthlyAuditReports(
+            db = repository.db,
+            prefs = repository.prefs,
+            accessToken = accessToken,
+            canViewProfit = canViewProfit
+        )
+        res.onSuccess { uploaded ->
+            _driveActionMessage.value = if (uploaded.isEmpty()) {
+                "All completed monthly audit PDFs are already synced to Drive/Reports"
+            } else {
+                "Uploaded ${uploaded.size} monthly PDF(s) to Drive/Reports/${uploaded.last().folderName}"
+            }
+        }.onFailure { err ->
+            _driveActionMessage.value = err.message ?: "Monthly Audit Drive upload failed"
+        }
+        _isBackingUpToDrive.value = false
     }
 
     fun disconnectGoogleDrive(context: Context) {

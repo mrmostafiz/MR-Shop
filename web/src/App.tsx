@@ -1,12 +1,14 @@
-import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BarChart3,
   Bell,
   BookText,
   Boxes,
+  ClipboardCheck,
   Languages,
   LayoutDashboard,
   LogOut,
+  Megaphone,
   Package,
   Receipt,
   RefreshCw,
@@ -19,10 +21,17 @@ import {
   WifiOff,
   X,
 } from 'lucide-react';
+import {
+  CloudAccessBlockedOverlay,
+  GoogleShopConnectModal,
+} from './components/GoogleShopConnectModal';
 import { LockOverlay } from './components/LockOverlay';
 import { LoginScreen } from './components/LoginScreen';
+import { MandatoryPinSetupModal } from './components/MandatoryPinSetupModal';
+import { NoticeCenterModal, filterNoticesForAccount } from './components/NoticeCenterModal';
 import { SidebarAiAssistant } from './components/SidebarAiAssistant';
 import { evaluateInventoryAlerts } from './utils/inventoryAlerts';
+import { hasPermission } from './utils/rolePermissions';
 import { getStrings } from './i18n/strings';
 import { DashboardPage } from './pages/DashboardPage';
 import { PosPage } from './pages/PosPage';
@@ -45,6 +54,9 @@ const ExpensesPage = lazy(() =>
 const ReportsPage = lazy(() =>
   import('./pages/ReportsPage').then((m) => ({ default: m.ReportsPage }))
 );
+const AuditPage = lazy(() =>
+  import('./pages/AuditPage').then((m) => ({ default: m.AuditPage }))
+);
 const SettingsPage = lazy(() =>
   import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage }))
 );
@@ -54,10 +66,12 @@ export function App() {
   const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
   const [locked, setLocked] = useState(false);
   const [alertsModalOpen, setAlertsModalOpen] = useState(false);
+  const [noticeModalOpen, setNoticeModalOpen] = useState(false);
   const [aiModalOpen, setAiModalOpen] = useState(false);
   const [stockFocusProductUuid, setStockFocusProductUuid] = useState<string | undefined>(undefined);
   const [stockFocusLowOnly, setStockFocusLowOnly] = useState(false);
   const [pwBannerDismissed, setPwBannerDismissed] = useState(false);
+  const bootLockCheckedRef = useRef(false);
 
   function navigateTo(tab: NavTab, focusProductUuid?: string, showLowStock?: boolean) {
     setStockFocusProductUuid(focusProductUuid);
@@ -66,10 +80,26 @@ export function App() {
   }
 
   useEffect(() => {
-    if (store.loaded && store.state.settings.pinEnabled && store.state.settings.pinHash) {
-      setLocked(true);
+    if (!store.loaded) return;
+    if (!bootLockCheckedRef.current) {
+      bootLockCheckedRef.current = true;
+      const acctPin = store.currentAccount?.pinHash || store.state.settings.pinHash;
+      if (store.currentAccount && store.state.settings.pinEnabled && acctPin) {
+        setLocked(true);
+      }
     }
-  }, [store.loaded]);
+  }, [
+    store.loaded,
+    store.currentAccount,
+    store.state.settings.pinEnabled,
+    store.state.settings.pinHash,
+  ]);
+
+  useEffect(() => {
+    if (!store.currentAccount) {
+      setLocked(false);
+    }
+  }, [store.currentAccount]);
 
   const lang = store.state.settings.language;
   const t = getStrings(lang);
@@ -78,17 +108,77 @@ export function App() {
     [store.state.products, store.state.settings]
   );
 
-  const navItems: Array<{ id: NavTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
-    { id: 'dashboard', label: t.navDashboard, icon: LayoutDashboard },
-    { id: 'pos', label: t.navPos, icon: ShoppingCart },
-    { id: 'products', label: t.navProducts, icon: Package },
-    { id: 'stock', label: t.navStock, icon: Boxes },
-    { id: 'accounts', label: t.navAccounts, icon: Users },
-    { id: 'tally', label: t.navTallyKhata, icon: BookText },
-    { id: 'expenses', label: t.navExpenses, icon: Receipt },
-    { id: 'reports', label: t.navReports, icon: BarChart3 },
-    { id: 'settings', label: t.navSettings, icon: Settings },
-  ];
+  const visibleNotices = useMemo(
+    () => filterNoticesForAccount(store.state.notices ?? [], store.currentAccount),
+    [store.state.notices, store.currentAccount]
+  );
+  const unreadNoticeCount = useMemo(() => {
+    const readSet = new Set(store.state.readNoticeUuids ?? []);
+    return visibleNotices.filter((n) => !readSet.has(n.noticeUuid)).length;
+  }, [visibleNotices, store.state.readNoticeUuids]);
+
+  const navItems = useMemo(() => {
+    const acct = store.currentAccount;
+    const all: Array<{
+      id: NavTab;
+      label: string;
+      icon: React.ComponentType<{ className?: string }>;
+      visible: boolean;
+    }> = [
+      { id: 'dashboard', label: t.navDashboard, icon: LayoutDashboard, visible: true },
+      {
+        id: 'pos',
+        label: t.navPos,
+        icon: ShoppingCart,
+        visible: hasPermission(acct, 'CREATE_SALES') || hasPermission(acct, 'VIEW_ALL_SALES'),
+      },
+      {
+        id: 'products',
+        label: t.navProducts,
+        icon: Package,
+        visible: hasPermission(acct, 'VIEW_PRODUCTS') || hasPermission(acct, 'MANAGE_PRODUCTS'),
+      },
+      {
+        id: 'stock',
+        label: t.navStock,
+        icon: Boxes,
+        visible: hasPermission(acct, 'VIEW_PRODUCTS') || hasPermission(acct, 'MANAGE_STOCK'),
+      },
+      {
+        id: 'accounts',
+        label: t.navAccounts,
+        icon: Users,
+        visible: hasPermission(acct, 'MANAGE_CUSTOMERS') || hasPermission(acct, 'MANAGE_PAYMENTS'),
+      },
+      { id: 'tally', label: t.navTallyKhata, icon: BookText, visible: true },
+      {
+        id: 'expenses',
+        label: t.navExpenses,
+        icon: Receipt,
+        visible: hasPermission(acct, 'MANAGE_EXPENSES') || hasPermission(acct, 'VIEW_REPORTS'),
+      },
+      {
+        id: 'reports',
+        label: t.navReports,
+        icon: BarChart3,
+        visible: hasPermission(acct, 'VIEW_REPORTS'),
+      },
+      {
+        id: 'audit',
+        label: t.navAudit,
+        icon: ClipboardCheck,
+        visible: hasPermission(acct, 'VIEW_REPORTS'),
+      },
+      { id: 'settings', label: t.navSettings, icon: Settings, visible: true },
+    ];
+    return all.filter((item) => item.visible);
+  }, [store.currentAccount, t]);
+
+  useEffect(() => {
+    if (store.currentAccount && !navItems.some((n) => n.id === activeTab)) {
+      setActiveTab('dashboard');
+    }
+  }, [store.currentAccount, navItems, activeTab]);
 
   if (!store.loaded) {
     return (
@@ -104,20 +194,47 @@ export function App() {
 
   if (!store.currentAccount) {
     return (
-      <LoginScreen
-        shopName={store.state.settings.shopName}
-        shopLogoData={store.state.settings.shopLogoData}
-        language={lang}
-        isOnline={store.isOnline}
-        accounts={store.state.accounts ?? []}
-        t={t}
-        onToggleLanguage={() => store.updateSettings({ language: lang === 'bn' ? 'en' : 'bn' })}
-        onLoginPassword={store.loginWithPassword}
-        onLoginPin={store.loginWithPin}
-        onGoogleLogin={store.loginWithGoogle}
-      />
+      <>
+        <LoginScreen
+          shopName={store.state.settings.shopName}
+          shopLogoData={store.state.settings.shopLogoData}
+          language={lang}
+          isOnline={store.isOnline}
+          accounts={store.state.accounts ?? []}
+          t={t}
+          onToggleLanguage={() => store.updateSettings({ language: lang === 'bn' ? 'en' : 'bn' })}
+          onLoginPassword={store.loginWithPassword}
+          onLoginPin={store.loginWithPin}
+          onGoogleLogin={store.loginWithGoogle}
+          onVerifyGmailForForgotPin={store.verifyGmailForForgotPin}
+          onResetPinAfterGmailVerify={store.resetPinAfterGmailVerify}
+        />
+        {store.cloudSetupState && (
+          <GoogleShopConnectModal
+            setupState={store.cloudSetupState}
+            lang={lang}
+            t={t}
+            lookupLoading={store.cloudLookupLoading}
+            actionLoading={store.accessActionLoading}
+            canDismiss={false}
+            onStartOwnShop={store.startOwnCloudShop}
+            onLookupShop={store.lookupCloudShop}
+            onSendJoinRequest={store.sendStaffJoinRequest}
+            onRefreshStatus={store.refreshCloudAccessStatus}
+            onCancelPending={store.cancelPendingCloudRequest}
+            onSignOutCloud={store.signOutCloud}
+          />
+        )}
+      </>
     );
   }
+
+  const activePinHash = store.currentAccount.pinHash || store.state.settings.pinHash;
+  const needsMandatoryPin =
+    !store.isCloudAccessBlocked &&
+    !store.cloudSetupState &&
+    !store.currentAccount.mustChangePassword &&
+    store.currentAccount.pinHash.trim().length === 0;
 
   return (
     <div className="min-h-screen bg-[#F6F7FA] pb-20 lg:pb-6">
@@ -171,6 +288,22 @@ export function App() {
             >
               <Sparkles className="h-3.5 w-3.5" />
               <span>AI</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setNoticeModalOpen(true)}
+              aria-label={t.noticeCenterTitle}
+              title={t.noticeCenterTitle}
+              data-testid="header-notice-button"
+              className="relative inline-flex items-center justify-center rounded-xl bg-white/90 p-1.5 text-[#0D2B5C] hover:bg-white"
+            >
+              <Megaphone className="h-4 w-4" />
+              {unreadNoticeCount > 0 && (
+                <span className="absolute -right-1.5 -top-1.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#1565C0] px-1 text-[10px] font-extrabold text-white">
+                  {unreadNoticeCount}
+                </span>
+              )}
             </button>
 
             <button
@@ -257,6 +390,7 @@ export function App() {
 
             <SidebarAiAssistant
               state={store.state}
+              currentAccount={store.currentAccount}
               t={t}
               modalOpen={aiModalOpen}
               onOpenModal={() => setAiModalOpen(true)}
@@ -277,6 +411,7 @@ export function App() {
             {activeTab === 'dashboard' && (
               <DashboardPage
                 state={store.state}
+                currentAccount={store.currentAccount}
                 t={t}
                 onNavigate={navigateTo}
                 onOpenAi={() => setAiModalOpen(true)}
@@ -289,6 +424,7 @@ export function App() {
             {activeTab === 'pos' && (
               <PosPage
                 state={store.state}
+                currentAccount={store.currentAccount}
                 t={t}
                 onSetInvoiceLanguage={store.setInvoiceLanguage}
                 onCompleteSale={store.completeSale}
@@ -297,6 +433,7 @@ export function App() {
             {activeTab === 'products' && (
               <ProductsPage
                 state={store.state}
+                currentAccount={store.currentAccount}
                 t={t}
                 onSaveProduct={store.upsertProduct}
                 onDeleteProduct={store.deleteProduct}
@@ -305,6 +442,7 @@ export function App() {
             {activeTab === 'stock' && (
               <StockPage
                 state={store.state}
+                currentAccount={store.currentAccount}
                 t={t}
                 focusProductUuid={stockFocusProductUuid}
                 initialLowStockOnly={stockFocusLowOnly}
@@ -318,6 +456,7 @@ export function App() {
             {activeTab === 'accounts' && (
               <AccountsPage
                 state={store.state}
+                currentAccount={store.currentAccount}
                 t={t}
                 onAddCustomer={store.addCustomer}
                 onCollectDue={store.collectCustomerDue}
@@ -339,12 +478,25 @@ export function App() {
             {activeTab === 'expenses' && (
               <ExpensesPage
                 state={store.state}
+                currentAccount={store.currentAccount}
                 t={t}
                 onAddExpense={store.addExpense}
                 onDeleteExpense={store.deleteExpense}
               />
             )}
-            {activeTab === 'reports' && <ReportsPage state={store.state} t={t} />}
+            {activeTab === 'reports' && (
+              <ReportsPage state={store.state} currentAccount={store.currentAccount} t={t} />
+            )}
+            {activeTab === 'audit' && (
+              <AuditPage
+                state={store.state}
+                currentAccount={store.currentAccount}
+                t={t}
+                driveSyncing={store.driveSyncing}
+                isOnline={store.isOnline}
+                onSyncMonthlyDriveNow={store.syncMonthlyDriveNow}
+              />
+            )}
             {activeTab === 'settings' && (
               <SettingsPage
                 state={store.state}
@@ -354,6 +506,20 @@ export function App() {
                 pendingCount={store.pendingSyncCount}
                 syncing={store.syncing}
                 syncNotice={store.syncNotice}
+                isOwnerSession={store.isOwnerSession}
+                effectiveOwnerUid={store.effectiveOwnerUid}
+                ownerStaffInvites={store.ownerStaffInvites}
+                ownerDevices={store.ownerDevices}
+                accessActionLoading={store.accessActionLoading}
+                onConnectCloudGoogle={store.connectCloudGoogle}
+                onOpenShopSetupModal={store.openShopSetupModal}
+                onSignOutCloud={store.signOutCloud}
+                onDisconnectAdminShop={store.disconnectAdminShop}
+                onInviteOrApproveStaff={store.inviteOrApproveStaff}
+                onRemoveStaffAccess={store.removeStaffAccess}
+                onUpdateDeviceStatus={store.updateDeviceStatus}
+                onRenameDevice={store.renameDevice}
+                onRemoveDevice={store.removeDevice}
                 onUpdateSettings={store.updateSettings}
                 onSaveShopProfile={store.saveShopProfile}
                 onUpdateThresholdSettings={store.updateInventoryThresholdSettings}
@@ -362,7 +528,13 @@ export function App() {
                 onRestoreState={store.restoreState}
                 onLockNow={() => setLocked(true)}
                 onLogoutAccount={store.logoutAccount}
-                onChangeOwnPassword={store.changeOwnPassword}
+                onChangeOwnPin={store.changeOwnPin}
+                onVerifyGmailForForgotPin={store.verifyGmailForForgotPin}
+                onResetPinAfterGmailVerify={store.resetPinAfterGmailVerify}
+                onRegisterBiometric={store.registerBiometric}
+                onToggleBiometricLock={store.toggleBiometricLock}
+                onUpdateStaffPinDirect={store.updateStaffPinDirect}
+                onChangeStaffGmailDirect={store.changeStaffGmailDirect}
                 onSaveStaffAccount={store.saveStaffAccount}
                 onDeleteStaffAccount={store.deleteStaffAccount}
               />
@@ -453,13 +625,74 @@ export function App() {
         </div>
       )}
 
-      {locked && store.state.settings.pinEnabled && store.state.settings.pinHash && (
+      {noticeModalOpen && (
+        <NoticeCenterModal
+          notices={store.state.notices ?? []}
+          readNoticeUuids={store.state.readNoticeUuids ?? []}
+          currentAccount={store.currentAccount}
+          lang={lang}
+          t={t}
+          onPublishNotice={store.publishNotice}
+          onDeleteNotice={store.deleteNotice}
+          onMarkVisibleRead={store.markVisibleNoticesRead}
+          onClose={() => setNoticeModalOpen(false)}
+        />
+      )}
+
+      {store.cloudSetupState && (
+        <GoogleShopConnectModal
+          setupState={store.cloudSetupState}
+          lang={lang}
+          t={t}
+          lookupLoading={store.cloudLookupLoading}
+          actionLoading={store.accessActionLoading}
+          canDismiss={true}
+          onDismiss={store.dismissShopSetupModal}
+          onStartOwnShop={store.startOwnCloudShop}
+          onLookupShop={store.lookupCloudShop}
+          onSendJoinRequest={store.sendStaffJoinRequest}
+          onRefreshStatus={store.refreshCloudAccessStatus}
+          onCancelPending={store.cancelPendingCloudRequest}
+          onSignOutCloud={store.signOutCloud}
+        />
+      )}
+
+      {store.isCloudAccessBlocked && (
+        <CloudAccessBlockedOverlay
+          status={store.cloudDeviceStatus}
+          t={t}
+          actionLoading={store.accessActionLoading}
+          onRefreshStatus={store.refreshCloudAccessStatus}
+          onDisconnectShop={store.disconnectAdminShop}
+          onSignOutCloud={store.signOutCloud}
+        />
+      )}
+
+      {needsMandatoryPin && (
+        <MandatoryPinSetupModal
+          accountName={store.currentAccount.fullName || store.currentAccount.username}
+          accountEmail={store.currentAccount.email}
+          t={t}
+          onComplete={store.completeMandatoryPinSetup}
+        />
+      )}
+
+      {locked && activePinHash && (
         <LockOverlay
-          pinHash={store.state.settings.pinHash}
+          pinHash={activePinHash}
           shopName={store.state.settings.shopName}
-          enterPinLabel={t.enterPin}
-          unlockLabel={t.unlock}
+          accountEmail={
+            store.currentAccount.email ||
+            (store.currentAccount.role === 'ADMINISTRATOR'
+              ? store.state.settings.shopOwnerEmail || store.state.settings.firebaseConnectedEmail
+              : '')
+          }
+          accountBiometricCredentialId={store.currentAccount.biometricCredentialId}
+          biometricEnabled={store.state.settings.biometricLoginEnabled}
+          t={t}
           onUnlock={() => setLocked(false)}
+          onVerifyGmailForForgotPin={store.verifyGmailForForgotPin}
+          onResetPinAfterGmailVerify={store.resetPinAfterGmailVerify}
         />
       )}
     </div>

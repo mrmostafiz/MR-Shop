@@ -1,29 +1,67 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
-import { createDefaultState, loadShopState, saveShopState } from '../db/storage';
 import {
+  clearBusinessWorkspaceForShopSwitch,
+  createDefaultState,
+  loadShopState,
+  saveShopState,
+} from '../db/storage';
+import {
+  cancelPendingJoinRequestWeb,
+  changeStaffGmailDirectWeb,
+  deleteNoticeWeb,
+  ensureOwnerShopProfileIndexWeb,
+  inviteOrApproveStaffByEmailWeb,
+  lookupShopByEmailOrCodeWeb,
+  publishNoticeWeb,
+  removeDeviceWeb,
+  removeStaffAccessWeb,
+  renameDeviceWeb,
+  resolveGoogleShopMembershipWeb,
+  sendStaffJoinRequestWeb,
+  subscribeInviteDoc,
+  subscribeMyLiveAccessStateWeb,
+  subscribeNoticesWeb,
+  subscribeOwnerDevices,
+  subscribeOwnerStaffInvites,
+  updateDeviceStatusWeb,
+  updateOwnStaffPinInCloudWeb,
+  updateStaffPinDirectWeb,
+  type WebGoogleShopResolution,
+} from '../sync/cloudAccess';
+import {
+  clearCachedGoogleDriveToken,
   decideAutoSync,
   fetchShopRecordsFromFirestore,
-  pushSyncQueueToFirestore,
-  mergeCloudDocsIntoState,
-  subscribeShopRecordsDelta,
-  subscribeFirebaseAuth,
-  signInWithGoogleWeb,
   firebaseAuth,
+  getCachedGoogleDriveToken,
+  mergeCloudDocsIntoState,
+  pushSyncQueueToFirestore,
+  requestGoogleDriveTokenWeb,
+  signInWithGoogleWeb,
+  signOutFirebaseWeb,
+  subscribeFirebaseAuth,
+  subscribeShopRecordsDelta,
 } from '../sync/firebase';
+import { syncCompletedMonthlyAuditReportsToDrive } from '../sync/googleDriveWeb';
 import { syncBatchToAppsScript } from '../sync/appsScript';
 import type {
   AccountRole,
+  AppPermissionKey,
   CashBookEntry,
   Customer,
+  DeviceRegistrationCloud,
   EntityType,
   Expense,
+  GoogleShopSetupState,
   LanguageCode,
   Payment,
   Product,
   Sale,
   SaleItem,
+  ShopAccessInviteCloud,
   ShopAccount,
+  ShopProfileIndexCloud,
   ShopSettings,
   ShopState,
   StockMovement,
@@ -36,10 +74,17 @@ import {
   authenticateByPassword,
   authenticateByPin,
   removeStaffAccountFromList,
+  resolveCloudMemberAccount,
   resolveGoogleLoginAccount,
+  resolvePinResetTargetAccount,
   updateAccountPassword,
+  updateAccountPin,
   upsertStaffAccountList,
 } from '../utils/accountAuth';
+import { completedMonthsNeedingReport } from '../utils/auditCalculations';
+import { registerPlatformBiometric } from '../utils/biometricWeb';
+import { hashPin, isValidPinFormat } from '../utils/passwordHash';
+import { cloudRoleToWebRole, deserializePermissions } from '../utils/rolePermissions';
 
 const SESSION_USER_KEY = 'mr_shop_session_user_uuid';
 const REMEMBER_USER_KEY = 'mr_shop_remember_user_uuid';
@@ -124,12 +169,19 @@ export function useShopStore() {
   const [syncing, setSyncing] = useState(false);
   const [syncNotice, setSyncNotice] = useState<string>('');
   const [currentAccountUuid, setCurrentAccountUuid] = useState<string | null>(null);
+  const [cloudSetupState, setCloudSetupState] = useState<GoogleShopSetupState | null>(null);
+  const [cloudLookupLoading, setCloudLookupLoading] = useState(false);
+  const [accessActionLoading, setAccessActionLoading] = useState(false);
+  const [ownerStaffInvites, setOwnerStaffInvites] = useState<ShopAccessInviteCloud[]>([]);
+  const [ownerDevices, setOwnerDevices] = useState<DeviceRegistrationCloud[]>([]);
+  const [driveSyncing, setDriveSyncing] = useState(false);
   const stateRef = useRef(state);
   stateRef.current = state;
 
   const syncInFlightRef = useRef(false);
   const resyncRequestedRef = useRef(false);
   const autoPushTimerRef = useRef<number | null>(null);
+  const autoDriveCheckedRef = useRef(false);
 
   useEffect(() => {
     return subscribeFirebaseAuth((user) => setFirebaseUser(user));
@@ -1211,19 +1263,143 @@ export function useShopStore() {
       }
       try {
         const fbUser = await signInWithGoogleWeb();
-        const accounts = stateRef.current.accounts ?? [];
-        const resolved = resolveGoogleLoginAccount(accounts, {
-          uid: fbUser.uid,
-          email: fbUser.email,
-          displayName: fbUser.displayName,
+        const prevState = stateRef.current;
+        const membership = await resolveGoogleShopMembershipWeb({
+          localShopName: prevState.settings.shopName,
         });
-        if (!resolved.ok) {
-          return { ok: false, error: resolved.error };
+
+        if (membership.type === 'CONNECTED_OWNER') {
+          const isSwitchingShop =
+            Boolean(prevState.settings.shopOwnerUid) &&
+            prevState.settings.shopOwnerUid !== membership.ownerUid;
+          const resolved = await resolveCloudMemberAccount(prevState.accounts ?? [], {
+            uid: fbUser.uid,
+            email: fbUser.email,
+            displayName: fbUser.displayName,
+            cloudRole: 'ADMINISTRATOR',
+            isOwner: true,
+          });
+          setState((prev) => {
+            const base = isSwitchingShop ? clearBusinessWorkspaceForShopSwitch(prev) : prev;
+            return {
+              ...base,
+              accounts: resolved.accounts,
+              settings: {
+                ...base.settings,
+                operatorName: resolved.account.fullName || resolved.account.username,
+                shopOwnerUid: membership.ownerUid,
+                shopOwnerEmail: membership.ownerEmail,
+                shopCode: membership.shopCode,
+                cloudMemberRole: 'ADMINISTRATOR',
+                cloudDeviceStatus: membership.deviceStatus || 'ACTIVE',
+                cloudAccessDocId: '',
+                cloudDeviceName: membership.deviceName,
+                firebaseConnectedUid: fbUser.uid,
+                firebaseConnectedEmail: fbUser.email ?? '',
+              },
+            };
+          });
+          setCloudSetupState(null);
+          persistLoginSession(resolved.account, rememberMe);
+          return { ok: true };
         }
-        if (resolved.accounts !== accounts) {
-          setState((prev) => ({ ...prev, accounts: resolved.accounts }));
+
+        if (membership.type === 'CONNECTED_STAFF') {
+          const isSwitchingShop = prevState.settings.shopOwnerUid !== membership.invite.ownerUid;
+          const resolved = await resolveCloudMemberAccount(prevState.accounts ?? [], {
+            uid: fbUser.uid,
+            email: fbUser.email,
+            displayName: membership.invite.staffName || fbUser.displayName,
+            cloudRole: membership.invite.role,
+            permissionsRaw: membership.invite.permissions,
+            isOwner: false,
+            remotePinHash: membership.invite.pinHash,
+          });
+          const finalAccount = resolved.account;
+          const finalAccounts = resolved.accounts;
+
+          setState((prev) => {
+            const base = isSwitchingShop ? clearBusinessWorkspaceForShopSwitch(prev) : prev;
+            return {
+              ...base,
+              accounts: finalAccounts,
+              settings: {
+                ...base.settings,
+                operatorName: finalAccount.fullName || finalAccount.username,
+                shopName: membership.invite.shopName || base.settings.shopName,
+                shopOwnerUid: membership.invite.ownerUid,
+                shopOwnerEmail: membership.invite.ownerEmail,
+                shopCode: membership.shopCode,
+                cloudMemberRole: membership.invite.role,
+                cloudDeviceStatus: membership.deviceStatus || 'ACTIVE',
+                cloudAccessDocId: membership.invite.id,
+                cloudDeviceName: membership.deviceName,
+                firebaseConnectedUid: fbUser.uid,
+                firebaseConnectedEmail: fbUser.email ?? '',
+                ...(finalAccount.pinHash
+                  ? { pinHash: finalAccount.pinHash, pinEnabled: true }
+                  : {}),
+              },
+            };
+          });
+          setCloudSetupState(null);
+          persistLoginSession(finalAccount, rememberMe);
+          return { ok: true };
         }
-        persistLoginSession(resolved.account, rememberMe);
+
+        if (membership.type === 'PENDING_APPROVAL') {
+          setState((prev) => ({
+            ...prev,
+            settings: {
+              ...prev.settings,
+              cloudDeviceStatus: 'PENDING',
+              cloudAccessDocId: membership.invite.id,
+              firebaseConnectedUid: fbUser.uid,
+              firebaseConnectedEmail: fbUser.email ?? '',
+            },
+          }));
+          setCloudSetupState({ type: 'PENDING_APPROVAL', invite: membership.invite });
+          return { ok: true };
+        }
+
+        if (membership.type === 'BLOCKED_OR_REVOKED') {
+          setState((prev) => ({
+            ...prev,
+            settings: {
+              ...prev.settings,
+              cloudDeviceStatus: membership.status,
+              cloudAccessDocId: membership.accessDocId,
+              firebaseConnectedUid: fbUser.uid,
+              firebaseConnectedEmail: fbUser.email ?? '',
+            },
+          }));
+          setCloudSetupState({
+            type: 'BLOCKED_OR_REVOKED',
+            reason: membership.reason,
+            status: membership.status,
+            ownerUid: membership.ownerUid,
+            accessDocId: membership.accessDocId,
+          });
+          return { ok: true };
+        }
+
+        // NEEDS_SHOP_SELECTION
+        setState((prev) => ({
+          ...prev,
+          settings: {
+            ...prev.settings,
+            firebaseConnectedUid: fbUser.uid,
+            firebaseConnectedEmail: fbUser.email ?? '',
+          },
+        }));
+        setCloudSetupState({
+          type: 'CHOOSE_MODE',
+          uid: membership.uid,
+          email: membership.email,
+          displayName: membership.displayName,
+          lookedUpShop: null,
+          lookupMessage: '',
+        });
         return { ok: true };
       } catch (err) {
         const code =
@@ -1238,11 +1414,565 @@ export function useShopStore() {
         ) {
           return { ok: false, error: 'CANCELLED' };
         }
+        // Fallback offline/legacy local email match when Firestore lookup fails
+        const fbCurrent = firebaseAuth.currentUser;
+        if (fbCurrent) {
+          const fallback = resolveGoogleLoginAccount(stateRef.current.accounts ?? [], {
+            uid: fbCurrent.uid,
+            email: fbCurrent.email,
+            displayName: fbCurrent.displayName,
+          });
+          if (fallback.ok) {
+            setState((prev) => ({ ...prev, accounts: fallback.accounts }));
+            persistLoginSession(fallback.account, rememberMe);
+            return { ok: true };
+          }
+        }
         return { ok: false, error: msg || 'GOOGLE_FAILED' };
       }
     },
     [persistLoginSession]
   );
+
+  const applyMembershipAfterAuth = useCallback(
+    async (
+      membership: WebGoogleShopResolution,
+      fbUser: User,
+      rememberMe = true
+    ): Promise<void> => {
+      const prevState = stateRef.current;
+      if (membership.type === 'CONNECTED_OWNER') {
+        const isSwitching =
+          Boolean(prevState.settings.shopOwnerUid) &&
+          prevState.settings.shopOwnerUid !== membership.ownerUid;
+        const resolved = await resolveCloudMemberAccount(prevState.accounts ?? [], {
+          uid: fbUser.uid,
+          email: fbUser.email,
+          displayName: fbUser.displayName,
+          cloudRole: 'ADMINISTRATOR',
+          isOwner: true,
+        });
+        setState((prev) => {
+          const base = isSwitching ? clearBusinessWorkspaceForShopSwitch(prev) : prev;
+          return {
+            ...base,
+            accounts: resolved.accounts,
+            settings: {
+              ...base.settings,
+              operatorName: resolved.account.fullName || resolved.account.username,
+              shopOwnerUid: membership.ownerUid,
+              shopOwnerEmail: membership.ownerEmail,
+              shopCode: membership.shopCode,
+              cloudMemberRole: 'ADMINISTRATOR',
+              cloudDeviceStatus: membership.deviceStatus || 'ACTIVE',
+              cloudAccessDocId: '',
+              cloudDeviceName: membership.deviceName,
+              firebaseConnectedUid: fbUser.uid,
+              firebaseConnectedEmail: fbUser.email ?? '',
+            },
+          };
+        });
+        setCloudSetupState(null);
+        persistLoginSession(resolved.account, rememberMe);
+        return;
+      }
+
+      if (membership.type === 'CONNECTED_STAFF') {
+        const isSwitching = prevState.settings.shopOwnerUid !== membership.invite.ownerUid;
+        const resolved = await resolveCloudMemberAccount(prevState.accounts ?? [], {
+          uid: fbUser.uid,
+          email: fbUser.email,
+          displayName: membership.invite.staffName || fbUser.displayName,
+          cloudRole: membership.invite.role,
+          permissionsRaw: membership.invite.permissions,
+          isOwner: false,
+          remotePinHash: membership.invite.pinHash,
+        });
+        const finalAccount = resolved.account;
+        const finalAccounts = resolved.accounts;
+
+        setState((prev) => {
+          const base = isSwitching ? clearBusinessWorkspaceForShopSwitch(prev) : prev;
+          return {
+            ...base,
+            accounts: finalAccounts,
+            settings: {
+              ...base.settings,
+              operatorName: finalAccount.fullName || finalAccount.username,
+              shopName: membership.invite.shopName || base.settings.shopName,
+              shopOwnerUid: membership.invite.ownerUid,
+              shopOwnerEmail: membership.invite.ownerEmail,
+              shopCode: membership.shopCode,
+              cloudMemberRole: membership.invite.role,
+              cloudDeviceStatus: membership.deviceStatus || 'ACTIVE',
+              cloudAccessDocId: membership.invite.id,
+              cloudDeviceName: membership.deviceName,
+              firebaseConnectedUid: fbUser.uid,
+              firebaseConnectedEmail: fbUser.email ?? '',
+              ...(finalAccount.pinHash
+                ? { pinHash: finalAccount.pinHash, pinEnabled: true }
+                : {}),
+            },
+          };
+        });
+        setCloudSetupState(null);
+        persistLoginSession(finalAccount, rememberMe);
+        return;
+      }
+
+      if (membership.type === 'PENDING_APPROVAL') {
+        setState((prev) => ({
+          ...prev,
+          settings: {
+            ...prev.settings,
+            cloudDeviceStatus: 'PENDING',
+            cloudAccessDocId: membership.invite.id,
+            firebaseConnectedUid: fbUser.uid,
+            firebaseConnectedEmail: fbUser.email ?? '',
+          },
+        }));
+        setCloudSetupState({ type: 'PENDING_APPROVAL', invite: membership.invite });
+        return;
+      }
+
+      if (membership.type === 'BLOCKED_OR_REVOKED') {
+        setState((prev) => ({
+          ...prev,
+          settings: {
+            ...prev.settings,
+            cloudDeviceStatus: membership.status,
+            cloudAccessDocId: membership.accessDocId,
+            firebaseConnectedUid: fbUser.uid,
+            firebaseConnectedEmail: fbUser.email ?? '',
+          },
+        }));
+        setCloudSetupState({
+          type: 'BLOCKED_OR_REVOKED',
+          reason: membership.reason,
+          status: membership.status,
+          ownerUid: membership.ownerUid,
+          accessDocId: membership.accessDocId,
+        });
+        return;
+      }
+
+      setCloudSetupState({
+        type: 'CHOOSE_MODE',
+        uid: membership.uid,
+        email: membership.email,
+        displayName: membership.displayName,
+        lookedUpShop: null,
+        lookupMessage: '',
+      });
+    },
+    [persistLoginSession]
+  );
+
+  const connectCloudGoogle = useCallback(async () => {
+    setAccessActionLoading(true);
+    try {
+      const fbUser = await signInWithGoogleWeb();
+      const membership = await resolveGoogleShopMembershipWeb({
+        localShopName: stateRef.current.settings.shopName,
+      });
+      await applyMembershipAfterAuth(membership, fbUser, true);
+    } finally {
+      setAccessActionLoading(false);
+    }
+  }, [applyMembershipAfterAuth]);
+
+  const openShopSetupModal = useCallback(() => {
+    const fbUser = firebaseAuth.currentUser;
+    if (!fbUser) return;
+    setCloudSetupState({
+      type: 'CHOOSE_MODE',
+      uid: fbUser.uid,
+      email: fbUser.email ?? '',
+      displayName: fbUser.displayName ?? fbUser.email ?? 'Member',
+      lookedUpShop: null,
+      lookupMessage: '',
+    });
+  }, []);
+
+  const dismissShopSetupModal = useCallback(() => {
+    setCloudSetupState(null);
+  }, []);
+
+  const startOwnCloudShop = useCallback(
+    async (customDeviceName?: string) => {
+      const fbUser = firebaseAuth.currentUser;
+      if (!fbUser) return;
+      setAccessActionLoading(true);
+      try {
+        const membership = await resolveGoogleShopMembershipWeb({
+          localShopName: stateRef.current.settings.shopName,
+          preferOwnShop: true,
+          customDeviceName,
+        });
+        await applyMembershipAfterAuth(membership, fbUser, true);
+      } finally {
+        setAccessActionLoading(false);
+      }
+    },
+    [applyMembershipAfterAuth]
+  );
+
+  const lookupCloudShop = useCallback(async (queryText: string) => {
+    setCloudLookupLoading(true);
+    try {
+      const found = await lookupShopByEmailOrCodeWeb(queryText);
+      setCloudSetupState((prev) => {
+        if (!prev || prev.type !== 'CHOOSE_MODE') return prev;
+        return {
+          ...prev,
+          lookedUpShop: found,
+          lookupMessage: found ? '' : 'NOT_FOUND',
+        };
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Lookup failed';
+      setCloudSetupState((prev) => {
+        if (!prev || prev.type !== 'CHOOSE_MODE') return prev;
+        return { ...prev, lookedUpShop: null, lookupMessage: msg };
+      });
+    } finally {
+      setCloudLookupLoading(false);
+    }
+  }, []);
+
+  const sendStaffJoinRequest = useCallback(
+    async (params: {
+      targetShop: ShopProfileIndexCloud;
+      requestedRole: 'MANAGER' | 'SALES_STAFF';
+      staffName?: string;
+      customDeviceName?: string;
+    }) => {
+      setAccessActionLoading(true);
+      try {
+        const invite = await sendStaffJoinRequestWeb(params);
+        setState((prev) => ({
+          ...prev,
+          settings: {
+            ...prev.settings,
+            cloudDeviceStatus: 'PENDING',
+            cloudAccessDocId: invite.id,
+          },
+        }));
+        setCloudSetupState({ type: 'PENDING_APPROVAL', invite });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Request failed';
+        setCloudSetupState((prev) => {
+          if (!prev || prev.type !== 'CHOOSE_MODE') return prev;
+          return { ...prev, lookupMessage: msg };
+        });
+      } finally {
+        setAccessActionLoading(false);
+      }
+    },
+    []
+  );
+
+  const refreshCloudAccessStatus = useCallback(async () => {
+    const fbUser = firebaseAuth.currentUser;
+    if (!fbUser) return;
+    setAccessActionLoading(true);
+    try {
+      const membership = await resolveGoogleShopMembershipWeb({
+        localShopName: stateRef.current.settings.shopName,
+      });
+      await applyMembershipAfterAuth(membership, fbUser, true);
+    } finally {
+      setAccessActionLoading(false);
+    }
+  }, [applyMembershipAfterAuth]);
+
+  const cancelPendingCloudRequest = useCallback(async (accessDocId: string) => {
+    setAccessActionLoading(true);
+    try {
+      await cancelPendingJoinRequestWeb(accessDocId);
+      const fbUser = firebaseAuth.currentUser;
+      setState((prev) => ({
+        ...prev,
+        settings: {
+          ...prev.settings,
+          cloudAccessDocId: '',
+          cloudDeviceStatus: 'ACTIVE',
+        },
+      }));
+      if (fbUser) {
+        setCloudSetupState({
+          type: 'CHOOSE_MODE',
+          uid: fbUser.uid,
+          email: fbUser.email ?? '',
+          displayName: fbUser.displayName ?? '',
+          lookedUpShop: null,
+          lookupMessage: '',
+        });
+      } else {
+        setCloudSetupState(null);
+      }
+    } finally {
+      setAccessActionLoading(false);
+    }
+  }, []);
+
+  const signOutCloud = useCallback(async () => {
+    setAccessActionLoading(true);
+    try {
+      await signOutFirebaseWeb();
+      setCloudSetupState(null);
+      setOwnerStaffInvites([]);
+      setOwnerDevices([]);
+      setState((prev) => ({
+        ...prev,
+        settings: {
+          ...prev.settings,
+          shopOwnerUid: '',
+          shopOwnerEmail: '',
+          shopCode: '',
+          cloudMemberRole: '',
+          cloudDeviceStatus: 'ACTIVE',
+          cloudAccessDocId: '',
+          firebaseConnectedUid: '',
+          firebaseConnectedEmail: '',
+        },
+      }));
+    } finally {
+      setAccessActionLoading(false);
+    }
+  }, []);
+
+  const disconnectAdminShop = useCallback(async () => {
+    const fbUser = firebaseAuth.currentUser;
+    setAccessActionLoading(true);
+    try {
+      setState((prev) => {
+        const cleared = clearBusinessWorkspaceForShopSwitch(prev);
+        return {
+          ...cleared,
+          settings: {
+            ...cleared.settings,
+            shopOwnerUid: fbUser?.uid ?? '',
+            shopOwnerEmail: fbUser?.email ?? '',
+            shopCode: '',
+            cloudMemberRole: 'ADMINISTRATOR',
+            cloudDeviceStatus: 'ACTIVE',
+            cloudAccessDocId: '',
+          },
+        };
+      });
+      if (fbUser) {
+        const membership = await resolveGoogleShopMembershipWeb({
+          localShopName: stateRef.current.settings.shopName,
+          preferOwnShop: true,
+        });
+        await applyMembershipAfterAuth(membership, fbUser, true);
+      }
+    } finally {
+      setAccessActionLoading(false);
+    }
+  }, [applyMembershipAfterAuth]);
+
+  const inviteOrApproveStaff = useCallback(
+    async (params: {
+      staffEmail: string;
+      staffName: string;
+      role: 'MANAGER' | 'SALES_STAFF';
+      permissions: AppPermissionKey[];
+      status?: string;
+    }): Promise<{ ok: boolean; error?: string }> => {
+      const fbUser = firebaseAuth.currentUser;
+      const ownerUid = stateRef.current.settings.shopOwnerUid || fbUser?.uid || '';
+      if (!ownerUid) return { ok: false, error: 'Google owner session required' };
+      setAccessActionLoading(true);
+      try {
+        await inviteOrApproveStaffByEmailWeb({
+          ownerUid,
+          ownerEmail: fbUser?.email || stateRef.current.settings.shopOwnerEmail || '',
+          shopName: stateRef.current.settings.shopName,
+          ...params,
+        });
+        return { ok: true };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : 'Failed to save staff access' };
+      } finally {
+        setAccessActionLoading(false);
+      }
+    },
+    []
+  );
+
+  const removeStaffAccess = useCallback(async (invite: ShopAccessInviteCloud) => {
+    const ownerUid =
+      stateRef.current.settings.shopOwnerUid || firebaseAuth.currentUser?.uid || '';
+    if (!ownerUid) return;
+    setAccessActionLoading(true);
+    try {
+      await removeStaffAccessWeb(ownerUid, invite);
+    } finally {
+      setAccessActionLoading(false);
+    }
+  }, []);
+
+  const updateDeviceStatus = useCallback(async (deviceId: string, status: string) => {
+    const ownerUid =
+      stateRef.current.settings.shopOwnerUid || firebaseAuth.currentUser?.uid || '';
+    if (!ownerUid) return;
+    setAccessActionLoading(true);
+    try {
+      await updateDeviceStatusWeb(ownerUid, deviceId, status);
+    } finally {
+      setAccessActionLoading(false);
+    }
+  }, []);
+
+  const renameDevice = useCallback(async (deviceId: string, newName: string) => {
+    const ownerUid =
+      stateRef.current.settings.shopOwnerUid || firebaseAuth.currentUser?.uid || '';
+    if (!ownerUid) return;
+    setAccessActionLoading(true);
+    try {
+      await renameDeviceWeb(ownerUid, deviceId, newName);
+    } finally {
+      setAccessActionLoading(false);
+    }
+  }, []);
+
+  const removeDevice = useCallback(async (deviceId: string) => {
+    const ownerUid =
+      stateRef.current.settings.shopOwnerUid || firebaseAuth.currentUser?.uid || '';
+    if (!ownerUid) return;
+    setAccessActionLoading(true);
+    try {
+      await removeDeviceWeb(ownerUid, deviceId);
+    } finally {
+      setAccessActionLoading(false);
+    }
+  }, []);
+
+  const updateStaffPinDirect = useCallback(
+    async (params: { invite: ShopAccessInviteCloud; newPin: string }) => {
+      if (!isValidPinFormat(params.newPin)) {
+        return { ok: false, error: 'INVALID_PIN_FORMAT' };
+      }
+      const ownerUid =
+        stateRef.current.settings.shopOwnerUid || firebaseAuth.currentUser?.uid || '';
+      if (!ownerUid) return { ok: false, error: 'Google owner session required' };
+      setAccessActionLoading(true);
+      try {
+        const pinHash = await hashPin(params.newPin.trim());
+        await updateStaffPinDirectWeb({
+          ownerUid,
+          invite: params.invite,
+          pinHash,
+        });
+        return { ok: true };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : 'Failed to update PIN' };
+      } finally {
+        setAccessActionLoading(false);
+      }
+    },
+    []
+  );
+
+  const changeStaffGmailDirect = useCallback(
+    async (params: {
+      oldInvite: ShopAccessInviteCloud;
+      newStaffEmail: string;
+      staffName: string;
+      role: 'MANAGER' | 'SALES_STAFF';
+      permissions: AppPermissionKey[];
+      status?: string;
+      newPin?: string;
+    }) => {
+      const fbUser = firebaseAuth.currentUser;
+      const ownerUid = stateRef.current.settings.shopOwnerUid || fbUser?.uid || '';
+      if (!ownerUid) return { ok: false, error: 'Google owner session required' };
+      setAccessActionLoading(true);
+      try {
+        const pinHashOverride =
+          params.newPin && isValidPinFormat(params.newPin)
+            ? await hashPin(params.newPin.trim())
+            : undefined;
+        await changeStaffGmailDirectWeb({
+          ownerUid,
+          ownerEmail: fbUser?.email || stateRef.current.settings.shopOwnerEmail || '',
+          shopName: stateRef.current.settings.shopName,
+          oldInvite: params.oldInvite,
+          newStaffEmail: params.newStaffEmail,
+          staffName: params.staffName,
+          role: params.role,
+          permissions: params.permissions,
+          status: params.status,
+          pinHashOverride,
+        });
+        return { ok: true };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : 'Failed to update staff Gmail',
+        };
+      } finally {
+        setAccessActionLoading(false);
+      }
+    },
+    []
+  );
+
+  const publishNotice = useCallback(
+    async (params: {
+      title: string;
+      message: string;
+      targetRole: 'ALL' | 'MANAGER' | 'SALES_STAFF';
+    }): Promise<{ ok: boolean; error?: string }> => {
+      const fbUser = firebaseAuth.currentUser;
+      const ownerUid = stateRef.current.settings.shopOwnerUid || fbUser?.uid || '';
+      if (!ownerUid) {
+        return { ok: false, error: 'Google sign-in is required to broadcast team notices' };
+      }
+      const actor = (stateRef.current.accounts ?? []).find((a) => a.uuid === currentAccountUuid);
+      try {
+        await publishNoticeWeb({
+          noticeUuid: uid(),
+          ownerUid,
+          title: params.title,
+          message: params.message,
+          targetRole: params.targetRole,
+          senderName: actor?.fullName || fbUser?.displayName || 'Admin',
+          senderEmail: fbUser?.email || actor?.email || '',
+          createdAtMs: Date.now(),
+        });
+        return { ok: true };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : 'Publish failed' };
+      }
+    },
+    [currentAccountUuid]
+  );
+
+  const deleteNotice = useCallback(async (noticeUuid: string) => {
+    const ownerUid =
+      stateRef.current.settings.shopOwnerUid || firebaseAuth.currentUser?.uid || '';
+    if (!ownerUid) return;
+    await deleteNoticeWeb(ownerUid, noticeUuid);
+  }, []);
+
+  const markVisibleNoticesRead = useCallback((noticeUuids: string[]) => {
+    if (noticeUuids.length === 0) return;
+    setState((prev) => {
+      const existing = new Set(prev.readNoticeUuids ?? []);
+      let changed = false;
+      for (const id of noticeUuids) {
+        if (!existing.has(id)) {
+          existing.add(id);
+          changed = true;
+        }
+      }
+      if (!changed) return prev;
+      return { ...prev, readNoticeUuids: Array.from(existing) };
+    });
+  }, []);
 
   const logoutAccount = useCallback(() => {
     try {
@@ -1266,18 +1996,237 @@ export function useShopStore() {
         optionalNewPin
       );
       if (!res.ok) return { ok: false, error: res.error };
-      setState((prev) => ({ ...prev, accounts: res.accounts }));
+      setState((prev) => ({
+        ...prev,
+        accounts: res.accounts,
+        settings: res.updated?.pinHash
+          ? { ...prev.settings, pinHash: res.updated.pinHash, pinEnabled: true }
+          : prev.settings,
+      }));
       return { ok: true };
     },
     [currentAccountUuid]
+  );
+
+  const changeOwnPin = useCallback(
+    async (currentPin: string, newPin: string, skipCurrentVerify = false) => {
+      if (!currentAccountUuid) return { ok: false, error: 'NOT_FOUND' };
+      const accounts = stateRef.current.accounts ?? [];
+      const res = await updateAccountPin(
+        accounts,
+        currentAccountUuid,
+        currentPin,
+        newPin,
+        skipCurrentVerify
+      );
+      if (!res.ok) return { ok: false, error: res.error };
+      setState((prev) => ({
+        ...prev,
+        accounts: res.accounts,
+        settings: res.updated?.pinHash
+          ? { ...prev.settings, pinHash: res.updated.pinHash, pinEnabled: true }
+          : prev.settings,
+      }));
+      const fbUser = firebaseAuth.currentUser;
+      const ownerUid = stateRef.current.settings.shopOwnerUid;
+      if (fbUser && ownerUid && ownerUid !== fbUser.uid && res.updated?.pinHash) {
+        void updateOwnStaffPinInCloudWeb(ownerUid, fbUser.uid, res.updated.pinHash);
+      }
+      return { ok: true };
+    },
+    [currentAccountUuid]
+  );
+
+  const completeMandatoryPinSetup = useCallback(
+    async (pin: string, enrollBiometric: boolean): Promise<{ ok: boolean; error?: string }> => {
+      if (!currentAccountUuid) return { ok: false, error: 'NOT_FOUND' };
+      const clean = pin.trim();
+      if (!isValidPinFormat(clean)) {
+        return { ok: false, error: 'INVALID_PIN_FORMAT' };
+      }
+      const pinHashed = await hashPin(clean);
+      const acct = (stateRef.current.accounts ?? []).find((a) => a.uuid === currentAccountUuid);
+      if (!acct) return { ok: false, error: 'NOT_FOUND' };
+
+      let credId = acct.biometricCredentialId ?? '';
+      if (enrollBiometric) {
+        try {
+          credId = await registerPlatformBiometric({
+            accountUuid: acct.uuid,
+            userDisplayName: acct.fullName || acct.username,
+            userEmailOrName: acct.email || acct.username,
+          });
+        } catch {
+          // Allow PIN setup to finish even if biometric prompt was cancelled
+        }
+      }
+
+      const now = Date.now();
+      setState((prev) => ({
+        ...prev,
+        accounts: (prev.accounts ?? []).map((a) =>
+          a.uuid === currentAccountUuid
+            ? {
+                ...a,
+                pinHash: pinHashed,
+                biometricCredentialId: credId || a.biometricCredentialId,
+                mustChangePassword: false,
+                updatedAt: now,
+              }
+            : a
+        ),
+        settings: {
+          ...prev.settings,
+          pinHash: pinHashed,
+          pinEnabled: true,
+          biometricLoginEnabled: Boolean(enrollBiometric && credId) || prev.settings.biometricLoginEnabled,
+        },
+      }));
+      const fbUser = firebaseAuth.currentUser;
+      const ownerUid = stateRef.current.settings.shopOwnerUid;
+      if (fbUser && ownerUid && ownerUid !== fbUser.uid) {
+        void updateOwnStaffPinInCloudWeb(ownerUid, fbUser.uid, pinHashed);
+      }
+      return { ok: true };
+    },
+    [currentAccountUuid]
+  );
+
+  const verifyGmailForForgotPin = useCallback(
+    async (
+      expectedEmail?: string
+    ): Promise<{ ok: boolean; verifiedEmail?: string; error?: string }> => {
+      if (!navigator.onLine) {
+        return { ok: false, error: 'Internet connection is required to verify Gmail' };
+      }
+      try {
+        const fbUser = await signInWithGoogleWeb();
+        const email = (fbUser.email ?? '').trim().toLowerCase();
+        if (!email) {
+          return { ok: false, error: 'No Gmail address found on Google account' };
+        }
+        const expected = (expectedEmail ?? '').trim().toLowerCase();
+        if (expected && expected.includes('@') && email !== expected) {
+          return { ok: false, error: `Verified Gmail (${email}) does not match ${expected}` };
+        }
+        return { ok: true, verifiedEmail: email };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : 'Gmail verification failed' };
+      }
+    },
+    []
+  );
+
+  const resetPinAfterGmailVerify = useCallback(
+    async (newPin: string, verifiedEmail?: string): Promise<{ ok: boolean; error?: string }> => {
+      const clean = newPin.trim();
+      if (!isValidPinFormat(clean)) {
+        return { ok: false, error: 'INVALID_PIN_FORMAT' };
+      }
+      const snap = stateRef.current;
+      const ownerEmailHint =
+        snap.settings.shopOwnerEmail || snap.settings.firebaseConnectedEmail;
+      const resolvedTarget = resolvePinResetTargetAccount(
+        snap.accounts ?? [],
+        currentAccountUuid,
+        verifiedEmail,
+        ownerEmailHint
+      );
+      if (!resolvedTarget) {
+        return { ok: false, error: 'NO_MATCHING_GMAIL_ACCOUNT' };
+      }
+      const hashed = await hashPin(clean);
+      const emailLower = (verifiedEmail ?? '').trim().toLowerCase();
+      const now = Date.now();
+
+      setState((prev) => {
+        const accounts = prev.accounts ?? [];
+        const target = accounts.find((a) => a.uuid === resolvedTarget.uuid) ?? resolvedTarget;
+        return {
+          ...prev,
+          accounts: accounts.map((a) =>
+            a.uuid === target.uuid
+              ? {
+                  ...a,
+                  email: a.email || (emailLower || undefined),
+                  pinHash: hashed,
+                  mustChangePassword: false,
+                  updatedAt: now,
+                }
+              : a
+          ),
+          settings:
+            !currentAccountUuid || target.uuid === currentAccountUuid
+              ? {
+                  ...prev.settings,
+                  pinHash: hashed,
+                  pinEnabled: true,
+                }
+              : prev.settings,
+        };
+      });
+
+      const fbUser = firebaseAuth.currentUser;
+      const ownerUid = snap.settings.shopOwnerUid;
+      if (fbUser && ownerUid && ownerUid !== fbUser.uid) {
+        void updateOwnStaffPinInCloudWeb(ownerUid, fbUser.uid, hashed);
+      }
+      return { ok: true };
+    },
+    [currentAccountUuid]
+  );
+
+  const registerBiometric = useCallback(async (): Promise<{ ok: boolean; error?: string }> => {
+    const acct = (stateRef.current.accounts ?? []).find((a) => a.uuid === currentAccountUuid);
+    if (!acct) return { ok: false, error: 'Account not found' };
+    try {
+      const credId = await registerPlatformBiometric({
+        accountUuid: acct.uuid,
+        userDisplayName: acct.fullName || acct.username,
+        userEmailOrName: acct.email || acct.username,
+      });
+      const now = Date.now();
+      setState((prev) => ({
+        ...prev,
+        accounts: (prev.accounts ?? []).map((a) =>
+          a.uuid === acct.uuid ? { ...a, biometricCredentialId: credId, updatedAt: now } : a
+        ),
+        settings: {
+          ...prev.settings,
+          biometricLoginEnabled: true,
+        },
+      }));
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'Biometric setup failed' };
+    }
+  }, [currentAccountUuid]);
+
+  const toggleBiometricLock = useCallback(
+    async (enabled: boolean): Promise<{ ok: boolean; error?: string }> => {
+      if (enabled) {
+        const acct = (stateRef.current.accounts ?? []).find((a) => a.uuid === currentAccountUuid);
+        if (acct && !acct.biometricCredentialId) {
+          return registerBiometric();
+        }
+      }
+      setState((prev) => ({
+        ...prev,
+        settings: { ...prev.settings, biometricLoginEnabled: enabled },
+      }));
+      return { ok: true };
+    },
+    [currentAccountUuid, registerBiometric]
   );
 
   const saveStaffAccount = useCallback(
     async (input: {
       uuid?: string;
       username: string;
+      email?: string;
       fullName: string;
       role: AccountRole;
+      permissions?: AppPermissionKey[];
       password?: string;
       pin?: string;
       isActive: boolean;
@@ -1311,6 +2260,55 @@ export function useShopStore() {
     [currentAccountUuid]
   );
 
+  const syncMonthlyDriveNow = useCallback(
+    async (
+      promptConsentIfMissing = true
+    ): Promise<{ ok: boolean; uploaded: number; error?: string }> => {
+      if (!navigator.onLine) {
+        return { ok: false, uploaded: 0, error: 'Internet connection is required for Google Drive sync' };
+      }
+      setDriveSyncing(true);
+      try {
+        let token = getCachedGoogleDriveToken();
+        if (!token && promptConsentIfMissing) {
+          token = await requestGoogleDriveTokenWeb(true);
+        }
+        if (!token) {
+          return { ok: false, uploaded: 0, error: 'Google Drive authorization required' };
+        }
+        const { newlyUploadedPeriods } = await syncCompletedMonthlyAuditReportsToDrive({
+          state: stateRef.current,
+          accessToken: token,
+        });
+        if (newlyUploadedPeriods.length > 0) {
+          setState((prev) => {
+            const mergedSet = new Set([
+              ...(prev.settings.uploadedAuditMonths ?? []),
+              ...newlyUploadedPeriods,
+            ]);
+            return {
+              ...prev,
+              settings: {
+                ...prev.settings,
+                uploadedAuditMonths: Array.from(mergedSet),
+              },
+            };
+          });
+        }
+        return { ok: true, uploaded: newlyUploadedPeriods.length };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Drive upload failed';
+        if (/401|unauth|invalid_token/i.test(msg)) {
+          clearCachedGoogleDriveToken();
+        }
+        return { ok: false, uploaded: 0, error: msg };
+      } finally {
+        setDriveSyncing(false);
+      }
+    },
+    []
+  );
+
   const executeDeltaPush = useCallback(async (includePull: boolean) => {
     if (!navigator.onLine) {
       if (includePull) {
@@ -1325,6 +2323,8 @@ export function useShopStore() {
     );
     const fbSignedIn = Boolean(firebaseAuth.currentUser);
     const hasSheets = Boolean(initialSnapshot.settings.appsScriptUrl);
+    const ownerUidOverride =
+      initialSnapshot.settings.shopOwnerUid || firebaseAuth.currentUser?.uid || '';
     const preDecision = decideAutoSync({
       loaded: true,
       isOnline: navigator.onLine,
@@ -1333,6 +2333,7 @@ export function useShopStore() {
       pendingCount: initialPending.length,
       forceManualSync: includePull,
       lastCloudSyncAt: initialSnapshot.settings.lastCloudSyncAt,
+      cloudDeviceStatus: initialSnapshot.settings.cloudDeviceStatus,
     });
     if (!preDecision.shouldRun) {
       return;
@@ -1360,7 +2361,7 @@ export function useShopStore() {
         let fbOk = !fbSignedIn;
         let fbError = '';
         if (fbSignedIn) {
-          const fbRes = await pushSyncQueueToFirestore(batch);
+          const fbRes = await pushSyncQueueToFirestore(batch, ownerUidOverride);
           fbOk = !fbRes.error && fbRes.acceptedUuids.length === batch.length;
           fbAccepted = new Set(fbRes.acceptedUuids);
           if (fbRes.error) fbError = fbRes.error;
@@ -1427,7 +2428,7 @@ export function useShopStore() {
 
       if (preDecision.shouldPull && firebaseAuth.currentUser) {
         const sinceMs = stateRef.current.settings.lastCloudSyncAt;
-        const { uid: fbUid, docs } = await fetchShopRecordsFromFirestore(sinceMs);
+        const { uid: fbUid, docs } = await fetchShopRecordsFromFirestore(sinceMs, ownerUidOverride);
         if (docs.length > 0 || sinceMs === 0) {
           setState((prev) => {
             const { merged, appliedCount: applied } = mergeCloudDocsIntoState(prev, docs, fbUid);
@@ -1468,9 +2469,16 @@ export function useShopStore() {
   }, [executeDeltaPush]);
 
   const pullCloudOnly = useCallback(async () => {
+    const devStatus = stateRef.current.settings.cloudDeviceStatus;
+    if (devStatus === 'BLOCKED' || devStatus === 'REVOKED' || devStatus === 'PENDING') {
+      setSyncNotice(`Sync paused (${devStatus})`);
+      return;
+    }
+    const ownerUidOverride =
+      stateRef.current.settings.shopOwnerUid || firebaseAuth.currentUser?.uid || '';
     setSyncing(true);
     try {
-      const { uid: fbUid, docs } = await fetchShopRecordsFromFirestore(0);
+      const { uid: fbUid, docs } = await fetchShopRecordsFromFirestore(0, ownerUidOverride);
       setState((prev) => {
         const { merged } = mergeCloudDocsIntoState(prev, docs, fbUid);
         return {
@@ -1489,11 +2497,200 @@ export function useShopStore() {
     }
   }, []);
 
+  const effectiveOwnerUid = (
+    state.settings.shopOwnerUid ||
+    firebaseUser?.uid ||
+    state.settings.firebaseConnectedUid ||
+    ''
+  ).trim();
+  const isOwnerSession =
+    !firebaseUser || !state.settings.shopOwnerUid || state.settings.shopOwnerUid === firebaseUser.uid;
+  const cloudDeviceStatus = state.settings.cloudDeviceStatus || 'ACTIVE';
+  const isCloudAccessBlocked = Boolean(
+    firebaseUser && (cloudDeviceStatus === 'BLOCKED' || cloudDeviceStatus === 'REVOKED')
+  );
+
+  // Watch pending join request approval live
+  useEffect(() => {
+    if (!loaded || !isOnline || !firebaseUser) return;
+    if (cloudSetupState?.type !== 'PENDING_APPROVAL') return;
+    return subscribeInviteDoc(cloudSetupState.invite.id, (inv) => {
+      if (!inv) {
+        setCloudSetupState((prev) =>
+          prev?.type === 'PENDING_APPROVAL'
+            ? {
+                type: 'CHOOSE_MODE',
+                uid: firebaseUser.uid,
+                email: firebaseUser.email ?? '',
+                displayName: firebaseUser.displayName ?? '',
+                lookedUpShop: null,
+                lookupMessage: '',
+              }
+            : prev
+        );
+      } else if (inv.status === 'ACTIVE') {
+        void refreshCloudAccessStatus();
+      } else if (inv.status === 'BLOCKED' || inv.status === 'REVOKED') {
+        setCloudSetupState({
+          type: 'BLOCKED_OR_REVOKED',
+          reason: `Access to ${inv.shopName || inv.ownerEmail} is ${inv.status}`,
+          status: inv.status,
+          ownerUid: inv.ownerUid,
+          accessDocId: inv.id,
+        });
+      }
+    });
+  }, [loaded, isOnline, firebaseUser?.uid, cloudSetupState, refreshCloudAccessStatus]);
+
+  // Live member permissions, PIN push, and device block/revoke watcher
+  useEffect(() => {
+    if (!loaded || !isOnline || !firebaseUser || !effectiveOwnerUid) return;
+    if (cloudSetupState?.type === 'CHOOSE_MODE' || cloudSetupState?.type === 'PENDING_APPROVAL') {
+      return;
+    }
+    return subscribeMyLiveAccessStateWeb(
+      {
+        ownerUid: effectiveOwnerUid,
+        uid: firebaseUser.uid,
+        accessDocId: state.settings.cloudAccessDocId || '',
+      },
+      (snap) => {
+        setState((prev) => {
+          const nextDeviceStatus = snap.isRevokedOrRemoved
+            ? snap.deviceStatus === 'BLOCKED' || snap.deviceStatus === 'REVOKED'
+              ? snap.deviceStatus
+              : snap.staffStatus || 'REVOKED'
+            : 'ACTIVE';
+          const isStaff = effectiveOwnerUid !== firebaseUser.uid;
+          let nextAccounts = prev.accounts ?? [];
+          if (isStaff && (snap.permissions || snap.role || snap.pinHash)) {
+            const targetRole = snap.role
+              ? cloudRoleToWebRole(snap.role)
+              : (nextAccounts.find((a) => a.uuid === currentAccountUuid)?.role ?? 'CASHIER');
+            const nextPerms = snap.permissions
+              ? deserializePermissions(snap.permissions, targetRole)
+              : undefined;
+            nextAccounts = nextAccounts.map((a) => {
+              if (a.uuid !== currentAccountUuid && a.uuid !== `cloud-${firebaseUser.uid}`) {
+                return a;
+              }
+              return {
+                ...a,
+                role: targetRole,
+                ...(nextPerms ? { permissions: nextPerms } : {}),
+                ...(snap.pinHash ? { pinHash: snap.pinHash } : {}),
+              };
+            });
+          }
+          return {
+            ...prev,
+            accounts: nextAccounts,
+            settings: {
+              ...prev.settings,
+              cloudDeviceStatus: nextDeviceStatus,
+              ...(snap.role ? { cloudMemberRole: snap.role } : {}),
+              ...(snap.pinHash ? { pinHash: snap.pinHash, pinEnabled: true } : {}),
+            },
+          };
+        });
+      }
+    );
+  }, [
+    loaded,
+    isOnline,
+    firebaseUser?.uid,
+    effectiveOwnerUid,
+    state.settings.cloudAccessDocId,
+    cloudSetupState?.type,
+    currentAccountUuid,
+  ]);
+
+  // Owner subscriptions: team invites & registered devices
+  useEffect(() => {
+    if (!loaded || !isOnline || !firebaseUser || !effectiveOwnerUid || !isOwnerSession) {
+      setOwnerStaffInvites([]);
+      setOwnerDevices([]);
+      return;
+    }
+    const unsubInvites = subscribeOwnerStaffInvites(effectiveOwnerUid, setOwnerStaffInvites);
+    const unsubDevices = subscribeOwnerDevices(effectiveOwnerUid, setOwnerDevices);
+    return () => {
+      unsubInvites();
+      unsubDevices();
+    };
+  }, [loaded, isOnline, firebaseUser?.uid, effectiveOwnerUid, isOwnerSession]);
+
+  // Live team notices subscription
+  useEffect(() => {
+    if (!loaded || !isOnline || !firebaseUser || !effectiveOwnerUid) return;
+    return subscribeNoticesWeb(effectiveOwnerUid, (notices) => {
+      setState((prev) => ({ ...prev, notices }));
+    });
+  }, [loaded, isOnline, firebaseUser?.uid, effectiveOwnerUid]);
+
+  // Ensure owner shop index & current device registration stay active
+  useEffect(() => {
+    if (!loaded || !isOnline || !firebaseUser || !isOwnerSession) return;
+    if (cloudSetupState) return;
+    void ensureOwnerShopProfileIndexWeb(
+      firebaseUser.uid,
+      firebaseUser.email ?? '',
+      stateRef.current.settings.shopName
+    ).then((idx) => {
+      setState((prev) =>
+        prev.settings.shopCode === idx.shopCode && prev.settings.shopOwnerUid === idx.ownerUid
+          ? prev
+          : {
+              ...prev,
+              settings: {
+                ...prev.settings,
+                shopOwnerUid: idx.ownerUid,
+                shopOwnerEmail: idx.ownerEmail,
+                shopCode: idx.shopCode,
+              },
+            }
+      );
+    }).catch(() => undefined);
+  }, [loaded, isOnline, firebaseUser?.uid, isOwnerSession, cloudSetupState]);
+
+  // Background check for completed calendar months when Google Drive token is already cached
+  useEffect(() => {
+    if (!loaded || !isOnline || !firebaseUser || isCloudAccessBlocked) return;
+    if (autoDriveCheckedRef.current) return;
+    const token = getCachedGoogleDriveToken();
+    if (!token) return;
+    const allDates = [
+      ...state.sales.map((s) => s.saleDate),
+      ...state.expenses.map((e) => e.expenseDate),
+      ...state.stockMovements.map((m) => m.createdAt),
+    ].filter((n) => Number.isFinite(n) && n > 0);
+    if (allDates.length === 0) return;
+    const pending = completedMonthsNeedingReport({
+      nowMs: Date.now(),
+      earliestActivityMs: Math.min(...allDates),
+      uploadedPeriods: new Set(state.settings.uploadedAuditMonths ?? []),
+    });
+    if (pending.length === 0) return;
+    autoDriveCheckedRef.current = true;
+    void syncMonthlyDriveNow(false);
+  }, [
+    loaded,
+    isOnline,
+    firebaseUser?.uid,
+    isCloudAccessBlocked,
+    state.sales.length,
+    state.expenses.length,
+    state.stockMovements.length,
+    state.settings.uploadedAuditMonths,
+    syncMonthlyDriveNow,
+  ]);
+
   // Immediate ~350ms debounced delta push whenever any PENDING mutation enters syncQueue while online
   const pendingQueuedCount = state.syncQueue.filter((q) => q.status === 'PENDING').length;
   const hasSheetsUrl = Boolean(state.settings.appsScriptUrl);
   useEffect(() => {
     if (!loaded || !isOnline || pendingQueuedCount === 0) return;
+    if (isCloudAccessBlocked || cloudDeviceStatus === 'PENDING') return;
     if (!firebaseUser && !hasSheetsUrl) return;
 
     if (autoPushTimerRef.current !== null) {
@@ -1510,12 +2707,21 @@ export function useShopStore() {
         autoPushTimerRef.current = null;
       }
     };
-  }, [loaded, isOnline, pendingQueuedCount, firebaseUser?.uid, hasSheetsUrl, executeDeltaPush]);
+  }, [
+    loaded,
+    isOnline,
+    pendingQueuedCount,
+    firebaseUser?.uid,
+    hasSheetsUrl,
+    isCloudAccessBlocked,
+    cloudDeviceStatus,
+    executeDeltaPush,
+  ]);
 
   // Real-time Firestore onSnapshot docChanges() listener for instant phone -> web updates (< 1s)
-  // Skips unnecessary upfront getDocs pulls when nothing changed locally and already synced before.
   useEffect(() => {
-    if (!loaded || !isOnline || !firebaseUser) return;
+    if (!loaded || !isOnline || !firebaseUser || !effectiveOwnerUid) return;
+    if (isCloudAccessBlocked || cloudDeviceStatus === 'PENDING') return;
 
     const snapshot = stateRef.current;
     const pendingNow = snapshot.syncQueue.filter((q) => q.status === 'PENDING').length;
@@ -1527,6 +2733,7 @@ export function useShopStore() {
       pendingCount: pendingNow,
       forceManualSync: false,
       lastCloudSyncAt: snapshot.settings.lastCloudSyncAt,
+      cloudDeviceStatus,
     });
     if (decision.shouldRun) {
       void executeDeltaPush(decision.shouldPull);
@@ -1535,7 +2742,7 @@ export function useShopStore() {
     const unsubscribe = subscribeShopRecordsDelta(
       (changedDocs) => {
         setState((prev) => {
-          const res = mergeCloudDocsIntoState(prev, changedDocs, firebaseUser.uid);
+          const res = mergeCloudDocsIntoState(prev, changedDocs, effectiveOwnerUid);
           if (res.appliedCount > 0) {
             queueMicrotask(() => setSyncNotice(`Live synced ↓${res.appliedCount}`));
             return res.merged;
@@ -1545,11 +2752,20 @@ export function useShopStore() {
       },
       (err) => {
         setSyncNotice(`Live sync error: ${err.message}`);
-      }
+      },
+      effectiveOwnerUid
     );
 
     return () => unsubscribe();
-  }, [loaded, isOnline, firebaseUser?.uid, executeDeltaPush]);
+  }, [
+    loaded,
+    isOnline,
+    firebaseUser?.uid,
+    effectiveOwnerUid,
+    isCloudAccessBlocked,
+    cloudDeviceStatus,
+    executeDeltaPush,
+  ]);
 
   const currentAccount =
     (state.accounts ?? []).find((a) => a.uuid === currentAccountUuid && a.isActive) ?? null;
@@ -1564,6 +2780,36 @@ export function useShopStore() {
     syncNotice,
     setSyncNotice,
     pendingSyncCount: state.syncQueue.filter((q) => q.status !== 'SYNCED').length,
+    isOwnerSession,
+    effectiveOwnerUid,
+    isCloudAccessBlocked,
+    cloudDeviceStatus,
+    cloudSetupState,
+    cloudLookupLoading,
+    accessActionLoading,
+    ownerStaffInvites,
+    ownerDevices,
+    driveSyncing,
+    connectCloudGoogle,
+    openShopSetupModal,
+    dismissShopSetupModal,
+    startOwnCloudShop,
+    lookupCloudShop,
+    sendStaffJoinRequest,
+    refreshCloudAccessStatus,
+    cancelPendingCloudRequest,
+    signOutCloud,
+    disconnectAdminShop,
+    inviteOrApproveStaff,
+    removeStaffAccess,
+    updateDeviceStatus,
+    renameDevice,
+    removeDevice,
+    updateStaffPinDirect,
+    changeStaffGmailDirect,
+    publishNotice,
+    deleteNotice,
+    markVisibleNoticesRead,
     upsertProduct,
     deleteProduct,
     adjustStock,
@@ -1589,8 +2835,15 @@ export function useShopStore() {
     loginWithGoogle,
     logoutAccount,
     changeOwnPassword,
+    changeOwnPin,
+    completeMandatoryPinSetup,
+    verifyGmailForForgotPin,
+    resetPinAfterGmailVerify,
+    registerBiometric,
+    toggleBiometricLock,
     saveStaffAccount,
     deleteStaffAccount,
+    syncMonthlyDriveNow,
     syncAllNow,
     pullCloudOnly,
   };

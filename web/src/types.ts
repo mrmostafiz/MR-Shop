@@ -273,6 +273,7 @@ export interface ShopAccessInviteCloud {
   requestedDeviceName: string;
   requestedPlatform: string;
   pinHash?: string;
+  updatedAtMs?: number;
 }
 
 export interface ShopNoticeCloud {

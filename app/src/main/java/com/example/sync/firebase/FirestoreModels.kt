@@ -120,7 +120,7 @@ data class DeviceRegistrationCloud(
     val userEmail: String = "",
     val userName: String = "",
     val role: String = "ADMINISTRATOR", // ADMINISTRATOR, MANAGER, SALES_STAFF
-    val appVersion: String = "1.9.6",
+    val appVersion: String = "1.9.7",
     val status: String = "ACTIVE", // ACTIVE, PENDING, BLOCKED, REVOKED
     @ServerTimestamp val lastActiveAt: Date? = null,
     @ServerTimestamp val createdAt: Date? = null,
@@ -263,7 +263,7 @@ data class SyncMetaCloud(
     val pendingCount: Long = 0L,
     val failedCount: Long = 0L,
     val lastSyncStatus: String = "CONNECTED",
-    val appVersion: String = "1.9.6",
+    val appVersion: String = "1.9.7",
     @ServerTimestamp val createdAt: Date? = null,
     @ServerTimestamp val updatedAt: Date? = null
 ) {

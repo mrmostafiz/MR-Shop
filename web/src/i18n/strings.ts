@@ -15,6 +15,7 @@ export interface WebStrings {
   navTallyKhata: string;
   navExpenses: string;
   navReports: string;
+  navAudit: string;
   navSettings: string;
   todaySales: string;
   netProfit: string;
@@ -272,6 +273,108 @@ export interface WebStrings {
   googleLoginDesktopHint: string;
   googleLoginOfflineMsg: string;
   googleLoginFailedMsg: string;
+  googlePersonalGmailHint: string;
+  scannerAutoReadyLabel: string;
+  auditReportTitle: string;
+  auditSubtitle: string;
+  auditLast30DaysLabel: string;
+  auditCustomRangeLabel: string;
+  auditFromDateLabel: string;
+  auditToDateLabel: string;
+  auditStockedTableTitle: string;
+  auditColProductQty: string;
+  auditColPurchasePrice: string;
+  auditColTotalValue: string;
+  auditTotalStockValueRow: string;
+  auditNoStockMsg: string;
+  auditTotalSalesLabel: string;
+  auditTotalPurchaseLabel: string;
+  auditGrossProfitLabel: string;
+  auditNetProfitLabel: string;
+  auditDownloadPdfBtn: string;
+  auditUploadDriveBtn: string;
+  auditDriveFolderHint: string;
+  mandatoryPinTitle: string;
+  mandatoryPinSubtitle: string;
+  pinSixToEightHint: string;
+  confirmPinLabel: string;
+  pinFormatError: string;
+  pinMismatchError: string;
+  enableBiometricOnLoginLabel: string;
+  savePinAndContinueBtn: string;
+  forgotPinBtn: string;
+  forgotPinVerifyTitle: string;
+  forgotPinVerifyDesc: string;
+  verifyWithGmailBtn: string;
+  newPinLabel: string;
+  updatePinBtn: string;
+  biometricUnlockBtn: string;
+  biometricSettingsTitle: string;
+  biometricEnrolledBadge: string;
+  biometricEnrollBtn: string;
+  changePinSectionTitle: string;
+  currentPinLabel: string;
+  pinUpdatedSuccessMsg: string;
+  staffNewPinLabel: string;
+  staffSetPinBtn: string;
+  staffChangeGmailBtn: string;
+  staffNewGmailLabel: string;
+  noticeCenterTitle: string;
+  postNoticeTitle: string;
+  noticeTitleLabel: string;
+  noticeMessageLabel: string;
+  noticeTargetRoleLabel: string;
+  noticeTargetAll: string;
+  noticeTargetManagers: string;
+  noticeTargetSalesmen: string;
+  publishNoticeBtn: string;
+  noNoticesMsg: string;
+  cloudAccessSectionTitle: string;
+  cloudAllowBtn: string;
+  cloudApproveBtn: string;
+  cloudBlockBtn: string;
+  cloudBlockedDesc: string;
+  cloudBlockedTitle: string;
+  cloudCancelRequestBtn: string;
+  cloudConnectedAdminShopLabel: string;
+  cloudConnectShopPromptBtn: string;
+  cloudCopiedMsg: string;
+  cloudCopyCodeBtn: string;
+  cloudCreateOwnShopTab: string;
+  cloudDeviceNameLabel: string;
+  cloudDevicesTab: string;
+  cloudFindShopBtn: string;
+  cloudGrantAccessBtn: string;
+  cloudInviteStaffGmailTitle: string;
+  cloudJoinExistingShopTab: string;
+  cloudLeaveAdminShopBtn: string;
+  cloudNoDevicesMsg: string;
+  cloudNoStaffInvitesMsg: string;
+  cloudOwnerEmailOrCodeLabel: string;
+  cloudOwnerShopBanner: string;
+  cloudPendingApprovalDesc: string;
+  cloudPendingApprovalTitle: string;
+  cloudPermissionsLabel: string;
+  cloudRefreshStatusBtn: string;
+  cloudRemoveBtn: string;
+  cloudRenameBtn: string;
+  cloudRequestedRoleLabel: string;
+  cloudRoleSalesmanLabel: string;
+  cloudSendJoinRequestBtn: string;
+  cloudShopCodeLabel: string;
+  cloudShopNotFoundMsg: string;
+  cloudShopSetupTitle: string;
+  cloudStaffEmailLabel: string;
+  cloudStaffTab: string;
+  cloudStatusActive: string;
+  cloudStatusBlocked: string;
+  cloudStatusPending: string;
+  cloudStatusRevoked: string;
+  cloudSwitchGmailBtn: string;
+  cloudThisDeviceBadge: string;
+  permissionRestrictedNotice: string;
+  customPaymentPlaceholder: string;
+  noMatchingGmailPinResetMsg: string;
 }
 
 export const bnStrings: WebStrings = {
@@ -289,6 +392,7 @@ export const bnStrings: WebStrings = {
   navTallyKhata: 'ট্যালি খাতা',
   navExpenses: 'খরচ',
   navReports: 'রিপোর্ট',
+  navAudit: 'অডিট',
   navSettings: 'সেটিংস ও সিঙ্ক',
   todaySales: 'আজকের বিক্রি',
   netProfit: 'নিট লাভ',
@@ -521,7 +625,7 @@ export const bnStrings: WebStrings = {
   currentPasswordLabel: 'বর্তমান পাসওয়ার্ড',
   newPasswordLabel: 'নতুন পাসওয়ার্ড (কমপক্ষে ৬ অক্ষর)',
   confirmPasswordLabel: 'নতুন পাসওয়ার্ড নিশ্চিত করুন',
-  optionalPinLabel: 'কুইক PIN (ঐচ্ছিক, ৪-৮ ডিজিট)',
+  optionalPinLabel: 'কুইক PIN (ঐচ্ছিক, ৬-৮ ডিজিট)',
   updatePasswordButton: 'পাসওয়ার্ড আপডেট করুন',
   passwordUpdatedMsg: 'পাসওয়ার্ড সফলভাবে পরিবর্তন হয়েছে।',
   passwordMismatchMsg: 'নতুন পাসওয়ার্ড দুটি মেলেনি।',
@@ -546,6 +650,108 @@ export const bnStrings: WebStrings = {
   googleLoginDesktopHint: 'ব্রাউজারে Google লগইন খুলবে এবং সম্পন্ন হলে স্বয়ংক্রিয়ভাবে অ্যাপে ফিরে আসবে',
   googleLoginOfflineMsg: 'Google দিয়ে লগইন করতে ইন্টারনেট সংযোগ প্রয়োজন।',
   googleLoginFailedMsg: 'Google লগইন সম্পন্ন হয়নি। আবার চেষ্টা করুন।',
+  googlePersonalGmailHint: 'আপনার ব্যক্তিগত Gmail দিয়ে সাইন-ইন করলে অ্যাডমিন বা স্টাফ হিসেবে দোকান ও ক্লাউড সিঙ্ক যুক্ত হবে',
+  scannerAutoReadyLabel: 'USB/Bluetooth বারকোড স্ক্যানার অটো-রেডি',
+  auditReportTitle: 'দোকান অডিট রিপোর্ট',
+  auditSubtitle: 'স্টক মূল্যায়ন, মোট বিক্রি, ক্রয় ও নিট লাভের পূর্ণ অডিট',
+  auditLast30DaysLabel: 'গত ১ মাস',
+  auditCustomRangeLabel: 'তারিখ অনুযায়ী',
+  auditFromDateLabel: 'শুরুর তারিখ',
+  auditToDateLabel: 'শেষ তারিখ',
+  auditStockedTableTitle: 'স্টকে থাকা পণ্যের মূল্যায়ন তালিকা',
+  auditColProductQty: 'পণ্য ও স্টক পরিমাণ',
+  auditColPurchasePrice: 'ক্রয়মূল্য',
+  auditColTotalValue: 'মোট মূল্য',
+  auditTotalStockValueRow: 'মোট স্টক মূল্য',
+  auditNoStockMsg: 'এই মুহূর্তে স্টকে কোনো পণ্য নেই।',
+  auditTotalSalesLabel: 'মোট বিক্রি',
+  auditTotalPurchaseLabel: 'মোট ক্রয়',
+  auditGrossProfitLabel: 'গ্রস লাভ',
+  auditNetProfitLabel: 'নিট লাভ',
+  auditDownloadPdfBtn: 'PDF ডাউনলোড',
+  auditUploadDriveBtn: 'Google Drive সিঙ্ক',
+  auditDriveFolderHint: 'প্রতি মাসের ১ থেকে শেষ তারিখের অডিট PDF স্বয়ংক্রিয়ভাবে Google Drive-এর Reports / <Month Year> ফোল্ডারে সেভ হয়',
+  mandatoryPinTitle: 'আপনার ৬-৮ ডিজিটের PIN সেট করুন',
+  mandatoryPinSubtitle: 'অনলাইন ও অফলাইনে দ্রুত লগইনের জন্য প্রথমবার Gmail লগইনের পর ৬ থেকে ৮ সংখ্যার PIN সেট করা বাধ্যতামূলক।',
+  pinSixToEightHint: '৬-৮ সংখ্যার PIN লিখুন',
+  confirmPinLabel: 'PIN নিশ্চিত করুন',
+  pinFormatError: 'PIN অবশ্যই ৬ থেকে ৮ সংখ্যার (শুধু ডিজিট) হতে হবে।',
+  pinMismatchError: 'দুটি PIN মেলেনি। আবার লিখুন।',
+  enableBiometricOnLoginLabel: 'ফিঙ্গারপ্রিন্ট / বায়োমেট্রিক দিয়ে দ্রুত আনলক চালু করুন',
+  savePinAndContinueBtn: 'PIN সংরক্ষণ করে চালিয়ে যান',
+  forgotPinBtn: 'PIN ভুলে গেছেন?',
+  forgotPinVerifyTitle: 'Gmail যাচাই করে PIN রিসেট',
+  forgotPinVerifyDesc: 'নতুন ৬-৮ ডিজিটের PIN সেট করতে প্রথমে আপনার ব্যক্তিগত Gmail ভেরিফাই করুন।',
+  verifyWithGmailBtn: 'Gmail দিয়ে যাচাই করুন',
+  newPinLabel: 'নতুন ৬-৮ ডিজিটের PIN',
+  updatePinBtn: 'PIN আপডেট করুন',
+  biometricUnlockBtn: 'ফিঙ্গারপ্রিন্ট / বায়োমেট্রিক দিয়ে খুলুন',
+  biometricSettingsTitle: 'ফিঙ্গারপ্রিন্ট / বায়োমেট্রিক আনলক',
+  biometricEnrolledBadge: 'বায়োমেট্রিক সক্রিয়',
+  biometricEnrollBtn: 'বায়োমেট্রিক যুক্ত করুন',
+  changePinSectionTitle: 'অ্যাকাউন্ট PIN পরিবর্তন (৬-৮ ডিজিট)',
+  currentPinLabel: 'বর্তমান PIN',
+  pinUpdatedSuccessMsg: 'PIN সফলভাবে আপডেট হয়েছে।',
+  staffNewPinLabel: 'স্টাফের নতুন ৬-৮ ডিজিটের PIN',
+  staffSetPinBtn: 'PIN পরিবর্তন',
+  staffChangeGmailBtn: 'Gmail বদলান',
+  staffNewGmailLabel: 'নতুন ব্যক্তিগত Gmail',
+  noticeCenterTitle: 'দোকান নোটিশ বোর্ড',
+  postNoticeTitle: 'স্টাফদের জন্য নতুন নোটিশ পাঠান',
+  noticeTitleLabel: 'নোটিশের শিরোনাম',
+  noticeMessageLabel: 'নোটিশের বিস্তারিত বার্তা লিখুন...',
+  noticeTargetRoleLabel: 'যাদের জন্য',
+  noticeTargetAll: 'সবাই (সকল স্টাফ)',
+  noticeTargetManagers: 'শুধু ম্যানেজার',
+  noticeTargetSalesmen: 'শুধু সেলসম্যান',
+  publishNoticeBtn: 'নোটিশ প্রকাশ করুন',
+  noNoticesMsg: 'এখনো কোনো নোটিশ প্রকাশ করা হয়নি।',
+  cloudAccessSectionTitle: 'টিম Gmail অ্যাক্সেস ও ডিভাইস ম্যানেজমেন্ট',
+  cloudAllowBtn: 'অনুমতি দিন',
+  cloudApproveBtn: 'অ্যাপ্রুভ করুন',
+  cloudBlockBtn: 'ব্লক করুন',
+  cloudBlockedDesc: 'অ্যাডমিনিস্ট্রেটর এই ডিভাইস বা Gmail অ্যাকাউন্টের অ্যাক্সেস সাময়িকভাবে বন্ধ করেছেন।',
+  cloudBlockedTitle: 'দোকান অ্যাক্সেস ব্লক বা বাতিল করা হয়েছে',
+  cloudCancelRequestBtn: 'অনুরোধ বাতিল করুন',
+  cloudConnectedAdminShopLabel: 'অ্যাডমিন দোকানের সাথে যুক্ত',
+  cloudConnectShopPromptBtn: 'দোকান পরিবর্তন / যুক্ত করুন',
+  cloudCopiedMsg: 'কপি হয়েছে!',
+  cloudCopyCodeBtn: 'কোড কপি',
+  cloudCreateOwnShopTab: 'নিজের দোকান (Admin)',
+  cloudDeviceNameLabel: 'এই ডিভাইসের নাম',
+  cloudDevicesTab: 'যুক্ত ডিভাইস',
+  cloudFindShopBtn: 'খুঁজুন',
+  cloudGrantAccessBtn: 'অ্যাক্সেস দিন ও সংরক্ষণ করুন',
+  cloudInviteStaffGmailTitle: 'ম্যানেজার বা সেলসম্যানের ব্যক্তিগত Gmail যুক্ত করুন ও পারমিশন ঠিক করুন',
+  cloudJoinExistingShopTab: 'দোকানে যোগ দিন (স্টাফ)',
+  cloudLeaveAdminShopBtn: 'এই দোকান থেকে বের হন',
+  cloudNoDevicesMsg: 'এখনো কোনো ডিভাইস রেজিস্টার হয়নি।',
+  cloudNoStaffInvitesMsg: 'এখনো কোনো স্টাফ Gmail যুক্ত বা অনুরোধ করেনি।',
+  cloudOwnerEmailOrCodeLabel: 'অ্যাডমিনের Gmail অথবা শপ কোড',
+  cloudOwnerShopBanner: 'আপনি এই দোকানের মূল অ্যাডমিন (মালিক)',
+  cloudPendingApprovalDesc: 'আপনার যোগদানের অনুরোধ অ্যাডমিনের অনুমোদনের অপেক্ষায় রয়েছে। অ্যাডমিন অ্যাপ থেকে অ্যাপ্রুভ করলে স্ট্যাটাস রিফ্রেশ করুন।',
+  cloudPendingApprovalTitle: 'অ্যাডমিন অনুমোদনের অপেক্ষায়',
+  cloudPermissionsLabel: 'কাজের অনুমতি (Permissions)',
+  cloudRefreshStatusBtn: 'স্ট্যাটাস রিফ্রেশ করুন',
+  cloudRemoveBtn: 'মুছুন',
+  cloudRenameBtn: 'নাম বদলান',
+  cloudRequestedRoleLabel: 'কাজের পদবি',
+  cloudRoleSalesmanLabel: 'সেলসম্যান',
+  cloudSendJoinRequestBtn: 'যোগদানের অনুরোধ পাঠান',
+  cloudShopCodeLabel: 'শপ কোড',
+  cloudShopNotFoundMsg: 'এই Gmail বা শপ কোডে কোনো দোকান পাওয়া যায়নি।',
+  cloudShopSetupTitle: 'দোকান নির্বাচন ও সংযোগ',
+  cloudStaffEmailLabel: 'স্টাফের Gmail',
+  cloudStaffTab: 'স্টাফ ও রোল',
+  cloudStatusActive: 'সক্রিয়',
+  cloudStatusBlocked: 'ব্লকড',
+  cloudStatusPending: 'অপেক্ষমাণ',
+  cloudStatusRevoked: 'বাতিল',
+  cloudSwitchGmailBtn: 'অন্য Gmail দিয়ে সাইন ইন করুন',
+  cloudThisDeviceBadge: 'এই ডিভাইস',
+  permissionRestrictedNotice: 'আপনার রোলের জন্য এই সেকশনের অনুমতি নেই। প্রয়োজনে অ্যাডমিনের সাথে যোগাযোগ করুন।',
+  customPaymentPlaceholder: 'কাস্টম পেমেন্ট মাধ্যম লিখুন...',
+  noMatchingGmailPinResetMsg: 'এই Gmail-এর সাথে কোনো সক্রিয় অ্যাকাউন্ট মিলেনি।',
 };
 
 export const enStrings: WebStrings = {
@@ -563,6 +769,7 @@ export const enStrings: WebStrings = {
   navTallyKhata: 'Tally Khata',
   navExpenses: 'Expenses',
   navReports: 'Reports',
+  navAudit: 'Audit',
   navSettings: 'Settings & Sync',
   todaySales: "Today's Sales",
   netProfit: 'Net Profit',
@@ -795,7 +1002,7 @@ export const enStrings: WebStrings = {
   currentPasswordLabel: 'Current Password',
   newPasswordLabel: 'New Password (min 6 chars)',
   confirmPasswordLabel: 'Confirm New Password',
-  optionalPinLabel: 'Quick PIN (Optional, 4-8 digits)',
+  optionalPinLabel: 'Quick PIN (Optional, 6-8 digits)',
   updatePasswordButton: 'Update Password',
   passwordUpdatedMsg: 'Password updated successfully.',
   passwordMismatchMsg: 'New passwords do not match.',
@@ -820,6 +1027,108 @@ export const enStrings: WebStrings = {
   googleLoginDesktopHint: 'Opens Google Sign-In in your browser and returns to the app automatically',
   googleLoginOfflineMsg: 'Internet connection is required to sign in with Google.',
   googleLoginFailedMsg: 'Google Sign-In could not be completed. Please try again.',
+  googlePersonalGmailHint: 'Sign in with your personal Gmail as Shop Owner (Admin) or team member to sync data & devices',
+  scannerAutoReadyLabel: 'USB/Bluetooth Barcode Scanner Auto-Ready',
+  auditReportTitle: 'Shop Audit Report',
+  auditSubtitle: 'Stocked inventory valuation, period sales, purchases & net profit',
+  auditLast30DaysLabel: 'Last 1 Month',
+  auditCustomRangeLabel: 'Date to Date',
+  auditFromDateLabel: 'From Date',
+  auditToDateLabel: 'To Date',
+  auditStockedTableTitle: 'In-Stock Products Valuation',
+  auditColProductQty: 'Product & Stock Qty',
+  auditColPurchasePrice: 'Purchase Price',
+  auditColTotalValue: 'Total Value',
+  auditTotalStockValueRow: 'Total Stock Value',
+  auditNoStockMsg: 'No products currently in stock.',
+  auditTotalSalesLabel: 'Total Sales',
+  auditTotalPurchaseLabel: 'Total Purchase',
+  auditGrossProfitLabel: 'Gross Profit',
+  auditNetProfitLabel: 'Net Profit',
+  auditDownloadPdfBtn: 'Download PDF',
+  auditUploadDriveBtn: 'Sync to Google Drive',
+  auditDriveFolderHint: 'Completed monthly Audit PDFs (1st to last day) auto-archive to Google Drive > Reports / <Month Year>',
+  mandatoryPinTitle: 'Set Your 6–8 Digit PIN',
+  mandatoryPinSubtitle: 'A 6 to 8 digit PIN is required after first Gmail sign-in so you can unlock both online and offline.',
+  pinSixToEightHint: 'Enter 6–8 digit PIN',
+  confirmPinLabel: 'Confirm PIN',
+  pinFormatError: 'PIN must be 6 to 8 numeric digits.',
+  pinMismatchError: 'PINs do not match. Please try again.',
+  enableBiometricOnLoginLabel: 'Enable fingerprint / biometric quick unlock',
+  savePinAndContinueBtn: 'Save PIN & Continue',
+  forgotPinBtn: 'Forgot PIN?',
+  forgotPinVerifyTitle: 'Verify Gmail to Reset PIN',
+  forgotPinVerifyDesc: 'Verify your personal Gmail first to set a new 6–8 digit PIN.',
+  verifyWithGmailBtn: 'Verify with Gmail',
+  newPinLabel: 'New 6–8 digit PIN',
+  updatePinBtn: 'Update PIN',
+  biometricUnlockBtn: 'Unlock with Fingerprint / Biometric',
+  biometricSettingsTitle: 'Fingerprint / Biometric Unlock',
+  biometricEnrolledBadge: 'Biometric Active',
+  biometricEnrollBtn: 'Enroll Biometric',
+  changePinSectionTitle: 'Change Account PIN (6–8 digits)',
+  currentPinLabel: 'Current PIN',
+  pinUpdatedSuccessMsg: 'PIN updated successfully.',
+  staffNewPinLabel: 'New 6–8 digit PIN for staff',
+  staffSetPinBtn: 'Change PIN',
+  staffChangeGmailBtn: 'Change Gmail',
+  staffNewGmailLabel: 'New personal Gmail',
+  noticeCenterTitle: 'Shop Notice Board',
+  postNoticeTitle: 'Send Notice to Staff',
+  noticeTitleLabel: 'Notice title',
+  noticeMessageLabel: 'Write notice message for your team...',
+  noticeTargetRoleLabel: 'Audience',
+  noticeTargetAll: 'All Staff',
+  noticeTargetManagers: 'Managers Only',
+  noticeTargetSalesmen: 'Salesmen Only',
+  publishNoticeBtn: 'Publish Notice',
+  noNoticesMsg: 'No notices posted yet.',
+  cloudAccessSectionTitle: 'Team Gmail Access & Device Management',
+  cloudAllowBtn: 'Allow',
+  cloudApproveBtn: 'Approve',
+  cloudBlockBtn: 'Block',
+  cloudBlockedDesc: 'The Shop Owner has blocked or revoked access for this Gmail account or device.',
+  cloudBlockedTitle: 'Shop Access Blocked or Revoked',
+  cloudCancelRequestBtn: 'Cancel Request',
+  cloudConnectedAdminShopLabel: 'Connected to Admin Shop',
+  cloudConnectShopPromptBtn: 'Switch / Connect Shop',
+  cloudCopiedMsg: 'Copied!',
+  cloudCopyCodeBtn: 'Copy Code',
+  cloudCreateOwnShopTab: 'Own Shop (Admin)',
+  cloudDeviceNameLabel: 'This Device Name',
+  cloudDevicesTab: 'Devices',
+  cloudFindShopBtn: 'Find Shop',
+  cloudGrantAccessBtn: 'Grant Access & Save',
+  cloudInviteStaffGmailTitle: 'Add personal Gmail for a Manager or Salesman and control permissions',
+  cloudJoinExistingShopTab: 'Join Shop (Staff)',
+  cloudLeaveAdminShopBtn: 'Leave Connected Shop',
+  cloudNoDevicesMsg: 'No devices registered yet.',
+  cloudNoStaffInvitesMsg: 'No staff Gmail invites or requests yet.',
+  cloudOwnerEmailOrCodeLabel: 'Admin Gmail or Shop Code',
+  cloudOwnerShopBanner: 'You are the Shop Owner (Administrator)',
+  cloudPendingApprovalDesc: 'Your join request is waiting for the Shop Owner to approve. Tap Refresh once approved.',
+  cloudPendingApprovalTitle: 'Waiting for Admin Approval',
+  cloudPermissionsLabel: 'Allowed Permissions',
+  cloudRefreshStatusBtn: 'Refresh Status',
+  cloudRemoveBtn: 'Remove',
+  cloudRenameBtn: 'Rename',
+  cloudRequestedRoleLabel: 'Requested Role',
+  cloudRoleSalesmanLabel: 'Salesman',
+  cloudSendJoinRequestBtn: 'Send Join Request',
+  cloudShopCodeLabel: 'Shop Code',
+  cloudShopNotFoundMsg: 'No shop found for this Gmail or Shop Code.',
+  cloudShopSetupTitle: 'Shop Setup & Team Connection',
+  cloudStaffEmailLabel: 'Staff Gmail',
+  cloudStaffTab: 'Staff & Roles',
+  cloudStatusActive: 'Active',
+  cloudStatusBlocked: 'Blocked',
+  cloudStatusPending: 'Pending',
+  cloudStatusRevoked: 'Revoked',
+  cloudSwitchGmailBtn: 'Switch / Sign in with another Gmail',
+  cloudThisDeviceBadge: 'This Device',
+  permissionRestrictedNotice: 'Your role does not have permission for this section. Contact the Shop Owner.',
+  customPaymentPlaceholder: 'Custom payment method...',
+  noMatchingGmailPinResetMsg: 'No active account matches this verified Gmail.',
 };
 
 export function getStrings(lang: LanguageCode): WebStrings {

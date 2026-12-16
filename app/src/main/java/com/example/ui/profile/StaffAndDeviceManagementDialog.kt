@@ -4,6 +4,7 @@ import android.app.Activity
 import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -326,7 +327,7 @@ fun StaffAndDeviceManagementDialog(
                                                             }
                                                         },
                                                         colors = ButtonDefaults.buttonColors(containerColor = ProfitEmerald),
-                                                        modifier = Modifier.height(34.dp)
+                                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
                                                     ) {
                                                         Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(14.dp))
                                                         Spacer(modifier = Modifier.width(4.dp))
@@ -345,7 +346,7 @@ fun StaffAndDeviceManagementDialog(
                                                                 ""
                                                             ) {}
                                                         },
-                                                        modifier = Modifier.height(34.dp)
+                                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
                                                     ) {
                                                         Icon(Icons.Default.Block, contentDescription = null, tint = ExpenseCoral, modifier = Modifier.size(14.dp))
                                                         Spacer(modifier = Modifier.width(4.dp))
@@ -355,7 +356,7 @@ fun StaffAndDeviceManagementDialog(
 
                                                 OutlinedButton(
                                                     onClick = { pinChangeInvite = inv },
-                                                    modifier = Modifier.height(34.dp)
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
                                                 ) {
                                                     Icon(Icons.Default.Pin, contentDescription = null, modifier = Modifier.size(14.dp))
                                                     Spacer(modifier = Modifier.width(3.dp))
@@ -367,7 +368,7 @@ fun StaffAndDeviceManagementDialog(
                                                         editingInvite = inv
                                                         showInviteForm = true
                                                     },
-                                                    modifier = Modifier.height(34.dp)
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
                                                 ) {
                                                     Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(14.dp))
                                                     Spacer(modifier = Modifier.width(3.dp))
@@ -376,7 +377,7 @@ fun StaffAndDeviceManagementDialog(
 
                                                 IconButton(
                                                     onClick = { onRemoveStaff(inv) {} },
-                                                    modifier = Modifier.size(34.dp)
+                                                    modifier = Modifier.size(48.dp)
                                                 ) {
                                                     Icon(Icons.Default.Delete, contentDescription = strings.delete, tint = ExpenseCoral, modifier = Modifier.size(18.dp))
                                                 }
@@ -448,10 +449,10 @@ fun StaffAndDeviceManagementDialog(
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
 
-                                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                                                 OutlinedButton(
                                                     onClick = { renamingDevice = dev },
-                                                    modifier = Modifier.height(34.dp)
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
                                                 ) {
                                                     Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(14.dp))
                                                     Spacer(modifier = Modifier.width(4.dp))
@@ -463,14 +464,14 @@ fun StaffAndDeviceManagementDialog(
                                                         Button(
                                                             onClick = { onUpdateDeviceStatus(dev.deviceId, "ACTIVE") {} },
                                                             colors = ButtonDefaults.buttonColors(containerColor = ProfitEmerald),
-                                                            modifier = Modifier.height(34.dp)
+                                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
                                                         ) {
                                                             Text(if (bn) "Unblock / চালু" else "Allow", style = MaterialTheme.typography.labelSmall)
                                                         }
                                                     } else {
                                                         OutlinedButton(
                                                             onClick = { onUpdateDeviceStatus(dev.deviceId, "BLOCKED") {} },
-                                                            modifier = Modifier.height(34.dp)
+                                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
                                                         ) {
                                                             Icon(Icons.Default.Block, contentDescription = null, tint = ExpenseCoral, modifier = Modifier.size(14.dp))
                                                             Spacer(modifier = Modifier.width(4.dp))
@@ -480,7 +481,7 @@ fun StaffAndDeviceManagementDialog(
 
                                                     IconButton(
                                                         onClick = { onRemoveDevice(dev.deviceId) {} },
-                                                        modifier = Modifier.size(34.dp)
+                                                        modifier = Modifier.size(48.dp)
                                                     ) {
                                                         Icon(Icons.Default.Delete, contentDescription = strings.delete, tint = ExpenseCoral, modifier = Modifier.size(18.dp))
                                                     }

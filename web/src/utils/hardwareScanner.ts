@@ -164,9 +164,6 @@ export function attachHardwareBarcodeScanner(params: {
 
     if (emitted && isPosSearchInput) {
       e.preventDefault();
-      if (target instanceof HTMLInputElement) {
-        target.value = '';
-      }
       humanBurstCount = 0;
     } else if (emitted && humanBurstCount >= 3) {
       e.preventDefault();
@@ -174,6 +171,16 @@ export function attachHardwareBarcodeScanner(params: {
     }
   };
 
+  const handleBlur = () => {
+    machine.reset();
+    humanBurstCount = 0;
+    lastTap = 0;
+  };
+
   window.addEventListener('keydown', handleKeyDown, true);
-  return () => window.removeEventListener('keydown', handleKeyDown, true);
+  window.addEventListener('blur', handleBlur);
+  return () => {
+    window.removeEventListener('keydown', handleKeyDown, true);
+    window.removeEventListener('blur', handleBlur);
+  };
 }
